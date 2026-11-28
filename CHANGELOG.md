@@ -6,7 +6,7 @@ number promises and what an entry records.
 ## 2.0.2 (unreleased)
 
 Verdicts and scores on 2.0.1 stand, except on the three tests below, where a case can only move from
-failed to passed.
+failed to passed. Case times do not compare with 2.0.1's.
 
 ### Tests fixed
 
@@ -15,6 +15,15 @@ failed to passed.
   circle's seam by its distance round the circle to the seam, about `r·2π·(1 − t)`, instead of 0.
   An exact drawing with a vertex there failed. The search for the nearest point now runs across the
   seam. Results move from failed to passed only.
+
+### Timing
+
+- The runner sends each request to the adapter in one write. It wrote the request into the
+  adapter's unbuffered input pipe as it formatted it, a system call for each number, comma and
+  bracket, inside the call's timed span. A call carrying thousands of points spent most of its
+  time there: B9's classification of 4096 points took about 50 ms where the kernel's answer took
+  under 1 ms. Every case is timed lower, most of all those that send many points, so case times do
+  not compare with 2.0.1's. No verdict changes.
 
 ## 2.0.1 (2026-11-22)
 

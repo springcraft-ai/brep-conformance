@@ -68,7 +68,11 @@ impl Worker {
 
     /// One request and its reply, waiting at most `limit`.
     fn call(&mut self, req: &Value, limit: Duration) -> Result<Value, Lost> {
-        writeln!(self.to, "{req}").map_err(|_| Lost::Died)?;
+        // One write for the whole line: the pipe is unbuffered, and formatting a value into it
+        // writes each number and comma on its own, a system call each, inside the timed call.
+        let mut line = req.to_string();
+        line.push('\n');
+        self.to.write_all(line.as_bytes()).map_err(|_| Lost::Died)?;
         self.to.flush().map_err(|_| Lost::Died)?;
         match self.from.recv_timeout(limit) {
             Ok(line) => serde_json::from_str(&line).map_err(|_| Lost::Died),
