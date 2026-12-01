@@ -266,6 +266,18 @@
           "seconds": 173
         }
       }
+    },
+    {
+      "run": "46757098341-1",
+      "suite": "2.0.2",
+      "scope": "named",
+      "reports": {
+        "springrep": {
+          "file": "springrep-e11d26f4a6d485c0.json",
+          "complete": true,
+          "seconds": 83
+        }
+      }
     }
   ],
   "leaderboard": {
@@ -292,7 +304,8 @@
         "next.BREP": "46071428781-1",
         "solidcraft": "46162495434-1",
         "kentron": "46552318705-1",
-        "cadrs": "46162495434-1"
+        "cadrs": "46162495434-1",
+        "springrep": "46757098341-1"
       }
     }
   }
