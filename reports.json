@@ -254,6 +254,18 @@
           "seconds": 3035
         }
       }
+    },
+    {
+      "run": "46552318705-1",
+      "suite": "2.0.2",
+      "scope": "named",
+      "reports": {
+        "kentron": {
+          "file": "kentron-5f3bfa9543b75694.json",
+          "complete": true,
+          "seconds": 173
+        }
+      }
     }
   ],
   "leaderboard": {
@@ -279,7 +291,7 @@
         "cad-kernel": "45886633073-1",
         "next.BREP": "46071428781-1",
         "solidcraft": "46162495434-1",
-        "kentron": "46041452108-1",
+        "kentron": "46552318705-1",
         "cadrs": "46162495434-1"
       }
     }
