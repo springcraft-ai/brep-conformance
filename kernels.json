@@ -77,13 +77,13 @@
     },
     {
       "kernel": "next.BREP",
-      "version": "0.32.2",
+      "version": "0.36.0",
       "license": "LicenseRef-Autodrop3d",
       "source": "https://github.com/mmiscool/next.BREP.io_RUST_BREP_KERNEL",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-next-brep",
-        "commit": "8f3598b9b54d71e1d595d31b4f0960523e275cb3",
+        "commit": "5888ed11e33bff7fb9bf24dfa8558bd0897f36b7",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/next-brep-adapter"
