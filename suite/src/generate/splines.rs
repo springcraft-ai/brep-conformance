@@ -1821,6 +1821,149 @@ impl KnotSlab {
             .sum()
     }
 
+    /// The top's area element `√(1 + f_x² + f_y²)` at `(x, y)` on span `span`.
+    fn stretch_in(&self, span: usize, x: f64, y: f64) -> f64 {
+        let f = self.top_in(span, x, y);
+        (1.0 + f[1] * f[1] + f[2] * f[2]).sqrt()
+    }
+
+    /// The slab's area: the bottom, the front and back faces (`∫ f dx`, polynomial on each knot
+    /// span) and the side faces, exact by Gauss–Legendre; the top by Gauss–Legendre on `panels`
+    /// panels each way on each knot span.
+    fn area(&self, panels: usize) -> f64 {
+        let mut sum = SIDE * SIDE;
+        for (x0, x1, span) in self.pieces() {
+            sum += swept::gauss(
+                &|x| {
+                    swept::gauss(&|y| self.stretch_in(span, x, y), 0.0, SIDE, panels)
+                        + self.top_in(span, x, 0.0)[0]
+                        + self.top_in(span, x, SIDE)[0]
+                },
+                x0,
+                x1,
+                panels,
+            );
+        }
+        sum + swept::gauss(
+            &|y| self.top(0.0, y)[0] + self.top(SIDE, y)[0],
+            0.0,
+            SIDE,
+            panels,
+        )
+    }
+
+    /// The chamfer's contacts over `x` on `span`, as [`Self::chamfer_contacts`], with their
+    /// derivatives in x: the front's from the top's second derivative, the top's by implicit
+    /// differentiation of the two conditions that place it (in the plane square to the edge,
+    /// `d[1]` from it). `[edge, front, top, d front/dx, d top/dx]`.
+    fn chamfer_motion(&self, span: usize, x: f64, d: [f64; 2]) -> [Vec3; 5] {
+        let (e, p, q) = self.chamfer_contacts(span, x, d);
+        let f = self.top_in(span, x, 0.0);
+        let k = 1.0 / (1.0 + f[1] * f[1]).sqrt();
+        let de = [1.0, 0.0, f[1]];
+        let t = mul3(de, k);
+        let dt = mul3([-f[1], 0.0, 1.0], f[3] * k * k * k);
+        let dp = add3(de, mul3([1.0, 0.0, f[1]], d[0] * f[3] * k * k * k));
+        let g = self.top(q[0], q[1]);
+        let (t0, t1) = ([1.0, 0.0, g[1]], [0.0, 1.0, g[2]]);
+        let v = sub3(q, e);
+        let rho = dot3(v, v).sqrt();
+        let j = [
+            [dot3(t0, t), dot3(t1, t)],
+            [dot3(v, t0) / rho, dot3(v, t1) / rho],
+        ];
+        let fx = [-dot3(de, t) + dot3(v, dt), -dot3(v, de) / rho];
+        let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+        let w = [
+            -(j[1][1] * fx[0] - j[0][1] * fx[1]) / det,
+            -(-j[1][0] * fx[0] + j[0][0] * fx[1]) / det,
+        ];
+        [e, p, q, dp, add3(mul3(t0, w[0]), mul3(t1, w[1]))]
+    }
+
+    /// What `cut` along the whole front top edge does to the slab's area: the blend's face added,
+    /// and taken away the strips of the front face and the top between the edge and the
+    /// contacts, and the section's area at each side face (the blend's section there lies in
+    /// it). Over each knot span, split where the chamfer's top contact crosses a knot line, by
+    /// eight-point Gauss–Legendre on `panels` panels.
+    ///
+    /// A round's face is the arc of the ball between its contacts swept along the centre curve
+    /// `c(x)`: its area element is `r (|c′| − r w·c″/|c′|) dθ dx` for the unit `w` from the centre
+    /// square to `c′` (the tube's, A. Gray, *Tubes*, 2nd ed., 2004, ch. 3), and `∫w dθ` over the
+    /// arc is in closed form. A chamfer's face is ruled between its contacts; its area is
+    /// `∫∫ |(p′ + s(q′ − p′)) × (q − p)| ds dx`. The front face keeps `∫ z dx` below the front
+    /// contact curve (Green's theorem in its plane), and the top loses the strip
+    /// `0 ≤ y ≤ y(x)` between the edge and the top's contact curve, with its area element.
+    fn blend_area(&self, cut: Cut, panels: usize) -> f64 {
+        let front_edge = |(x0, x1, span): (f64, f64, usize)| {
+            swept::gauss(&|x| self.top_in(span, x, 0.0)[0], x0, x1, panels)
+        };
+        let mut sum = -self.pieces().into_iter().map(front_edge).sum::<f64>();
+        for (x0, x1, span) in self.pieces() {
+            let g = |x: f64| match cut {
+                Cut::Round(r) => {
+                    let [c, d1, d2] = self.round_spine(span, x, r);
+                    let (_, s) = self.ball_in(span, x, r);
+                    let a = [0.0, -1.0, 0.0];
+                    let m = unit3(sub3(s, c));
+                    let theta = dot3(cross3(m, a), cross3(m, a)).sqrt().patan2(dot3(m, a));
+                    let b = unit3(sub3(m, mul3(a, dot3(m, a))));
+                    let (sn, cs) = theta.psin_cos();
+                    let w = add3(mul3(a, sn), mul3(b, 1.0 - cs));
+                    let speed = dot3(d1, d1).sqrt();
+                    let face = r * theta * speed - r * r * dot3(w, d2) / speed;
+                    // The front contact c + r a runs as the centre does in x and z.
+                    let top = swept::gauss(&|y| self.stretch_in(span, x, y), 0.0, s[1], panels);
+                    face + c[2] * d1[0] - top
+                }
+                Cut::Chamfer(d0, d1) => {
+                    let [_, p, q, dp, dq] = self.chamfer_motion(span, x, [d0, d1]);
+                    let pq = sub3(q, p);
+                    let face = swept::gauss(
+                        &|u| {
+                            let n = cross3(add3(dp, mul3(sub3(dq, dp), u)), pq);
+                            dot3(n, n).sqrt()
+                        },
+                        0.0,
+                        1.0,
+                        panels,
+                    );
+                    let qs = self.span_of(q[0] / SIDE);
+                    let top = swept::gauss(&|y| self.stretch_in(qs, q[0], y), 0.0, q[1], panels);
+                    face + p[2] * dp[0] - top * dq[0]
+                }
+            };
+            let mut ends = vec![x0, x1];
+            if let Cut::Chamfer(d0, d1) = cut {
+                let far = |x: f64| self.chamfer_contacts(span, x, [d0, d1]).2[0];
+                let (f0, f1) = (far(x0), far(x1));
+                for k in self.pieces().iter().skip(1).map(|p| p.0) {
+                    if (f0 - k) * (f1 - k) < 0.0
+                        && let Some(x) = brent(|x| far(x) - k, x0, x1, 1e-15)
+                    {
+                        ends.push(x);
+                    }
+                }
+            }
+            ends.sort_by(f64::total_cmp);
+            sum += ends
+                .windows(2)
+                .map(|w| swept::gauss(&g, w[0], w[1], panels))
+                .sum::<f64>();
+        }
+        let section = |x: f64| {
+            let span = self.span_of(x / SIDE);
+            match cut {
+                Cut::Round(r) => {
+                    let [_, d1, _] = self.round_spine(span, x, r);
+                    self.round_section(span, x, r, d1, panels).0
+                }
+                Cut::Chamfer(a, b) => self.chamfer_section(span, x, [a, b], panels).0,
+            }
+        };
+        sum - section(0.0) - section(SIDE)
+    }
+
     /// Points just either side (`KNOT_SIDE` along x) of each interior knot line, with their
     /// outward unit normals from the top's own derivatives. On the top, beside the blend at
     /// y = 5: the top's normal. On a round, the middle of the ball's arc between its contacts at
@@ -1952,7 +2095,8 @@ fn knot_slab(kind: u64) -> KnotSlab {
 /// knot line or anywhere. The top is level along x at the side faces, so the blend's section
 /// there lies in the side face and the blend runs the edge's length exactly. The volume by the
 /// tube formula along the ball's centre curve (or the edge), its section in polar coordinates
-/// about the centre (or the edge), each knot span by itself. Judged by the truth, and by the
+/// about the centre (or the edge), each knot span by itself; the area by the blend's face less
+/// the strips it takes from the faces it meets. Judged by the truth, and by the
 /// normals just either side of each knot line on the top and on a round, which must agree.
 pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
     let slab = knot_slab(r.next_u64() % 3);
@@ -1972,6 +2116,7 @@ pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
     let act = if fillet { Act::Fillet } else { Act::Chamfer };
     let exact = Exact {
         result_volume: Some(slab.volume() - taken),
+        result_area: Some(slab.area(4) + slab.blend_area(cut, 4)),
         chain: Some(vec![Step::Act(blend(
             act,
             vec![[x, 0.0, slab.top(x, 0.0)[0]]],
@@ -4217,6 +4362,137 @@ mod tests {
             hair.blend_volume(Cut::Round(1.0), 4),
         );
         assert!((a - b).abs() < 1e-8, "{a} against {b}");
+    }
+
+    /// The area of the mesh of triangles on the grid of points `rows`, each row a curve
+    /// across the surface sampled at the same count.
+    fn mesh_area(rows: &[Vec<Vec3>]) -> f64 {
+        let tri = |a: Vec3, b: Vec3, c: Vec3| {
+            let n = cross3(sub3(b, a), sub3(c, a));
+            0.5 * dot3(n, n).sqrt()
+        };
+        rows.windows(2)
+            .map(|w| {
+                (0..w[0].len() - 1)
+                    .map(|j| {
+                        tri(w[0][j], w[1][j], w[1][j + 1]) + tri(w[0][j], w[1][j + 1], w[0][j + 1])
+                    })
+                    .sum::<f64>()
+            })
+            .sum()
+    }
+
+    /// The area `cut` adds to the knot slab, from flat triangles on the blend's face and the top's
+    /// strip and from the polygon of the front face's strip, on `n` steps along each knot span
+    /// and `m` across; the side faces' sections as the suite works them.
+    fn knot_blend_area_by_mesh(slab: &KnotSlab, cut: Cut, n: usize, m: usize) -> f64 {
+        let (mut face, mut top, mut front) = (Vec::new(), Vec::new(), Vec::new());
+        for (x0, x1, span) in slab.pieces() {
+            for i in 0..=n {
+                let x = x0 + (x1 - x0) * i as f64 / n as f64;
+                let (rim, strip_x, strip_y, foot) = match cut {
+                    Cut::Round(r) => {
+                        let (c, s) = slab.ball_in(span, x, r);
+                        let a = [0.0, -1.0, 0.0];
+                        let mm = unit3(sub3(s, c));
+                        let theta = dot3(mm, a).acos();
+                        let b = unit3(sub3(mm, mul3(a, dot3(mm, a))));
+                        let arc = (0..=m)
+                            .map(|j| {
+                                let (sn, cs) = (theta * j as f64 / m as f64).sin_cos();
+                                add3(c, mul3(add3(mul3(a, cs), mul3(b, sn)), r))
+                            })
+                            .collect::<Vec<_>>();
+                        (arc, x, s[1], add3(c, mul3(a, r)))
+                    }
+                    Cut::Chamfer(d0, d1) => {
+                        let (_, p, q) = slab.chamfer_contacts(span, x, [d0, d1]);
+                        let rule = (0..=m)
+                            .map(|j| add3(p, mul3(sub3(q, p), j as f64 / m as f64)))
+                            .collect::<Vec<_>>();
+                        (rule, q[0], q[1], p)
+                    }
+                };
+                face.push(rim);
+                top.push(
+                    (0..=m)
+                        .map(|j| {
+                            let y = strip_y * j as f64 / m as f64;
+                            [strip_x, y, slab.top(strip_x, y)[0]]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                front.push((x, foot));
+            }
+        }
+        // The front strip: the shoelace round the edge one way and the contacts back.
+        let mut ring: Vec<[f64; 2]> = front
+            .iter()
+            .map(|&(x, _)| [x, slab.top(x, 0.0)[0]])
+            .collect();
+        ring.extend(front.iter().rev().map(|&(_, p)| [p[0], p[2]]));
+        let strip = 0.5
+            * (0..ring.len())
+                .map(|i| cross2(ring[i], ring[(i + 1) % ring.len()]))
+                .sum::<f64>()
+                .abs();
+        let section = |x: f64| {
+            let span = slab.span_of(x / SIDE);
+            match cut {
+                Cut::Round(r) => {
+                    let [_, d1, _] = slab.round_spine(span, x, r);
+                    slab.round_section(span, x, r, d1, 4).0
+                }
+                Cut::Chamfer(a, b) => slab.chamfer_section(span, x, [a, b], 4).0,
+            }
+        };
+        mesh_area(&face) - mesh_area(&top) - strip - section(0.0) - section(SIDE)
+    }
+
+    #[test]
+    fn the_knot_slabs_areas_meet_a_mesh_of_the_faces() {
+        for kind in 0..3 {
+            let slab = knot_slab(kind);
+            // The slab by itself: a mesh of the top on a fine grid, and the plain faces.
+            let rows = (0..=400)
+                .map(|i| {
+                    let x = SIDE * i as f64 / 400.0;
+                    (0..=100)
+                        .map(|j| {
+                            let y = SIDE * j as f64 / 100.0;
+                            [x, y, slab.top(x, y)[0]]
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            let sides = integrate(|x| slab.top(x, 0.0)[0] + slab.top(x, SIDE)[0], 0.0, SIDE)
+                + integrate(|y| slab.top(0.0, y)[0] + slab.top(SIDE, y)[0], 0.0, SIDE);
+            let by_mesh = mesh_area(&rows) + sides + SIDE * SIDE;
+            let ours = slab.area(4);
+            assert!((ours - by_mesh).abs() < 1e-3, "{ours} against {by_mesh}");
+            assert!((ours - slab.area(16)).abs() < 1e-10);
+            for cut in [
+                Cut::Round(1.0),
+                Cut::Chamfer(1.0, 1.0),
+                Cut::Chamfer(1.0, 0.5),
+            ] {
+                let ours = slab.blend_area(cut, 4);
+                // Richardson's extrapolation of the mesh along the edge and across it, whose
+                // error falls as the square of each step.
+                let (coarse, along, fine) = (
+                    knot_blend_area_by_mesh(&slab, cut, 200, 32),
+                    knot_blend_area_by_mesh(&slab, cut, 400, 32),
+                    knot_blend_area_by_mesh(&slab, cut, 400, 64),
+                );
+                let by_mesh = fine + (along - coarse) / 3.0 + (fine - along) / 3.0;
+                assert!(
+                    (ours - by_mesh).abs() < 2e-6,
+                    "{kind} {cut:?}: {ours} against {by_mesh} ({coarse}, {along}, {fine})"
+                );
+                let finer = slab.blend_area(cut, 16);
+                assert!((ours - finer).abs() < 1e-8, "{ours} against {finer}");
+            }
+        }
     }
 
     #[test]
