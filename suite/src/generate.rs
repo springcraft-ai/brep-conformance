@@ -1232,6 +1232,18 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: rims::elliptic_prism_rim,
     },
     FeatureFamily {
+        name: "blend-spline-prism-rim",
+        version: 1,
+        count: 8,
+        draw: rims::spline_prism_rim,
+    },
+    FeatureFamily {
+        name: "chamfer-two-elliptic-drum",
+        version: 1,
+        count: 10,
+        draw: rims::elliptic_drum_chamfer_two,
+    },
+    FeatureFamily {
         name: "fillet-every-edge-of-a-curved-solid",
         version: 1,
         count: 12,
@@ -8997,13 +9009,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c6597c91da912e69" {
+        if got != "3187af5ea74d1627" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c6597c91da912e69");
+        assert_eq!(got, "3187af5ea74d1627");
     }
 
     #[test]
