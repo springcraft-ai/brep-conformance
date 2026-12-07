@@ -1087,10 +1087,10 @@ the named faces, which stay where they are. The cavity is the solid they bound. 
 to nothing as it moves drops out, and the faces round it meet, so a convex round no larger than
 `thickness` leaves a sharp corner. A wall ends flush with an opening, in the surface of the open
 face, and the cavity has a sharp corner inside each concave edge of `s`. Where a wall reaches the
-opening through a convex round, the moved wall runs straight on to the open face's surface, and the
-round's own moved face drops out as above. With no faces named, the walls close round a void.
-`thickness` must be positive, and the walls must not meet: a shell exactly as thick as the part is
-refused.
+opening only through a convex round, the moved wall runs straight on to the surface of the open
+face, past the round's moved face, and the cavity ends where it passes outside `s`, so the opening
+widens there. With no faces named, the walls close round a void. `thickness` must be positive, and
+the walls must not meet: a shell exactly as thick as the part is refused.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
