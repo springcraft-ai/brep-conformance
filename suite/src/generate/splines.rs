@@ -1869,6 +1869,282 @@ pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+// ---------------------------------------------------------------------------------------------
+// fillets/ends-on-a-spline-face, on a curved top
+
+/// The heights of a slab 20 × 20 whose single bicubic span curves both ways, all between 5 and 8.
+const CURVED: [[f64; 4]; 4] = [
+    [5.0, 6.0, 7.0, 6.0],
+    [6.0, 8.0, 7.0, 5.0],
+    [7.0, 7.0, 6.0, 6.0],
+    [6.0, 5.0, 6.0, 7.0],
+];
+
+fn curved_slab() -> KnotSlab {
+    KnotSlab {
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        heights: CURVED.to_vec(),
+    }
+}
+
+/// A post standing on the curved slab: its section square to its axis `d` the square
+/// `[0, 4]²` in `ex`, `ey` from `origin` (under the top), running along `d` to `length`.
+#[derive(Clone, Copy, Debug)]
+struct Post {
+    origin: Vec3,
+    ex: Vec3,
+    ey: Vec3,
+    d: Vec3,
+    length: f64,
+}
+
+impl Post {
+    /// An upright post on the plan `[x0, x0 + 4] × [y0, y0 + 4]`, from z = 1 to 15.
+    fn upright(x0: f64, y0: f64) -> Post {
+        Post {
+            origin: [x0, y0, 1.0],
+            ex: [1.0, 0.0, 0.0],
+            ey: [0.0, 1.0, 0.0],
+            d: [0.0, 0.0, 1.0],
+            length: 14.0,
+        }
+    }
+
+    /// The post on [8, 12]² leaning `lean` toward +x about its foot's edge line through (8, ·, 1),
+    /// its top's middle at z = 15.
+    fn leaning(lean: f64) -> Post {
+        let (s, c) = lean.psin_cos();
+        Post {
+            origin: [8.0, 8.0, 1.0],
+            ex: [c, 0.0, -s],
+            ey: [0.0, 1.0, 0.0],
+            d: [s, 0.0, c],
+            length: (14.0 + 2.0 * s) / c,
+        }
+    }
+
+    fn at(&self, a: f64, b: f64, s: f64) -> Vec3 {
+        add3(
+            add3(self.origin, mul3(self.ex, a)),
+            add3(mul3(self.ey, b), mul3(self.d, s)),
+        )
+    }
+
+    fn primitive(&self) -> Primitive {
+        Primitive::Box {
+            frame: Frame {
+                origin: self.origin,
+                x: self.ex,
+                y: self.ey,
+                z: self.d,
+            },
+            size: [4.0, 4.0, self.length],
+        }
+    }
+
+    /// How far along the post's line through `(a, b)` it leaves the slab through its top: Brent's
+    /// method on the height over the top, in closed form for an upright post.
+    fn foot(&self, slab: &KnotSlab, a: f64, b: f64) -> f64 {
+        if self.d[2] == 1.0 {
+            let p = self.at(a, b, 0.0);
+            return slab.top(p[0], p[1])[0] - p[2];
+        }
+        brent(
+            |s| {
+                let p = self.at(a, b, s);
+                p[2] - slab.top(p[0], p[1])[0]
+            },
+            0.0,
+            self.length,
+            1e-15,
+        )
+        .expect("the post's line meets the top")
+    }
+
+    /// The length of the post's line through `(a, b)` above the slab's top.
+    fn above(&self, slab: &KnotSlab, a: f64, b: f64) -> f64 {
+        self.length - self.foot(slab, a, b)
+    }
+}
+
+/// `∫∫ g` over the region a blend of size `s` takes at the corner `(a0, b0)` of a square section,
+/// `out` the signs from the corner out of it: past the ball (the circle of radius `s` about
+/// `corner − out·s`), or the chord's corner triangle. For the round, with `u = s sin φ` the
+/// circle's square root becomes smooth. Eight-point Gauss–Legendre on `panels` panels each way.
+fn over_corner(
+    g: &impl Fn(f64, f64) -> f64,
+    corner: P2,
+    out: P2,
+    fillet: bool,
+    s: f64,
+    panels: usize,
+) -> f64 {
+    let c = [corner[0] - out[0] * s, corner[1] - out[1] * s];
+    let at = |u: f64, v: f64| g(c[0] + out[0] * u, c[1] + out[1] * v);
+    if fillet {
+        swept::gauss(
+            &|phi: f64| {
+                let (sn, cs) = phi.psin_cos();
+                let u = s * sn;
+                s * cs * swept::gauss(&|v| at(u, v), s * cs, s, panels)
+            },
+            0.0,
+            FRAC_PI_2,
+            panels,
+        )
+    } else {
+        swept::gauss(
+            &|u: f64| swept::gauss(&|v| at(u, v), s - u, s, panels),
+            0.0,
+            s,
+            panels,
+        )
+    }
+}
+
+/// `∫∫ g` over the square `[0, 4]²`, by eight-point Gauss–Legendre on `panels` panels each way.
+fn over_square(g: &impl Fn(f64, f64) -> f64, panels: usize) -> f64 {
+    swept::gauss(
+        &|a: f64| swept::gauss(&|b| g(a, b), 0.0, 4.0, panels),
+        0.0,
+        4.0,
+        panels,
+    )
+}
+
+/// One case of `ends-on-a-spline-face` on the curved slab: the post (0), the pit (1), the post
+/// flush with the slab's front face (2) or the post leaning 10° (3), its edge at the section's
+/// corner `corner` (with `out` the signs out of the section) blended at `s`. `(base, want,
+/// volume, a point of the edge)`.
+fn curved_post_case(
+    kind: usize,
+    corner: P2,
+    out: P2,
+    fillet: bool,
+    s: f64,
+    panels: usize,
+) -> (Shape, Shape, f64, Vec3) {
+    let slab = curved_slab();
+    let prim: Shape = slab.primitive().into();
+    let slab_volume = slab.volume();
+    let post = match kind {
+        2 => Post::upright(8.0, 0.0),
+        3 => Post::leaning(10f64.to_radians()),
+        _ => Post::upright(8.0, 8.0),
+    };
+    // The region the blend takes or fills, as the section's corner piece along the post's axis.
+    let c = [corner[0] - out[0] * s, corner[1] - out[1] * s];
+    let lo = [c[0].min(corner[0]), c[1].min(corner[1])];
+    let far = 30.0;
+    let quad = Primitive::Box {
+        frame: Frame {
+            origin: post.at(lo[0], lo[1], -far),
+            x: post.ex,
+            y: post.ey,
+            z: post.d,
+        },
+        size: [s, s, 2.0 * far + post.length],
+    };
+    let region: Shape = if fillet {
+        Shape::bool(
+            Op::Difference,
+            quad,
+            rod(
+                post.at(c[0], c[1], -far - 1.0),
+                post.at(c[0], c[1], far + 1.0 + post.length),
+                s,
+            ),
+        )
+    } else {
+        let mid = post.at(
+            corner[0] - out[0] * s / 2.0,
+            corner[1] - out[1] * s / 2.0,
+            0.0,
+        );
+        let n = unit3(add3(mul3(post.ex, out[0]), mul3(post.ey, out[1])));
+        Shape::bool(Op::Intersection, quad, halfspace(mid, n, post.d))
+    };
+    let edge_point = post.at(
+        corner[0],
+        corner[1],
+        0.5 * (post.foot(&slab, corner[0], corner[1]) + post.length),
+    );
+    if kind == 1 {
+        let pit = axis_box([8.0, 8.0, 2.0], [12.0, 12.0, 20.0]);
+        let base = Shape::bool(Op::Difference, prim.clone(), pit.clone());
+        let fill = Shape::bool(
+            Op::Intersection,
+            region,
+            Shape::bool(Op::Intersection, prim.clone(), pit),
+        );
+        let depth = |a: f64, b: f64| slab.top(8.0 + a, 8.0 + b)[0] - 2.0;
+        let volume = slab_volume - over_square(&depth, panels)
+            + over_corner(&depth, corner, out, fillet, s, panels);
+        let point = [
+            8.0 + corner[0],
+            8.0 + corner[1],
+            0.5 * (2.0 + slab.top(8.0 + corner[0], 8.0 + corner[1])[0]),
+        ];
+        return (
+            base.clone(),
+            Shape::bool(Op::Union, base, fill),
+            volume,
+            point,
+        );
+    }
+    let above = |a: f64, b: f64| post.above(&slab, a, b);
+    let base = Shape::bool(Op::Union, prim.clone(), post.primitive());
+    let want = Shape::bool(
+        Op::Union,
+        prim,
+        Shape::bool(Op::Difference, post.primitive(), region),
+    );
+    let volume = slab_volume + over_square(&above, panels)
+        - over_corner(&above, corner, out, fillet, s, panels);
+    (base, want, volume, edge_point)
+}
+
+/// `ends-on-a-spline-face` on a slab whose top curves both ways: an upright post on it, a pit in
+/// it, a post flush with its front face, or a post leaning 10°, one edge along the post's axis
+/// rounded or chamfered. The blend runs on and is cut by the top, so it takes or fills the
+/// section's corner piece along the axis, from the top to the post's top (or the pit's floor):
+/// `∫∫ (length above the top) dA` over that piece, the length in closed form for an upright post
+/// and by Brent's method along a leaning one. The result is a boolean of primitives.
+pub(super) fn ends_on_a_curved_spline_face(r: &mut Rng) -> Drawn {
+    let kind = (r.next_u64() % 4) as usize;
+    let i = (r.next_u64() % 4) as usize;
+    // Corners in the section's own coordinates; the flush post's edge at (12, 0) is its corner
+    // (4, 0), where the top and the front face meet.
+    let (corner, out) = if kind == 2 && r.next_u64().is_multiple_of(2) {
+        ([4.0, 0.0], [1.0, -1.0])
+    } else {
+        let a = if i.is_multiple_of(2) { 0.0 } else { 4.0 };
+        let b = if i / 2 == 0 { 0.0 } else { 4.0 };
+        (
+            [a, b],
+            [
+                if a == 0.0 { -1.0 } else { 1.0 },
+                if b == 0.0 { -1.0 } else { 1.0 },
+            ],
+        )
+    };
+    let fillet = r.next_u64().is_multiple_of(2);
+    let s = if r.next_u64().is_multiple_of(2) {
+        1.0
+    } else {
+        r.range(0.5, 1.8)
+    };
+    let (base, want, volume, point) = curved_post_case(kind, corner, out, fillet, s, 4);
+    let act = if fillet { Act::Fillet } else { Act::Chamfer };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(act, vec![point], s, vec![]))]),
+        variant: Some("fillets/ends-on-a-spline-face"),
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2343,5 +2619,40 @@ mod tests {
                 "{coarse}"
             );
         }
+    }
+    #[test]
+    fn a_curved_slabs_posts_have_converged_and_meet_the_plane_slabs_forms() {
+        // Twice the panels move nothing past rounding.
+        for kind in 0..4 {
+            for fillet in [true, false] {
+                let (corner, out) = ([4.0, 4.0], [1.0, 1.0]);
+                let v4 = curved_post_case(kind, corner, out, fillet, 1.3, 4).2;
+                let v8 = curved_post_case(kind, corner, out, fillet, 1.3, 8).2;
+                assert!(
+                    (v4 - v8).abs() < 1e-10,
+                    "{kind} {fillet}: {v4} against {v8}"
+                );
+            }
+        }
+        // On a flat top 7 high (every height 7) the upright post above it is 16 × 8, and the
+        // round takes 8(1 − π/4)s², the chamfer 8s²/2.
+        let flat = |a: f64, b: f64| {
+            let _ = (a, b);
+            8.0
+        };
+        let s: f64 = 1.3;
+        let round = over_corner(&flat, [4.0, 0.0], [1.0, -1.0], true, s, 4);
+        let chamfer = over_corner(&flat, [0.0, 4.0], [-1.0, 1.0], false, s, 4);
+        assert!((round - 8.0 * (1.0 - FRAC_PI_4) * s * s).abs() < 1e-13);
+        assert!((chamfer - 4.0 * s * s).abs() < 1e-13);
+        assert!((over_square(&flat, 4) - 128.0).abs() < 1e-12);
+        // A leaning post's line is as long above the top as the brute walk along it says.
+        let post = Post::leaning(10f64.to_radians());
+        let slab = curved_slab();
+        let foot = post.foot(&slab, 1.0, 2.0);
+        let p = post.at(1.0, 2.0, foot);
+        assert!((p[2] - slab.top(p[0], p[1])[0]).abs() < 1e-12);
+        // Its top's middle is at z = 15.
+        assert!((post.at(2.0, 2.0, post.length)[2] - 15.0).abs() < 1e-12);
     }
 }
