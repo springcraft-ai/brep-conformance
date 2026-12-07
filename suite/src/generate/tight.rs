@@ -94,6 +94,253 @@ impl SquareTurn {
     }
 }
 
+/// A box `a × b × h` whose upright edge at `(a, 0)` an earlier round has rounded `rho`, as a
+/// prism on the rounded outline.
+fn rounded_box(a: f64, b: f64, h: f64, rho: f64) -> Primitive {
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![rounded(
+                &[[0.0, 0.0], [a, 0.0], [a, b], [0.0, b]],
+                &[0.0, rho, 0.0, 0.0],
+            )],
+        },
+        height: h,
+    }
+}
+
+/// [`rounded_box`]'s top edges along `y = 0` and `x = a` and the earlier round's top arc, one
+/// tangent chain, rounded by a ball of radius `r` larger than `rho`. The chain ends at the box's
+/// sharp corners `(0, 0, h)` and `(a, b, h)`, each with one named edge, where the round runs on and
+/// is cut by the end face. The arc turns more tightly than the ball, so the path of centres, the
+/// two runs inset by `r` at `h − r`, turns sharply at `(a − r, r)` (α = 90°).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Crossing {
+    pub a: f64,
+    pub b: f64,
+    pub h: f64,
+    pub turn: SquareTurn,
+}
+
+impl Crossing {
+    /// The centre of the ball about the turn.
+    pub(super) fn centre(&self) -> Vec3 {
+        let r = self.turn.r;
+        [self.a - r, r, self.h - r]
+    }
+
+    /// What the pivoting ball leaves: the prism to `h − r`, and above it the quarter plane
+    /// `x ≤ a − r, y ≥ r` cut to the box and swelled by `s = √(r² − (z − h + r)²)`, whose section
+    /// `(a − r)(b − r) + s(a + b − 2r) + πs²/4` integrates over the top layer as
+    /// `∫ s dz = πr²/4`, `∫ s² dz = 2r³/3`.
+    pub(super) fn least(&self) -> f64 {
+        let (a, b, h) = (self.a, self.b, self.h);
+        let (r, rho) = (self.turn.r, self.turn.rho);
+        let outline = a * b - rho * rho * (1.0 - FRAC_PI_4);
+        (h - r) * outline
+            + r * (a - r) * (b - r)
+            + (a + b - 2.0 * r) * PI * r * r / 4.0
+            + PI * r.ppowi(3) / 6.0
+    }
+
+    /// The most an acceptable result holds: the pivoting result with the solid in its place
+    /// inside the ball about the turn.
+    pub(super) fn most(&self) -> f64 {
+        self.least() + self.turn.taken()
+    }
+
+    /// The pivoting result outside the ball, where it is the answer.
+    pub(super) fn outside(&self) -> f64 {
+        self.most() - self.turn.held()
+    }
+
+    /// The pivoting result as a boolean of primitives: the prism to `h − r`, the quarter plane's
+    /// box above it, a rod along each run's path of centres and the ball at the turn.
+    pub(super) fn pivot(&self) -> Shape {
+        let (a, b, h) = (self.a, self.b, self.h);
+        let r = self.turn.r;
+        let z = h - r;
+        let c = self.centre();
+        [
+            axis_box([0.0, r, z], [a - r, b, h]).into(),
+            rod([0.0, r, z], c, r).into(),
+            rod(c, [a - r, b, z], r).into(),
+            sphere(c, r).into(),
+        ]
+        .into_iter()
+        .fold(rounded_box(a, b, z, self.turn.rho).into(), |s, p: Shape| {
+            Shape::bool(Op::Union, s, p)
+        })
+    }
+}
+
+/// `fillets/crossing-an-earlier-round` where the second round is larger than the first: the top
+/// edge along `y = 0` of a box whose upright edge was rounded `rho`, rounded `r > rho`. Its chain
+/// runs over the earlier round onto the next top edge, and turns there more tightly than the
+/// ball: the runs are exact, and within the ball about the turn the result is open between the
+/// solid and what the pivoting ball leaves (sound).
+pub(super) fn crossing_an_earlier_round(rng: &mut Rng) -> FeatureDraw {
+    let r = rng.range(1.0, 3.0);
+    let turn = SquareTurn {
+        r,
+        rho: r * rng.range(0.1, 0.8),
+    };
+    let big = turn.reach();
+    let cr = Crossing {
+        a: r + big + rng.range(2.0, 8.0),
+        b: r + big + rng.range(2.0, 8.0),
+        h: r + big + rng.range(1.0, 5.0),
+        turn,
+    };
+    let (a, b, h) = (cr.a, cr.b, cr.h);
+    let base = rounded_box(a, b, h, turn.rho);
+    let pivot = cr.pivot();
+    let ball: Shape = sphere(cr.centre(), big).into();
+    let outer = Shape::bool(
+        Op::Union,
+        pivot.clone(),
+        Shape::bool(Op::Intersection, base.clone(), ball.clone()),
+    );
+    // Along each run, short of the ball, the round touches the top `r` in from the edge and the
+    // side `r` down, and takes a corner sliver every result leaves.
+    let (x, y) = (0.5 * (a - r - big), 0.5 * (b + r + big));
+    let contacts = vec![
+        ([x, r, h], [0.0, 0.0, 1.0]),
+        ([x, 0.0, h - r], [0.0, -1.0, 0.0]),
+        ([a - r, y, h], [0.0, 0.0, 1.0]),
+        ([a, y, h - r], [1.0, 0.0, 0.0]),
+    ];
+    let away = vec![[x, 0.05 * r, h - 0.05 * r], [a - 0.05 * r, y, h - 0.05 * r]];
+    // Down the corner's diagonal onto the turn: every face there is smooth in every acceptable
+    // result, as the corner joins what it meets with no crease.
+    let (s3, s2, s6) = (3f64.sqrt(), 2f64.sqrt(), 6f64.sqrt());
+    let scan = Scan {
+        from: [a + 1.0, -1.0, h + 1.0],
+        along: [-1.0 / s3, 1.0 / s3, -1.0 / s3],
+        across: [[1.0 / s2, 1.0 / s2, 0.0], [1.0 / s6, -1.0 / s6, -2.0 / s6]],
+        half: r,
+        size: turn.rho,
+        curvature: false,
+        same: Vec::new(),
+    };
+    let exact = Exact {
+        variant: Some("fillets/crossing-an-earlier-round"),
+        sound: Some(Sound {
+            zone: Some(ball),
+            outside: cr.outside(),
+            least: cr.least(),
+            most: cr.most(),
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Between {
+                inner: Box::new(pivot),
+                outer: Box::new(outer),
+            }),
+            scans: vec![scan],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let edge = [(a - turn.rho) * rng.range(0.2, 0.6), 0.0, h];
+    (
+        base.clone(),
+        super::rolling::blend(Act::Fillet, vec![edge], r, vec![]),
+        base.into(),
+        exact,
+    )
+}
+
+/// A shape moved by a rigid motion, each primitive in it moved.
+fn moved(s: &Shape, m: &Rigid) -> Shape {
+    match s {
+        Shape::Prim(p) => p.moved(m).into(),
+        Shape::Bool(op, a, b) => Shape::bool(*op, moved(a, m), moved(b, m)),
+    }
+}
+
+/// `fillets/pocket-floor-loop` with tight corners: a block less a pocket on
+/// `fillet-top-loop-with-tight-corners`' outline, 10 deep, whose floor loop is rounded in one call.
+/// Filleting the concave edges of `B − C` gives the surface of the convex fillet of `C`, so the
+/// pocket's space is the convex twin turned upside down: the half-turn about the line `y = 10,
+/// z = 5`, which the outline's mirror symmetry in `y = 10` maps onto itself. The runs and the R6
+/// corners are exact; within a ball about each tight turn the result lies between the block less
+/// the pocket and the block less what the pivoting ball leaves of it (sound).
+pub(super) fn pocket_floor_loop_tight(rng: &mut Rng) -> Drawn {
+    let rad = if rng.next_u64().is_multiple_of(2) {
+        1.5
+    } else {
+        rng.range(1.0, 2.0)
+    };
+    let tl = super::curved::TightLoop { r: rad };
+    let over = Rigid {
+        r: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+        t: [0.0, 20.0, 10.0],
+    };
+    let prism = |height: f64| Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![tl.outline()],
+        },
+        height,
+    };
+    let block = axis_box([-5.0, -5.0, -5.0], [25.0, 25.0, 10.0]);
+    let base = Shape::bool(Op::Difference, block.clone(), prism(11.0));
+    let turns = tl.turns().map(|c| over.point(c));
+    let big = tl.reach();
+    let balls = Shape::bool(Op::Union, sphere(turns[0], big), sphere(turns[1], big));
+    let pivot = moved(&tl.pivot(), &over);
+    let widest = Shape::bool(
+        Op::Union,
+        pivot.clone(),
+        Shape::bool(Op::Intersection, prism(10.0), balls.clone()),
+    );
+    let whole = block.volume();
+    let ball = 4.0 * PI * big.ppowi(3) / 3.0;
+    let x = rng.range(7.0, 12.0);
+    // Where the fill meets the floor and the wall along y = 0, square to the run; the result's
+    // outward normal points into the pocket.
+    let contacts = vec![
+        ([x, rad, 0.0], [0.0, 0.0, 1.0]),
+        ([x, 0.0, rad], [0.0, 1.0, 0.0]),
+    ];
+    // Inside the ball that rolls along that run, which the fill never reaches.
+    let away = vec![[x, 0.4 * rad, 0.4 * rad]];
+    let (s3, s2, s6) = (3f64.sqrt(), 2f64.sqrt(), 6f64.sqrt());
+    // From the pocket into its tight corner at (20, 0, 0).
+    let scan = Scan {
+        from: [19.0 - rad, rad + 1.0, rad + 1.0],
+        along: [1.0 / s3, -1.0 / s3, -1.0 / s3],
+        across: [[1.0 / s2, 1.0 / s2, 0.0], [1.0 / s6, -1.0 / s6, 2.0 / s6]],
+        half: rad,
+        size: 0.5,
+        curvature: false,
+        same: Vec::new(),
+    };
+    let feature = super::rolling::blend(Act::Fillet, vec![[x, 0.0, 0.0]], rad, vec![]);
+    let exact = Exact {
+        variant: Some("fillets/pocket-floor-loop"),
+        chain: Some(vec![Step::Act(feature)]),
+        sound: Some(Sound {
+            zone: Some(balls),
+            outside: whole - 2.0 * ball - tl.outside(),
+            least: whole - tl.most(),
+            most: whole - tl.least(),
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Between {
+                inner: Box::new(Shape::bool(Op::Difference, block.clone(), widest)),
+                outer: Box::new(Shape::bool(Op::Difference, block, pivot)),
+            }),
+            scans: vec![scan],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +375,88 @@ mod tests {
             }
         }
         assert!((held - t.held()).abs() < 0.1, "{held} {}", t.held());
+    }
+
+    /// A crossing's pivoting shape against its stated volume, by a jittered sample over the top
+    /// layer, where it differs from the plain prism; and its share of the ball about the turn, the
+    /// solid's share less what the pivoting ball takes there, by a jittered sample over the ball.
+    #[test]
+    fn a_crossings_pivot_holds_what_its_volumes_say() {
+        let cr = Crossing {
+            a: 9.0,
+            b: 8.0,
+            h: 7.0,
+            turn: SquareTurn { r: 1.5, rho: 0.6 },
+        };
+        let (pivot, c, big) = (cr.pivot(), cr.centre(), cr.turn.reach());
+        let z0 = cr.h - cr.turn.r;
+        let mut jitter = Rng::new(3);
+        let h = 0.05;
+        let mut count = |lo: Vec3, n: [usize; 3], keep: &dyn Fn(Vec3) -> bool| {
+            let mut all = 0usize;
+            for i in 0..n[0] {
+                for j in 0..n[1] {
+                    for k in 0..n[2] {
+                        let p = [
+                            lo[0] + h * (i as f64 + jitter.range(0.0, 1.0)),
+                            lo[1] + h * (j as f64 + jitter.range(0.0, 1.0)),
+                            lo[2] + h * (k as f64 + jitter.range(0.0, 1.0)),
+                        ];
+                        all += (keep(p) && crate::oracle::contains(&pivot, p)) as usize;
+                    }
+                }
+            }
+            all as f64 * h * h * h
+        };
+        let outline = 72.0 - 0.36 * (1.0 - FRAC_PI_4);
+        let v = z0 * outline + count([0.0, 0.0, z0], [180, 160, 30], &|_| true);
+        assert!((v - cr.least()).abs() < 0.05, "{v} {}", cr.least());
+        let m = (2.0 * big / h).ceil() as usize;
+        let inside = |p: Vec3| (0..3).map(|q| (p[q] - c[q]).powi(2)).sum::<f64>() < big * big;
+        let shared = count(c.map(|x| x - big), [m; 3], &inside);
+        let want = cr.turn.held() - cr.turn.taken();
+        assert!((shared - want).abs() < 0.1, "{shared} {want}");
+    }
+
+    /// The half-turn that sets the convex twin upside down maps its prism onto itself, so the
+    /// pocket's limits are the twin's; and the pocket's volumes are the block's less the twin's.
+    #[test]
+    fn a_pocket_is_its_convex_twin_turned_over() {
+        let mut rng = Rng::new(11);
+        let (a, _, exact) = pocket_floor_loop_tight(&mut rng);
+        let sound = exact.sound.unwrap();
+        let over = Rigid {
+            r: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+            t: [0.0, 20.0, 10.0],
+        };
+        let tl = super::super::curved::TightLoop { r: 1.5 };
+        let prism: Shape = Primitive::Extrude {
+            frame: Frame::at([0.0; 3]),
+            profile: Profile {
+                loops: vec![tl.outline()],
+            },
+            height: 10.0,
+        }
+        .into();
+        let turned = moved(&prism, &over);
+        let mut jitter = Rng::new(2);
+        for _ in 0..20000 {
+            let p = [
+                jitter.range(-1.0, 21.0),
+                jitter.range(-1.0, 21.0),
+                jitter.range(-1.0, 11.0),
+            ];
+            let (x, y) = (
+                crate::oracle::contains(&prism, p),
+                crate::oracle::contains(&turned, p),
+            );
+            assert_eq!(x, y, "{p:?}");
+            // Below the floor and outside the pocket the block is whole: every result holds it.
+            if p[2] < 0.0 {
+                assert_eq!(sound.limits.as_ref().unwrap().at(p), Some(true), "{p:?}");
+            }
+        }
+        assert!(sound.least < sound.most && sound.outside < sound.least);
+        assert!(matches!(a, Shape::Bool(Op::Difference, ..)));
     }
 }

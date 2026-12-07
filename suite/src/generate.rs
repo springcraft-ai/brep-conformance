@@ -897,6 +897,12 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
 
 pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     FeatureFamily {
+        name: "fillet-crossing-an-earlier-round-tight",
+        version: 1,
+        count: 8,
+        draw: tight::crossing_an_earlier_round,
+    },
+    FeatureFamily {
         name: "rounded-boxes",
         version: 1,
         count: 20,
@@ -2436,6 +2442,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 1,
         draw: |_| parts::meshing_pair(20, 20, 2.0, 0.05, 8.0),
+    },
+    Family {
+        name: "fillet-pocket-floor-loop-tight",
+        version: 1,
+        count: 4,
+        draw: tight::pocket_floor_loop_tight,
     },
 ];
 
@@ -8170,13 +8182,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "bf621a9d164914b6" {
+        if got != "f22f2b4dd44b082b" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "bf621a9d164914b6");
+        assert_eq!(got, "f22f2b4dd44b082b");
     }
 
     #[test]

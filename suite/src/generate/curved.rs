@@ -1562,7 +1562,7 @@ pub(super) struct TightLoop {
 
 impl TightLoop {
     const WIDE: f64 = 6.0;
-    const TIGHT: f64 = 0.5;
+    pub(super) const TIGHT: f64 = 0.5;
 
     pub(super) fn outline(&self) -> Vec<Seg> {
         rounded(
@@ -1704,6 +1704,18 @@ pub(super) fn top_loop_with_tight_corners(r: &mut Rng) -> FeatureDraw {
         ([x, 0.0, z], [0.0, -1.0, 0.0]),
     ];
     let away = vec![[x, 0.05 * rad, 10.0 - 0.05 * rad]];
+    // Down the diagonal of the tight corner at (20, 0, 10): every acceptable result joins what it
+    // meets there with no crease.
+    let (s3, s2, s6) = (3f64.sqrt(), 2f64.sqrt(), 6f64.sqrt());
+    let scan = Scan {
+        from: [21.0, -1.0, 11.0],
+        along: [-1.0 / s3, 1.0 / s3, -1.0 / s3],
+        across: [[1.0 / s2, 1.0 / s2, 0.0], [1.0 / s6, -1.0 / s6, -2.0 / s6]],
+        half: rad,
+        size: TightLoop::TIGHT,
+        curvature: false,
+        same: Vec::new(),
+    };
     let exact = Exact {
         variant: Some("fillets/pocket-floor-loop"),
         sound: Some(Sound {
@@ -1718,6 +1730,7 @@ pub(super) fn top_loop_with_tight_corners(r: &mut Rng) -> FeatureDraw {
                 inner: Box::new(pivot),
                 outer: Box::new(outer),
             }),
+            scans: vec![scan],
             ..Default::default()
         }),
         ..Default::default()
