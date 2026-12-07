@@ -188,9 +188,14 @@ impl Loop {
     }
 
     /// The length of the part over [a, b].
-    #[cfg(test)]
     fn length(&self, a: f64, b: f64) -> f64 {
         self.along(|t| len2(self.at(t)[1]), a, b)
+    }
+
+    /// `∫ x ds` over the part over [a, b]: 2π times it is the area that part sweeps turned about
+    /// the y axis (Pappus's theorem).
+    fn turned_length(&self, a: f64, b: f64) -> f64 {
+        self.along(|t| self.point(t)[0] * len2(self.at(t)[1]), a, b)
     }
 
     /// Each `t` in [0, n) where `g(t)` changes sign, from a scan in steps of 1/64 refined by
@@ -304,6 +309,19 @@ fn arc_angles(c: P2, p: P2, q: P2) -> (f64, f64) {
     (a, w)
 }
 
+/// `∫ x ds` along the circle of radius `r` about `c` from `p` to `q` the short way, in closed
+/// form: `r ∫ (c₀ + r cos s) ds` over the turn, which is positive where x is.
+fn arc_length_turned(c: P2, r: f64, p: P2, q: P2) -> f64 {
+    let (a, w) = arc_angles(c, p, q);
+    let b = a + w;
+    (r * (c[0] * w + r * (b.psin() - a.psin()))).abs()
+}
+
+/// `∫ x ds` along the straight segment from `p` to `q`.
+fn chord_length_turned(p: P2, q: P2) -> f64 {
+    len2(sub2(q, p)) * 0.5 * (p[0] + q[0])
+}
+
 /// `∫ x² dy` along the straight segment from `p` to `q`, in closed form.
 fn chord_turned(p: P2, q: P2) -> f64 {
     let dx = q[0] - p[0];
@@ -401,6 +419,39 @@ impl TurnedRim {
                 whole.abs() - low + 32.0 * 32.0 * 3.0,
             )
         }
+    }
+
+    /// The area of the convex ring below the plane, or of the half ring above it on its plate:
+    /// Pappus's theorem, `2π∫ρ ds` round the meridian section's exposed boundary, the spline and
+    /// the plane's chord between the rims; the plate's own faces less the ring's footprint.
+    fn base_area(&self, convex: bool) -> f64 {
+        let m = &self.meridian;
+        let (a, b) = self.below();
+        let low = m.turned_length(a, b).abs();
+        let (r0, r1) = (m.point(self.rims[0])[0], m.point(self.rims[1])[0]);
+        let ring = PI * (r0 * r0 - r1 * r1);
+        if convex {
+            TAU * low + ring
+        } else {
+            let high = m.turned_length(0.0, m.n()).abs() - low;
+            2.0 * 32.0 * 32.0 + 4.0 * 32.0 * 3.0 - ring + TAU * high
+        }
+    }
+
+    /// The area `cut` at rim `k` adds less the area it takes: the blend's own face, turned from
+    /// the ball's arc or the chord, less the turned spline from the rim to its contact and the
+    /// plane's ring from the rim to its.
+    fn blend_area(&self, k: usize, convex: bool, cut: Cut) -> f64 {
+        let c = self.contacts(k, convex, cut);
+        let te = self.rims[k];
+        let e = self.meridian.point(te);
+        let across = match cut {
+            Cut::Round(r) => arc_length_turned(c.pole, r, c.on_first, c.on_second),
+            Cut::Chamfer(..) => chord_length_turned(c.on_first, c.on_second),
+        };
+        let spline = self.meridian.turned_length(c.t_second, te).abs();
+        let plane = 0.5 * (e[0] * e[0] - c.on_first[0] * c.on_first[0]).abs();
+        TAU * (across - spline - plane)
     }
 
     /// Which way along the meridian from rim `k` its face below (convex) or above (concave) the
@@ -579,10 +630,12 @@ pub(super) fn turned_spline_rim(r: &mut Rng) -> Drawn {
         c => c,
     };
     let mut volume = base_volume;
+    let mut area = ring.base_area(convex);
     let mut sweeps = vec![];
     for &k in &rims {
         let v = ring.blend_volume(k, convex, oriented(cut));
         volume += if convex { -v } else { v };
+        area += ring.blend_area(k, convex, oriented(cut));
         sweeps.push(ring.sweep(k, convex, oriented(cut)));
     }
     let mut points: Vec<Vec3> = rims
@@ -597,6 +650,7 @@ pub(super) fn turned_spline_rim(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, points, cut.size(), radii))]),
         truth: Some(Truth {
             base: base.clone(),
@@ -711,7 +765,6 @@ impl Beans {
         self.a.area_term(a0, a1) + self.b.area_term(b0, b1)
     }
 
-    #[cfg(test)]
     fn lens_perimeter(&self) -> f64 {
         let [(a0, a1), (b0, b1)] = self.lens_arcs();
         self.a.length(a0, a1) + self.b.length(b0, b1)
@@ -775,6 +828,17 @@ impl Beans {
             Cut::Chamfer(..) => chord_area(c.on[0], c.on[1]),
         };
         (self.a.area_term(c.t[0], c.t_on[0]) + across + self.b.area_term(c.t_on[1], c.t[1])).abs()
+    }
+
+    /// The change `cut` at crossing `k` makes to the plan's perimeter: the arc or the chord in
+    /// place of each wall from the edge to its contact.
+    fn perimeter_change(&self, k: usize, lens: bool, cut: Cut) -> f64 {
+        let c = self.plan(k, lens, cut);
+        let across = match cut {
+            Cut::Round(r) => r * arc_angles(c.pole, c.on[0], c.on[1]).1.abs(),
+            Cut::Chamfer(..) => len2(sub2(c.on[1], c.on[0])),
+        };
+        across - self.a.length(c.t[0], c.t_on[0]).abs() - self.b.length(c.t[1], c.t_on[1]).abs()
     }
 
     /// The region `cut` sweeps up the upright edge at crossing `k`, from the prisms' foot to their
@@ -867,8 +931,17 @@ pub(super) fn spline_against_spline(r: &mut Rng) -> Drawn {
     } else {
         (Shape::bool(Op::Union, pa, pb), area_a + area_b - shared)
     };
-    let change = PRISM * beans.section_area(k, lens, cut);
+    let section = beans.section_area(k, lens, cut);
+    let change = PRISM * section;
     let volume = PRISM * plan_area + if lens { -change } else { change };
+    // The prism on the plan the blend leaves: its two ends and its walls.
+    let lens_length = beans.lens_perimeter();
+    let perimeter = if lens {
+        lens_length
+    } else {
+        beans.a.length(0.0, 10.0) + beans.b.length(0.0, 10.0) - lens_length
+    } + beans.perimeter_change(k, lens, cut);
+    let area = 2.0 * (plan_area + if lens { -section } else { section }) + PRISM * perimeter;
     let edge = beans.cross[k];
     let x = beans.a.point(edge[0]);
     let mut points = vec![[x[0], x[1], r.range(1.0, 5.0)]];
@@ -893,6 +966,7 @@ pub(super) fn spline_against_spline(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, points, 1.0, radii))]),
         truth: Some(Truth {
             base: base.clone(),
@@ -4722,6 +4796,67 @@ mod tests {
                 // Converged: four times the panels agree to rounding.
                 let fine = beans.uneven_volume(along_a, pocket, d, 16);
                 assert!((fine - want).abs() < 1e-11 * want, "{want} against {fine}");
+            }
+        }
+    }
+    #[test]
+    fn the_turned_rims_and_spline_prisms_areas_meet_the_protocols() {
+        // Unblended, the areas are the protocol's own: the whole ring turned, and each prism.
+        let ring = TurnedRim::new();
+        let m = &ring.meridian;
+        let whole = TAU * m.turned_length(0.0, m.n());
+        let solid = ring.solid().area();
+        assert!(
+            (whole - solid).abs() < 1e-9 * solid,
+            "{whole} against {solid}"
+        );
+        let beans = Beans::new();
+        let prism = Beans::prism(&beans.a, 0.0, PRISM).area();
+        let mine = 2.0 * beans.a.area_term(0.0, 10.0) + PRISM * beans.a.length(0.0, 10.0);
+        assert!(
+            (mine - prism).abs() < 1e-9 * prism,
+            "{mine} against {prism}"
+        );
+        // A small blend changes the area as at a straight edge between planes meeting at the
+        // edge's angle θ: by `s(π − θ) − 2s·cot(θ/2)` along it for a round of s, whose contacts
+        // are `s·cot(θ/2)` from the edge; by `2s sin(θ/2) − 2s` for a chamfer of s. Round the
+        // rim that is 2πρ times it.
+        let s = 1e-5;
+        for convex in [true, false] {
+            for k in 0..2 {
+                let c = ring.contacts(k, convex, Cut::Round(s));
+                let e = m.point(ring.rims[k]);
+                let half = (s / len2(sub2(e, c.on_first))).patan();
+                let theta = 2.0 * half;
+                let round = TAU * e[0] * (s * (PI - theta) - 2.0 * s / half.ptan());
+                let got = ring.blend_area(k, convex, Cut::Round(s));
+                assert!(
+                    (got - round).abs() < 1e-3 * round.abs(),
+                    "{got} against {round}"
+                );
+                let chamfer = TAU * e[0] * (2.0 * s * half.psin() - 2.0 * s);
+                let got = ring.blend_area(k, convex, Cut::Chamfer(s, s));
+                assert!(
+                    (got - chamfer).abs() < 1e-3 * chamfer.abs(),
+                    "{got} against {chamfer}"
+                );
+            }
+            for k in 0..2 {
+                let c = beans.plan(k, convex, Cut::Round(s));
+                let half = (s / len2(sub2(c.edge, c.on[0]))).patan();
+                let theta = 2.0 * half;
+                let round = s * (PI - theta) - 2.0 * s / half.ptan();
+                let got = beans.perimeter_change(k, convex, Cut::Round(s));
+                assert!(
+                    (got - round).abs() < 1e-3 * round.abs(),
+                    "{got} against {round}"
+                );
+                let chamfer = 2.0 * s * half.psin() - 2.0 * s;
+                let got = beans.perimeter_change(k, convex, Cut::Chamfer(s, s));
+                assert!(
+                    (got - chamfer).abs() < 1e-3 * chamfer.abs(),
+                    "{got} against {chamfer}"
+                );
             }
         }
     }
