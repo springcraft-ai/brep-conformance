@@ -372,7 +372,11 @@ as its row in the table above says:
 - **B41, points on the boundary** (`boundary-points`). The cases call [`classify`](api.md#classify)
   on a turned primitive, at points of its faces, edges and rims, and at points a hundredth of a
   millimetre to either side of a face. The points of the first kind are `"on"`. The points to either
-  side are `"in"` and `"out"`.
+  side are `"in"` and `"out"`. Every feature case whose result's membership the suite holds exactly
+  (boxes, cylinders, balls, rings and cones, and prisms and revolutions of lines and arcs, combined)
+  asks it too, of up to 64 points of the result's exact boundary: each found by halving, 60 times,
+  the segment between two consecutive sample points that lie on either side of it. Each must be
+  `"on"`.
 - **B42, displays** (`displays`). The cases call [`display`](api.md#display) on a box, a cylinder, a
   ball, a cone, a drilled box, a box whose four upright edges are rounded, or a box drawn as a
   prism with one side in two faces, within 0.01 mm. The faces, once joined, must close, with every

@@ -1179,6 +1179,55 @@ fn placed_against<K: Kernel>(
     }))
 }
 
+/// Whether the suite's membership of `s` is exact to rounding: boxes, cylinders, balls, rings and
+/// cones, and prisms and revolutions of lines and arcs, combined. A spline outline is tested from
+/// a polygon, and a slab or a swept path by iteration, so their boundary is not known that finely.
+fn exactly_held(s: &Shape) -> bool {
+    use crate::profile::Seg;
+    match s {
+        Shape::Bool(_, x, y) => exactly_held(x) && exactly_held(y),
+        Shape::Prim(p) => match p {
+            Primitive::Box { .. }
+            | Primitive::Cylinder { .. }
+            | Primitive::Sphere { .. }
+            | Primitive::Torus { .. }
+            | Primitive::Cone { .. } => true,
+            Primitive::Extrude { profile, .. } | Primitive::Revolve { profile, .. } => profile
+                .loops
+                .iter()
+                .flatten()
+                .all(|g| matches!(g, Seg::Line { .. } | Seg::Arc { .. })),
+            _ => false,
+        },
+    }
+}
+
+/// How many points of the boundary B41 asks about in a feature's result.
+const BOUNDARY_POINTS: usize = 64;
+
+/// Points of the exact boundary of the solid `holds` describes: for each pair of consecutive
+/// sample points it places on either side, the segment between them halved 60 times, to well
+/// under a picometre, and its end inside kept. Up to [`BOUNDARY_POINTS`] of them.
+fn boundary_points(pts: &[Vec3], truth: &[bool], holds: impl Fn(Vec3) -> bool) -> Vec<Vec3> {
+    pts.windows(2)
+        .zip(truth.windows(2))
+        .filter(|(_, t)| t[0] != t[1])
+        .take(BOUNDARY_POINTS)
+        .map(|(p, t)| {
+            let (mut inside, mut outside) = if t[0] { (p[0], p[1]) } else { (p[1], p[0]) };
+            for _ in 0..60 {
+                let mid = [0, 1, 2].map(|i| 0.5 * (inside[i] + outside[i]));
+                if holds(mid) {
+                    inside = mid;
+                } else {
+                    outside = mid;
+                }
+            }
+            inside
+        })
+        .collect()
+}
+
 /// How many faces, edges and vertices a STEP file holds: its `ADVANCED_FACE`, `EDGE_CURVE` and
 /// `VERTEX_POINT` instances. Two writes of one solid by one kernel hold as many of each.
 fn step_topology(text: &str) -> [usize; 3] {
@@ -1356,7 +1405,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             let holds = |p: Vec3| want_holds(c, p);
             let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
             let blended = attempt(|| act(k, &a, f)).ok();
-            match blended.and_then(|s| placed(k, &s, &pts)) {
+            match blended.as_ref().and_then(|s| placed(k, s, &pts)) {
                 Some(Ok(gotten)) => {
                     let (off, excused) = misplaced(&pts, &gotten, &truth, holds);
                     check(
@@ -1371,6 +1420,37 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                 }
                 Some(Err(why)) => check("B15", false, why),
                 None => {}
+            }
+            // B41 over the result: points of its exact boundary are "on" it. They are found by
+            // halving the segment between sample points the exact solid places on either side,
+            // where its membership is exact: primitives of lines and arcs, no swept truth.
+            if c.exact.truth.is_none() && exactly_held(&c.b) {
+                let on = boundary_points(&pts, &truth, holds);
+                if let (Some(s), false) = (&blended, on.is_empty()) {
+                    match attempt(|| k.classify(s, &on)) {
+                        Ok(sides) => {
+                            let off: Vec<&Vec3> = on
+                                .iter()
+                                .zip(&sides)
+                                .filter(|(_, side)| **side != crate::model::Side::On)
+                                .map(|(p, _)| p)
+                                .collect();
+                            check(
+                                "B41",
+                                tally("boundary points not on it", off.len(), 0)
+                                    && sides.len() == on.len(),
+                                format!(
+                                    "{} of {} points of the boundary not on it{}",
+                                    off.len(),
+                                    on.len(),
+                                    off.first().map_or(String::new(), |p| format!(": {p:?}"))
+                                ),
+                            );
+                        }
+                        Err(e) if e.outcome() == Outcome::Unsupported => {}
+                        Err(e) => check("B41", false, unplaced(&e.message())),
+                    }
+                }
             }
         }
         // B16: blending the moved solid at the moved points gives the result moved.
@@ -5217,5 +5297,28 @@ mod tests {
                     #9=( GEOMETRIC_REPRESENTATION_CONTEXT(3) );\n\
                     #10=ADVANCED_FACE ('',(#2),#3,.F.);\nENDSEC;";
         assert_eq!(step_topology(text), [2, 1, 1]);
+    }
+
+    #[test]
+    fn halving_between_sample_points_finds_points_of_a_ball_s_boundary() {
+        let ball: Shape = Primitive::Sphere {
+            frame: crate::model::Frame::at([0.5, -1.0, 2.0]),
+            radius: 1.7,
+        }
+        .into();
+        let pts = oracle::samples(oracle::bounds(&ball).unwrap(), 512);
+        let holds = |p: Vec3| oracle::contains(&ball, p);
+        let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
+        let on = boundary_points(&pts, &truth, holds);
+        assert_eq!(on.len(), BOUNDARY_POINTS);
+        for p in on {
+            let r = ((p[0] - 0.5).powi(2) + (p[1] + 1.0).powi(2) + (p[2] - 2.0).powi(2)).sqrt();
+            assert!(
+                (r - 1.7).abs() < 1e-12,
+                "{p:?} lies {} from the sphere",
+                r - 1.7
+            );
+        }
+        assert!(exactly_held(&ball));
     }
 }
