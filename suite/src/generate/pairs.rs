@@ -395,7 +395,7 @@ impl Pair {
                 if next != last {
                     // Bisect to the change.
                     let (mut l, mut h) = (lo, hi);
-                    for _ in 0..60 {
+                    for _ in 0..44 {
                         let mid = 0.5 * (l + h);
                         if count(mid) == last {
                             l = mid;
@@ -494,7 +494,7 @@ impl Pair {
     /// to graze a face or a crossing passes a ray's end, and the integrand's curvature jumps.
     fn tube(&self, f: impl Fn(f64) -> (Vec3, Vec3, f64, Vec3, usize)) -> f64 {
         let (end, times) = self.span();
-        let n = 64;
+        let n = 32;
         let at = |i: usize| end * i as f64 / n as f64;
         let pieces = |t: f64| f(t).4;
         let mut breaks = vec![0.0];
@@ -503,7 +503,8 @@ impl Pair {
             let next = pieces(at(i));
             if next != last {
                 let (mut l, mut h) = (at(i - 1), at(i));
-                for _ in 0..60 {
+                // Near is enough: the adaptive rule closes in on a kink left inside a piece.
+                for _ in 0..20 {
                     let mid = 0.5 * (l + h);
                     if pieces(mid) == last {
                         l = mid;
@@ -516,30 +517,19 @@ impl Pair {
             last = next;
         }
         breaks.push(end);
+        let g = |t: f64| {
+            let (d1, d2, a, m, _) = f(t);
+            let speed = norm(d1);
+            a * speed - dot(m, d2) / speed
+        };
+        // To 10⁻⁹ of the volume, or of 1 mm³: ten-thousandths of what the suite's tolerance
+        // moves it by.
+        let size = end * g(0.5 * end).abs();
+        let density = 1e-9 * size.max(1.0) / end;
         times
             * breaks
                 .windows(2)
-                .map(|w| {
-                    // Gray's tube formula, as `swept::tube_volume`, to 10⁻¹⁰ mm³ or of the
-                    // volume: a hundred-thousandth of what the suite's tolerance moves it by, where
-                    // the sections' own quadrature leaves rounding noise near 10⁻¹¹.
-                    let g = |t: f64| {
-                        let (d1, d2, a, m, _) = f(t);
-                        let speed = norm(d1);
-                        a * speed - dot(m, d2) / speed
-                    };
-                    let mut n = 8;
-                    let mut last = swept::gauss(&g, w[0], w[1], n);
-                    loop {
-                        n *= 2;
-                        let next = swept::gauss(&g, w[0], w[1], n);
-                        if (next - last).abs() <= 1e-10 * next.abs().max(1.0) {
-                            break next;
-                        }
-                        assert!(n < 1 << 14, "the tube formula did not converge: {next}");
-                        last = next;
-                    }
-                })
+                .map(|w| adaptive(&g, w[0], w[1], end / 8.0, density))
                 .sum::<f64>()
     }
 
@@ -693,13 +683,13 @@ fn integrate4(f: impl Fn(f64) -> [f64; 4], a: f64, b: f64) -> [f64; 4] {
         }
         sum
     };
-    let mut n = 4;
+    let mut n = 1;
     let mut last = run(n);
     while n < 1 << 12 {
         n *= 2;
         let next = run(n);
         let scale = next.iter().fold(b - a, |m, v| m.max(v.abs()));
-        if (0..4).all(|k| (next[k] - last[k]).abs() <= 1e-12 * scale) {
+        if (0..4).all(|k| (next[k] - last[k]).abs() <= 1e-11 * scale) {
             return next;
         }
         last = next;
@@ -884,9 +874,9 @@ fn over_disc(f: impl Fn(f64, f64) -> f64, cx: f64, rad: f64) -> f64 {
 /// Curved faces against curved faces, off any common axis, by the draft's placements: a rod of
 /// radius 3 through a ball of radius 10, its axis 4 from the centre, and a rod of radius 2 through
 /// the tube of a ring (major 10, minor 3) square to its plane; each united (concave) or bored
-/// (convex), its upper edge rounded 1, chamfered 1 or chamfered 1 along the ball and 0.5 along the
-/// rod; the ring's edge rounded only, the bore through it at 0.3, which leaves the ball room in
-/// the tube. Judged by the truth; the volume by the tube formula.
+/// (convex), its upper edge rounded 1, chamfered 1 or chamfered 1 along the ball or ring and 0.5
+/// along the rod; the bore through the ring at 0.3 of those, which leaves the ball room in the
+/// tube. Judged by the truth; the volume by the tube formula.
 pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
     use crate::generate::{Op, Primitive};
     use crate::model::Frame;
@@ -952,10 +942,6 @@ pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::ge
     if !union && cx == 10.0 {
         // The bore's offset by r stays inside the tube's by r only while 2 + r < 3 − r.
         blend = scaled(0.3, pick);
-    }
-    if cx == 10.0 && pick != 0 {
-        // The ring's chamfers take half a minute of quadrature in a debug build: rounded only.
-        blend = Blend::Round(if union { 1.0 } else { 0.3 });
     }
     let pair = Pair {
         a,
@@ -1076,6 +1062,14 @@ fn poly_roots(c: &[f64], lo: f64, hi: f64) -> Vec<f64> {
     if c.len() < 2 {
         return vec![];
     }
+    if c.len() == 2 {
+        let t = -c[0] / c[1];
+        return if c[1] != 0.0 && t > lo && t <= hi {
+            vec![t]
+        } else {
+            vec![]
+        };
+    }
     let deriv: Vec<f64> = c[1..]
         .iter()
         .enumerate()
@@ -1098,4 +1092,24 @@ fn poly_roots(c: &[f64], lo: f64, hi: f64) -> Vec<f64> {
         }
     }
     out
+}
+
+/// ∫ g over [a, b] to `density` times its width, by eight-point Gauss–Legendre on panels no
+/// wider than `widest`, halved again wherever a panel and its two halves disagree: a kink the
+/// section's split missed costs a few panels about it, not a finer grid everywhere.
+fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, density: f64) -> f64 {
+    fn step(g: &impl Fn(f64) -> f64, a: f64, b: f64, whole: f64, w: [f64; 2], depth: u32) -> f64 {
+        let [widest, density] = w;
+        let m = 0.5 * (a + b);
+        let (l, r) = (swept::gauss(g, a, m, 1), swept::gauss(g, m, b, 1));
+        if (l + r - whole).abs() <= density * (b - a) && b - a <= widest {
+            return l + r;
+        }
+        assert!(
+            depth > 0,
+            "the tube formula did not converge over [{a}, {b}]"
+        );
+        step(g, a, m, l, w, depth - 1) + step(g, m, b, r, w, depth - 1)
+    }
+    step(g, a, b, swept::gauss(g, a, b, 1), [widest, density], 48)
 }
