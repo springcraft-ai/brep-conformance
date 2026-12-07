@@ -556,6 +556,317 @@ pub(super) fn elliptic_foot_and_hole(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// A piece of a plane outline: its point, derivative, outward unit normal and the normal's
+/// derivative at a parameter, over a range, closed where it runs round the whole outline.
+type Piece = (Box<dyn Fn(f64) -> Outlined>, f64, f64, bool);
+type Outlined = ([f64; 2], [f64; 2], [f64; 2], [f64; 2]);
+
+/// The stadium `2·half` between its arcs' centres on the x axis, of radius `rad`: its four
+/// smooth pieces counter-clockwise from the bottom line's left end, each by arc length, and its
+/// loop.
+fn stadium(half: f64, rad: f64) -> (Vec<Piece>, Vec<Seg>) {
+    let line = |y: f64, dir: f64| -> Box<dyn Fn(f64) -> Outlined> {
+        Box::new(move |s: f64| {
+            (
+                [dir * (s - half), y],
+                [dir, 0.0],
+                [0.0, y.signum()],
+                [0.0, 0.0],
+            )
+        })
+    };
+    let arc = |cx: f64, start: f64| -> Box<dyn Fn(f64) -> Outlined> {
+        Box::new(move |s: f64| {
+            let (sn, co) = (start + s / rad).psin_cos();
+            (
+                [cx + rad * co, rad * sn],
+                [-sn, co],
+                [co, sn],
+                [-sn / rad, co / rad],
+            )
+        })
+    };
+    let (l, a) = (2.0 * half, PI * rad);
+    let pieces: Vec<Piece> = vec![
+        (line(-rad, 1.0), 0.0, l, false),
+        (arc(half, -FRAC_PI_2), 0.0, a, false),
+        (line(rad, -1.0), 0.0, l, false),
+        (arc(-half, FRAC_PI_2), 0.0, a, false),
+    ];
+    let lp = vec![
+        Seg::Line {
+            a: [-half, -rad],
+            b: [half, -rad],
+        },
+        Seg::Arc {
+            center: [half, 0.0],
+            radius: rad,
+            start: -FRAC_PI_2,
+            sweep: PI,
+        },
+        Seg::Line {
+            a: [half, rad],
+            b: [-half, rad],
+        },
+        Seg::Arc {
+            center: [-half, 0.0],
+            radius: rad,
+            start: FRAC_PI_2,
+            sweep: PI,
+        },
+    ];
+    (pieces, lp)
+}
+
+/// The slope the sloped rims stand in: `z = 7.5 − x/4`.
+fn slope(x: f64) -> f64 {
+    7.5 - x / 4.0
+}
+
+/// How far a ball's centre stands above (or below) the slope, measured upright, to lie `r` from
+/// it: `r·√(1 + 1/16)`.
+fn lift(r: f64) -> f64 {
+    r * (1.0f64 + 1.0 / 16.0).sqrt()
+}
+
+/// A round of radius `r` where an upright wall on an outline meets the slope, as a truth on
+/// `base`: the ball's centre is the outline offset outward by `r`, `lift(r)` above the slope for
+/// a boss's foot (the ball in the air, the round filling) and below it for a hole's rim (the ball
+/// in the material, the round taking). Its contacts lie straight across to the wall and along the
+/// slope's normal.
+fn sloped_truth(pieces: &[Piece], r: f64, boss: bool, base: Shape) -> crate::swept::Truth {
+    let up = if boss { 1.0 } else { -1.0 };
+    let q = (1.0f64 + 1.0 / 16.0).sqrt();
+    let nu = [0.25 / q, 0.0, 1.0 / q];
+    // The wall and the slope meet at no less than 90° − atan(1/4) inside the material or the
+    // air, so the centre is no farther than r/sin(38°) from the edge.
+    let reach = r / (0.5 * (FRAC_PI_2 - 0.25f64.patan())).psin() * 1.01;
+    let sweeps = pieces
+        .iter()
+        .map(|(at, t0, t1, closed)| {
+            let n = if *closed { 1024 } else { 256 };
+            let spine = crate::swept::Spine::sample(
+                |t| {
+                    let (p, d, m, m1) = at(t);
+                    let c = [p[0] + r * m[0], p[1] + r * m[1]];
+                    let dc = [d[0] + r * m1[0], d[1] + r * m1[1]];
+                    (
+                        [c[0], c[1], slope(c[0]) + up * lift(r)],
+                        [dc[0], dc[1], -dc[0] / 4.0],
+                        [[-m[0], -m[1], 0.0], [-up * nu[0], 0.0, -up * nu[2]]],
+                    )
+                },
+                *t0,
+                *t1,
+                n,
+                *closed,
+            );
+            crate::swept::Sweep {
+                spine,
+                section: crate::swept::Section::Round { radius: r, reach },
+                fill: boss,
+            }
+        })
+        .collect();
+    crate::swept::Truth {
+        base,
+        sweeps,
+        cut: vec![],
+        join: vec![],
+    }
+}
+
+/// `fillets/sloped-rims`: a block whose top is the slope `z = 7.5 − x/4`, with a boss standing
+/// through the slope or a hole through it, on the bean, a circle ⌀6 or a 14 × 6 slot, the edge
+/// where the upright wall meets the slope rounded 1. The ball's centre curve is the outline
+/// offset by `r`, lifted `r·√(1 + 1/16)` off the slope, so every blend point is known (the
+/// truth, Q10), though the volume has no closed form; the case is sound. Outside a box about the
+/// rim the solid is unchanged (Q4, by the outline's area and first moment); the round meets the
+/// wall and the slope tangentially just past its contacts (Q6); the hole's sharp rim is taken
+/// and the boss's balls' centres stay empty (Q9).
+pub(super) fn sloped_rim(rng: &mut Rng) -> Drawn {
+    let r = 1.0;
+    let boss = rng.next_u64().is_multiple_of(2);
+    let (pieces, lp): (Vec<Piece>, Vec<Seg>) = match rng.next_u64() % 3 {
+        0 => {
+            let o = Outline::Spline(bean());
+            let (t0, t1) = o.range();
+            let lp = o.outline();
+            (vec![(Box::new(move |t| o.at(t)), t0, t1, true)], lp)
+        }
+        1 => {
+            let o = Outline::Ellipse(Ellipse { a: 3.0, b: 3.0 });
+            let lp = o.outline();
+            (vec![(Box::new(move |t| o.at(t)), 0.0, TAU, true)], lp)
+        }
+        _ => stadium(4.0, 3.0),
+    };
+    let profile = Profile {
+        loops: vec![lp.clone()],
+    };
+    let (area, mx) = (profile.area(), profile.area_moment(1, 0));
+    let (lo, hi) = profile.bounds();
+    let (big_x, big_y) = (lo[0].abs().max(hi[0]) + 6.0, lo[1].abs().max(hi[1]) + 6.0);
+    // The block, as the trapezoid in the xz plane carried from y = big_y to −big_y.
+    let block = Primitive::Extrude {
+        frame: Frame {
+            origin: [0.0, big_y, 0.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 0.0, 1.0],
+            z: [0.0, -1.0, 0.0],
+        },
+        profile: Profile {
+            loops: vec![plane::sharp(&[
+                [-big_x, 0.0],
+                [big_x, 0.0],
+                [big_x, slope(big_x)],
+                [-big_x, slope(-big_x)],
+            ])],
+        },
+        height: 2.0 * big_y,
+    };
+    let tall = 16.0;
+    let wall = |z0: f64, h: f64| Primitive::Extrude {
+        frame: Frame::at([0.0, 0.0, z0]),
+        profile: profile.clone(),
+        height: h,
+    };
+    let block_v = 2.0 * big_y * 2.0 * big_x * 7.5;
+    // ∫∫ slope dA over the outline, by its area and first moment.
+    let under = 7.5 * area - mx / 4.0;
+    let (base, whole) = if boss {
+        (
+            Shape::bool(Op::Union, block, wall(0.0, tall)),
+            block_v + tall * area - under,
+        )
+    } else {
+        (
+            Shape::bool(Op::Difference, block, wall(-1.0, 20.0)),
+            block_v - under,
+        )
+    };
+    // The zone: the outline's box grown by 2, between 2 under and 2 over the slope there.
+    let (x0, x1, y0, y1) = (lo[0] - 2.0, hi[0] + 2.0, lo[1] - 2.0, hi[1] + 2.0);
+    let (zl, zh) = (slope(x1) - 2.0, slope(x0) + 2.0);
+    let zone = axis_box([x0, y0, zl], [x1, y1, zh]);
+    let in_block = (y1 - y0) * ((7.5 - zl) * (x1 - x0) - (x1 * x1 - x0 * x0) / 8.0);
+    let in_zone = if boss {
+        in_block + (zh - 7.5) * area + mx / 4.0
+    } else {
+        in_block - ((7.5 - zl) * area - mx / 4.0)
+    };
+    // The round's section is largest where wall and slope meet at their tightest, 90° − atan ¼:
+    // r²(cot(α/2) − (π − α)/2) < 0.38 r²; the edge is no longer than the outline times
+    // √(1 + 1/16), and the round's middle no farther out than r; a fifth more for the section's
+    // slant to the edge: a bound on what it takes or fills.
+    let len = profile.perimeter();
+    let bound = 1.2 * 0.38 * r * r * lift(1.0) * (len + TAU * r);
+    let (least, most) = if boss {
+        (whole, whole + bound)
+    } else {
+        (whole - bound, whole)
+    };
+    let truth = sloped_truth(&pieces, r, boss, base.clone());
+    let q = lift(1.0);
+    let nu = [0.25 / q, 0.0, 1.0 / q];
+    let up = if boss { 1.0 } else { -1.0 };
+    let mut contacts = Vec::new();
+    let mut away = Vec::new();
+    let mut scans = Vec::new();
+    for (k, (at, t0, t1, _)) in pieces.iter().enumerate() {
+        for f in [0.3, 0.7] {
+            let t = t0 + f * (t1 - t0);
+            let (p, _, m, _) = at(t);
+            let c = [p[0] + r * m[0], p[1] + r * m[1]];
+            let zc = slope(c[0]) + up * lift(r);
+            // Up the boss's wall past its contact, or down the hole's.
+            let side = if boss { m } else { [-m[0], -m[1]] };
+            contacts.push(([p[0], p[1], zc + up * 0.5 * r], [side[0], side[1], 0.0]));
+            // Along the slope past its contact, away from the wall.
+            let foot = [c[0] - up * r * nu[0], c[1], zc - up * r * nu[2]];
+            let past = [
+                foot[0] + 0.5 * r * m[0],
+                foot[1] + 0.5 * r * m[1],
+                foot[2] - 0.5 * r * m[0] / 4.0,
+            ];
+            contacts.push((past, nu));
+            let e = [p[0], p[1], slope(p[0])];
+            if boss {
+                away.push([c[0], c[1], zc]);
+            } else {
+                // A tenth of r into the material from the sharp rim, on the bisector; the round
+                // lies near r(√2 − 1) in from it.
+                let b = [m[0] - nu[0], m[1], -nu[2]];
+                let bl = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+                away.push([0, 1, 2].map(|i| e[i] + 0.1 * r * b[i] / bl));
+            }
+            if k == 0 && f == 0.3 {
+                // Rays from the air onto the rim or the foot, along the bisector.
+                let b = if boss {
+                    [m[0] + nu[0], m[1], nu[2]]
+                } else {
+                    [-m[0] + nu[0], -m[1], nu[2]]
+                };
+                let bl = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+                let out = b.map(|v| v / bl);
+                let along = out.map(|v| -v);
+                let t_dir = [-m[1], m[0], 0.0];
+                let cross = [
+                    along[1] * t_dir[2] - along[2] * t_dir[1],
+                    along[2] * t_dir[0] - along[0] * t_dir[2],
+                    along[0] * t_dir[1] - along[1] * t_dir[0],
+                ];
+                let cl = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+                // The rim's tangent has a slope; across the rays take its part square to them.
+                let dot = t_dir[0] * along[0] + t_dir[1] * along[1];
+                let tt = [
+                    t_dir[0] - dot * along[0],
+                    t_dir[1] - dot * along[1],
+                    -dot * along[2],
+                ];
+                let tl = (tt[0] * tt[0] + tt[1] * tt[1] + tt[2] * tt[2]).sqrt();
+                scans.push(Scan {
+                    from: [0, 1, 2].map(|i| e[i] + 2.0 * r * out[i]),
+                    along,
+                    across: [tt.map(|v| v / tl), cross.map(|v| v / cl)],
+                    half: 0.8 * r,
+                    size: r,
+                    curvature: false,
+                    same: Vec::new(),
+                });
+            }
+        }
+    }
+    let (at, t0, t1, _) = &pieces[0];
+    let (p, ..) = at(t0 + rng.range(0.1, 0.9) * (t1 - t0));
+    let exact = Exact {
+        variant: Some("fillets/sloped-rims"),
+        chain: Some(vec![Step::Act(blend(
+            Act::Fillet,
+            vec![[p[0], p[1], slope(p[0])]],
+            r,
+            vec![],
+        ))]),
+        sound: Some(Sound {
+            zone: Some(zone.into()),
+            outside: whole - in_zone,
+            least,
+            most,
+            betti: if boss { [1, 0, 0] } else { [1, 1, 0] },
+            contacts,
+            away,
+            limits: Some(Limits::Swept {
+                inner: Box::new(truth.clone()),
+                outer: Box::new(truth),
+            }),
+            scans,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,6 +1003,66 @@ mod tests {
             assert!(
                 (got - want).abs() < 0.03 * want,
                 "{top} {side}: {got} {want}"
+            );
+        }
+    }
+
+    /// Each sloped rim's zone holds what the case says of the base, by a sample; the points the
+    /// result must leave are left by the truth; each contact lies on the base's boundary with
+    /// its outward normal; the volume the truth changes is within the case's bounds.
+    #[test]
+    fn sloped_rims_hold_their_closed_forms() {
+        let mut rng = Rng::new(21);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut jitter = Rng::new(2);
+        while seen.len() < 6 {
+            let (base, _, exact) = sloped_rim(&mut rng);
+            let sound = exact.sound.unwrap();
+            let Some(Limits::Swept { inner: truth, .. }) = sound.limits else {
+                panic!("a swept truth");
+            };
+            let boss = sound.betti == [1, 0, 0];
+            let key = format!("{boss} {:.3}", crate::oracle::bounds(&base).unwrap().1[0]);
+            if !seen.insert(key) {
+                continue;
+            }
+            for p in &sound.away {
+                assert!(!truth.contains(*p), "{p:?}");
+            }
+            for (p, n) in &sound.contacts {
+                let at = |d: f64| [0, 1, 2].map(|i| p[i] + d * n[i]);
+                assert!(
+                    truth.contains(at(-1e-6)) && !truth.contains(at(1e-6)),
+                    "{p:?}"
+                );
+            }
+            let zone: Shape = sound.zone.unwrap();
+            let (lo, hi) = crate::oracle::bounds(&zone).unwrap();
+            let n = [40, 40, 16];
+            let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
+            let (mut held, mut changed) = (0.0, 0.0);
+            for i in 0..n[0] {
+                for j in 0..n[1] {
+                    for k in 0..n[2] {
+                        let q = [i, j, k].map(|x| x as f64 + jitter.range(0.0, 1.0));
+                        let q = [0, 1, 2].map(|a| lo[a] + q[a] * (hi[a] - lo[a]) / n[a] as f64);
+                        let inside = crate::oracle::contains(&base, q);
+                        if inside {
+                            held += cell;
+                        }
+                        if inside != truth.contains(q) {
+                            changed += cell;
+                        }
+                    }
+                }
+            }
+            let whole = if boss { sound.least } else { sound.most };
+            let in_zone = whole - sound.outside;
+            assert!((held - in_zone).abs() < 0.01 * in_zone, "{held} {in_zone}");
+            let bound = sound.most - sound.least;
+            assert!(
+                changed > 0.05 * bound && changed < bound,
+                "{changed} {bound}"
             );
         }
     }
