@@ -119,10 +119,11 @@ pub(super) fn spheroids(r: &mut Rng) -> Drawn {
                 c,
             );
             let exact = Exact {
+                // Touching at one point, their union is one piece or two: a contact at the
+                // limit, where either answer is right, so its Betti numbers are not asked.
                 intersection_volume: Some(0.0),
                 intersection_area: Some(0.0),
                 distance: Some(0.0),
-                betti_union: Some([1, 0, 0]),
                 variant,
                 ..Default::default()
             };

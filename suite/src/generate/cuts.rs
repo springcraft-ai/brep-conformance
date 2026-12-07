@@ -159,7 +159,9 @@ pub(super) fn sphere_pole_cut(r: &mut Rng) -> Drawn {
 /// cone only at its apex (d = 9). The piece beyond the plane is the cone over a segment of its
 /// base, of half-angle `φ = acos(d/a)`: volume `(H/3)·a²(φ − sin φ cos φ)`; its skin the base
 /// segment, the side over 2φ of the base, `a·L·φ` with L the slant, and the triangle of the cut,
-/// `a·sin φ·√(H² + d²)`. The frustum keeps that less the same piece scaled by ½ about the apex.
+/// `a·sin φ·√(H² + d²)`. The frustum keeps that less the same piece scaled by ½ about the apex;
+/// the plane meeting the cone only at its apex misses the frustum, whose top rim comes nearest,
+/// `H(d − a)/(2√(H² + d²))` from it.
 pub(super) fn cone_apex_cut(r: &mut Rng) -> Drawn {
     let (a, hgt) = (6.0, 8.0);
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
@@ -191,10 +193,15 @@ pub(super) fn cone_apex_cut(r: &mut Rng) -> Drawn {
     } else {
         (cone(f, a, 0.0, hgt), volume, segment + side + triangle)
     };
+    let gap = if frustum && d > a {
+        hgt * (d - a) / (2.0 * norm)
+    } else {
+        0.0
+    };
     let exact = Exact {
         intersection_volume: Some(volume),
         intersection_area: Some(area),
-        distance: Some(0.0),
+        distance: Some(gap),
         variant: Some("booleans/degenerate/cone-cut-through-its-apex"),
         ..Default::default()
     };

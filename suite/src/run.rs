@@ -30,7 +30,7 @@ pub const CONTRACT_VERSION: &str = "2.0.0";
 pub const RESULTS_FORMAT: u32 = 1;
 
 /// Families whose features can be thinner than the ray march sees, or touch: B26 skips them.
-const THIN: [&str; 10] = [
+const THIN: [&str; 26] = [
     "touching",
     "line-contact",
     "thin-solids",
@@ -41,6 +41,23 @@ const THIN: [&str; 10] = [
     "parallel-cylinders",
     "spline-prisms",
     "scaled",
+    // Gaps, slivers and caps a millionth across, and solids touching at a point or along a curve.
+    "pole-cuts",
+    "apex-cuts",
+    "millionth",
+    "near-breaking",
+    "past-cylinder-top",
+    "ring-tube",
+    "touching-skin",
+    "rod-nodes",
+    "hair-apart",
+    "beside-rod",
+    "parallel-cuts",
+    "off-bore",
+    "spheroids",
+    "lemons-and-apples",
+    "paraboloid-tips",
+    "key-in-pocket",
 ];
 
 /// How near two answers of a kernel lie and are one: two meetings of a ray with the faces at an
@@ -1476,6 +1493,29 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
                 vec![json!({"op": call, "outcome": if r.is_ok() { "done" } else { "refused" }})];
             let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
             return finish(c, outcome, ops, checks);
+        }
+        ReadAs::HeldOrRefused => {
+            // A refusal, or a read the kernel's checker finds invalid, is a right answer; a read
+            // it finds valid is judged below as the solid the file defensibly describes.
+            let r = attempt(|| {
+                let s = k.read_step(fx.text)?;
+                k.check(&s)
+            });
+            let said = match &r {
+                Err(Ran::Refused(e)) if e.kind != Kind::Unsupported => {
+                    Some(("refused", format!("refused, {e}")))
+                }
+                Ok(issues) if !issues.is_empty() => Some((
+                    "done",
+                    format!("read and found invalid: {}", issues.join("; ")),
+                )),
+                _ => None,
+            };
+            if let Some((how, detail)) = said {
+                let ops = vec![json!({"op": call, "outcome": how})];
+                let checks = vec![record("B18", true, detail)];
+                return finish(c, Outcome::Pass, ops, checks);
+            }
         }
         ReadAs::Solid | ReadAs::Sewn(_) => {}
     }
@@ -5022,11 +5062,24 @@ mod tests {
                 "pass",
             ),
             (ReadAs::Flagged, false, &[], "fail"),
+            (ReadAs::HeldOrRefused, true, &[], "pass"),
+            (ReadAs::HeldOrRefused, false, &[], "pass"),
+            (
+                ReadAs::HeldOrRefused,
+                false,
+                &["a void outside its shell"],
+                "pass",
+            ),
         ] {
             c.exact.fixture.as_mut().unwrap().read = how;
             let v = run(&c, kernel(2600.0, refuses, issues));
             assert_eq!(v["outcome"], outcome, "{how:?} {refuses} {v}");
-            assert_eq!(v["checks"][0]["clause"], "B18");
+            let clause = if how == ReadAs::HeldOrRefused && !refuses && issues.is_empty() {
+                "B22"
+            } else {
+                "B18"
+            };
+            assert_eq!(v["checks"][0]["clause"], clause);
         }
     }
 }

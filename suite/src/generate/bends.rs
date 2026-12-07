@@ -48,12 +48,13 @@ pub(super) fn sweep_within_bend(r: &mut Rng) -> Drawn {
     (bent(f, rho).into(), around.into(), exact)
 }
 
-/// The same disc at the bend's radius and a thousandth past it: the solid would meet itself on the
-/// bend's axis, and the sweep must be refused.
+/// The same disc a thousandth past the bend's radius, 5·10⁻³ past it: the solid would cross itself
+/// about the bend's axis, and the sweep must be refused. At the bend's radius itself the disc only
+/// touches the axis, a solid touching itself that may be built, so no case is drawn there.
 pub(super) fn sweep_past_bend(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = turned_frame(r, origin);
-    let rho = BEND * [1.0, 1.0 + 1e-3][pick(r, 2)];
+    let rho = BEND * (1.0 + 1e-3);
     let exact = Exact {
         variant: Some("constructions/rejects-sweep-tighter-than-its-profile"),
         ..Default::default()
@@ -237,6 +238,45 @@ mod tests {
                 ];
                 assert!(want.iter().any(|w| (w - profile.area()).abs() < 1e-9));
             }
+        }
+    }
+
+    #[test]
+    fn a_heavily_twisted_sweep_has_the_moments_of_its_turning_disc() {
+        // Over whole turns the disc's centre, 1.5 off the path, averages to the path: the first
+        // moment is A·ℓ·(0, 0, ℓ/2); ∫x² dV averages the disc's moments about both axes,
+        // A·ℓ·(off²/2 + ρ²/4); ∫z² dV is A·ℓ³/3.
+        use brep_protocol::path::PathCurve;
+        let (len, rad, off) = (10.0, 0.5, 1.5);
+        let a = PI * rad * rad;
+        for turns in [4.0, 16.0, 64.0, 128.0] {
+            let p = Primitive::SweepPath {
+                frame: Frame::at([0.0; 3]),
+                profile: Profile {
+                    loops: vec![circle([off, 0.0], rad, true)],
+                },
+                path: PathCurve::new(
+                    3,
+                    vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                    (0..4).map(|k| [0.0, 0.0, len * k as f64 / 3.0]).collect(),
+                ),
+                twist: TAU * turns,
+            };
+            let m = crate::mass::of(&p);
+            let v = a * len;
+            assert!((m.v - v).abs() < 1e-9 * v);
+            let f = [0.0, 0.0, v * len / 2.0];
+            for (got, want) in m.f.iter().zip(f) {
+                assert!((got - want).abs() < 1e-7 * v * len, "{turns} {:?}", m.f);
+            }
+            let xx = v * (off * off / 2.0 + rad * rad / 4.0);
+            assert!(
+                (m.s[0][0] - xx).abs() < 1e-7 * xx,
+                "{turns} {} {xx}",
+                m.s[0][0]
+            );
+            let zz = v * len * len / 3.0;
+            assert!((m.s[2][2] - zz).abs() < 1e-9 * zz);
         }
     }
 

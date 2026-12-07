@@ -320,15 +320,30 @@ pub(super) fn assembly_read(_r: &mut Rng) -> Drawn {
     (a, b, exact)
 }
 
-/// The same assembly, its third instance naming a part the file does not hold: refused.
+/// The same assembly, its third instance, the laid post, naming a part the file does not hold:
+/// refused, or read as the block and the stood post it holds, `6000 + 250π` with area
+/// `2200 + 150π` in two pieces.
 pub(super) fn assembly_missing_part(_r: &mut Rng) -> Drawn {
-    refused(
+    let held = Shape::bool(
+        Op::Union,
+        axis_box([0.0; 3], [10.0, 20.0, 30.0]),
+        Primitive::Cylinder {
+            frame: Frame::at([0.0, 0.0, 40.0]),
+            radius: 5.0,
+            height: 10.0,
+        },
+    );
+    let (a, b, mut exact) = read(
         "assembly-naming-a-missing-part.stp",
         fixture_text!("assembly-naming-a-missing-part.stp"),
-        ReadAs::Refused,
-        assembly(),
+        ReadAs::HeldOrRefused,
+        held,
+        6000.0 + 250.0 * PI,
+        2200.0 + 150.0 * PI,
         ASSEMBLY,
-    )
+    );
+    exact.fixture.as_mut().unwrap().betti = Some([2, 0, 0]);
+    (a, b, exact)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -560,14 +575,16 @@ pub(super) fn box_zero_length_edge(_r: &mut Rng) -> Drawn {
     )
 }
 
-/// A box whose void, a box of the same size, lies 30 clear of it: refused, or read and found
-/// invalid.
+/// A box whose void, a box of the same size, lies 30 clear of it: refused, read and found invalid,
+/// or read as what the file says, the box less a void it does not meet, the box itself.
 pub(super) fn void_outside(_r: &mut Rng) -> Drawn {
-    refused(
+    read(
         "void-outside-its-shell.stp",
         fixture_text!("void-outside-its-shell.stp"),
-        ReadAs::Flagged,
+        ReadAs::HeldOrRefused,
         axis_box([0.0; 3], [10.0, 20.0, 30.0]).into(),
+        6000.0,
+        2200.0,
         "step/read-a-void-outside-its-shell",
     )
 }

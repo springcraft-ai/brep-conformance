@@ -144,6 +144,9 @@ pub enum ReadAs {
     Unsewn(f64),
     /// Refuse it, or read it and find what it read invalid.
     Flagged,
+    /// Refuse it, or read it as the parts it holds, which `a` and the stated measures describe:
+    /// the file names something it does not hold beside them.
+    HeldOrRefused,
 }
 
 /// One step of a chain, applied to the solid so far.
@@ -835,7 +838,7 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
     },
     Family {
         name: "sweeps-past-a-bend",
-        version: 1,
+        version: 2,
         count: 4,
         draw: bends::sweep_past_bend,
     },
@@ -967,7 +970,7 @@ pub const STEP_FAMILIES: &[Family] = &[
     },
     Family {
         name: "fixture-assembly-missing-part",
-        version: 1,
+        version: 2,
         count: 1,
         draw: files::assembly_missing_part,
     },
@@ -1033,7 +1036,7 @@ pub const STEP_FAMILIES: &[Family] = &[
     },
     Family {
         name: "fixture-void-outside",
-        version: 1,
+        version: 2,
         count: 1,
         draw: files::void_outside,
     },
@@ -2508,7 +2511,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "cone-apex-cuts",
-        version: 1,
+        version: 2,
         count: 20,
         draw: cuts::cone_apex_cut,
     },
@@ -2598,7 +2601,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "spheroids",
-        version: 1,
+        version: 2,
         count: 24,
         draw: conics::spheroids,
     },
@@ -8409,13 +8412,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "85fc6bf9945398da" {
+        if got != "29d67a83b0b40d10" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "85fc6bf9945398da");
+        assert_eq!(got, "29d67a83b0b40d10");
     }
 
     #[test]
