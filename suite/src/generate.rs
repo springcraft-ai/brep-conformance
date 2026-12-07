@@ -28,6 +28,7 @@ mod pairs;
 mod parts;
 mod paths;
 mod plane;
+mod posts;
 mod ride;
 mod rims;
 mod robust;
@@ -1945,6 +1946,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 30,
         draw: |r| pair(sphere_halfspace(r)),
+    },
+    Family {
+        name: "post-on-a-ball",
+        version: 1,
+        count: 16,
+        draw: |r| pair(posts::post_on_a_ball(r)),
     },
     Family {
         name: "torus-halfspace",
@@ -9028,13 +9035,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "d1ebac83df00f32d" {
+        if got != "6d1f65b6bf1a0026" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "d1ebac83df00f32d");
+        assert_eq!(got, "6d1f65b6bf1a0026");
     }
 
     #[test]
