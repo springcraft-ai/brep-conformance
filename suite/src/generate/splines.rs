@@ -3813,6 +3813,17 @@ impl Bezier {
     }
 }
 
+/// Where a blend touches the pipe's side, as a function of the place round the rim: the path's
+/// parameter `s` of the nearest point, the unit `u` from it to the contact, and their
+/// derivatives `s1`, `u1`.
+#[derive(Clone, Copy, Debug)]
+struct SideContact {
+    s: f64,
+    s1: f64,
+    u: Vec3,
+    u1: Vec3,
+}
+
 /// A cap rim of the pipe, at the start of `path` (the pipe's own start, or its end with the path
 /// reversed): convex, or the start's foot on a plate (`convex` false).
 #[derive(Clone, Copy, Debug)]
@@ -3856,6 +3867,12 @@ impl PipeCap {
     /// differentiating `u·c′ = 0` again, with the nearest point's own derivative, gives `R″`.
     /// Its `on_cylinder` is the side's contact, its `on_top` the cap's.
     fn ball(&self, r: f64, theta: f64) -> RimBall {
+        self.ball_on_side(r, theta).0
+    }
+
+    /// [`PipeCap::ball`], with where its side contact lies: the path's parameter `σ` of the
+    /// nearest point and the unit `u` from it, and their derivatives along the rim.
+    fn ball_on_side(&self, r: f64, theta: f64) -> (RimBall, SideContact) {
         let [o, t, x, y] = self.frame();
         let rho = if self.convex { PIPE - r } else { PIPE + r };
         let (sn, cs) = theta.psin_cos();
@@ -3880,13 +3897,125 @@ impl PipeCap {
         let u1 = mul3(sub3(c1, mul3(d, s1)), 1.0 / rho);
         let big2 = (-dot3(u1, c1) - 2.0 * big1 * uep + big * ue) / ue;
         let c2 = add3(mul3(e, big2 - big), mul3(ep, 2.0 * big1));
-        RimBall {
-            centre: [c, c1, c2],
-            on_cylinder: add3(p, mul3(u, PIPE)),
-            on_top: sub3(c, mul3(t, r)),
-            // The cap is a plane square to t, so its contact moves as the centre does.
-            on_top_d: c1,
+        (
+            RimBall {
+                centre: [c, c1, c2],
+                on_cylinder: add3(p, mul3(u, PIPE)),
+                on_top: sub3(c, mul3(t, r)),
+                // The cap is a plane square to t, so its contact moves as the centre does.
+                on_top_d: c1,
+            },
+            SideContact { s, s1, u, u1 },
+        )
+    }
+
+    /// The chamfer's side contact at the rim's point at `phi` as a [`SideContact`]: in the plane
+    /// square to the rim it lies `d[1]` from the rim's point at the angle `β` from the cap, which
+    /// keeps it on the side, `|q − P(σ)| = 2`; `β′` by implicit differentiation of that, whose
+    /// gradient in `q` is `u`.
+    fn chamfer_side(&self, phi: f64, d: [f64; 2]) -> (Vec3, Vec3, SideContact) {
+        let [_, t, x, y] = self.frame();
+        let [_, e1, _] = self.edge(phi);
+        let (_, _, q) = self.chamfer_contacts(phi, d);
+        let (sn, cs) = phi.psin_cos();
+        let out = add3(mul3(x, cs), mul3(y, sn));
+        let out1 = add3(mul3(x, -sn), mul3(y, cs));
+        let e = self.edge(phi)[0];
+        let v = mul3(sub3(q, e), 1.0 / d[1]);
+        let (a, b) = (dot3(v, out), dot3(v, t));
+        let q_phi = add3(e1, mul3(out1, d[1] * a));
+        let q_beta = mul3(add3(mul3(out, -b), mul3(t, a)), d[1]);
+        let s = self.path.nearest(q, 0.0);
+        let [p, pd, pdd] = self.path.at(s);
+        let u = mul3(sub3(q, p), 1.0 / PIPE);
+        let beta1 = -dot3(u, q_phi) / dot3(u, q_beta);
+        let q1 = add3(q_phi, mul3(q_beta, beta1));
+        let s1 = dot3(q1, pd) / (dot3(pd, pd) - dot3(sub3(q, p), pdd));
+        let u1 = mul3(sub3(q1, mul3(pd, s1)), 1.0 / PIPE);
+        (q, q1, SideContact { s, s1, u, u1 })
+    }
+
+    /// The side's strip between the rim and the contact's curve, per unit of the rim's
+    /// parameter: the side over `(θ, λ)` as `X = P(λσ) + 2w`, `w` the unit along `u` square to
+    /// the path at `λσ`, which runs from the rim (λ = 0) to the contact (λ = 1);
+    /// `∫₀¹ |X_θ × X_λ| dλ` from its partials, by Gauss–Legendre on `panels` panels.
+    fn side_strip(&self, k: &SideContact, panels: usize) -> f64 {
+        swept::gauss(
+            &|lam: f64| {
+                let sigma = lam * k.s;
+                let [_, pd, pdd] = self.path.at(sigma);
+                let speed = dot3(pd, pd).sqrt();
+                let tt = mul3(pd, 1.0 / speed);
+                // dT/ds along the path.
+                let dt = mul3(sub3(pdd, mul3(tt, dot3(pdd, tt))), 1.0 / speed);
+                let v = sub3(k.u, mul3(tt, dot3(k.u, tt)));
+                let len = dot3(v, v).sqrt();
+                let w = mul3(v, 1.0 / len);
+                // v's derivatives for T moving by `dtt` and u by `du`.
+                let dv = |dtt: Vec3, du: Vec3| {
+                    sub3(
+                        du,
+                        add3(
+                            mul3(tt, dot3(du, tt) + dot3(k.u, dtt)),
+                            mul3(dtt, dot3(k.u, tt)),
+                        ),
+                    )
+                };
+                let dw = |dv: Vec3| mul3(sub3(dv, mul3(w, dot3(dv, w))), 1.0 / len);
+                let w_lam = dw(dv(mul3(dt, k.s), [0.0; 3]));
+                let w_theta = dw(dv(mul3(dt, lam * k.s1), k.u1));
+                let x_lam = add3(mul3(pd, k.s), mul3(w_lam, PIPE));
+                let x_theta = add3(mul3(pd, lam * k.s1), mul3(w_theta, PIPE));
+                let n = cross3(x_theta, x_lam);
+                dot3(n, n).sqrt()
+            },
+            0.0,
+            1.0,
+            panels,
+        )
+    }
+
+    /// What `cut` round the cap's rim does to the area: the blend's face added, and the strips of
+    /// the cap's plane (or the plate's top) and of the side between the rim and the contacts
+    /// taken away. The plane's strip between the rim's circle and the contact's curve, by Green's
+    /// theorem in the cap's frame (for a chamfer, a circle 2 ∓ d across); the side's as
+    /// [`PipeCap::side_strip`]. By the trapezoidal rule on `steps` steps round the rim.
+    fn blend_area(&self, cut: Cut, steps: usize, panels: usize) -> f64 {
+        let [o, _, x, y] = self.frame();
+        let h = TAU / steps as f64;
+        let (mut face, mut green, mut side) = (0.0, 0.0, 0.0);
+        for i in 0..steps {
+            let at = h * i as f64;
+            match cut {
+                Cut::Round(r) => {
+                    let (b, k) = self.ball_on_side(r, at);
+                    let [c, c1, c2] = b.centre;
+                    let a = unit3(sub3(b.on_top, c));
+                    let m = unit3(sub3(b.on_cylinder, c));
+                    face += round_face(r, a, m, c1, c2);
+                    let v = sub3(c, o);
+                    green += 0.5 * (dot3(v, x) * dot3(c1, y) - dot3(v, y) * dot3(c1, x));
+                    side += self.side_strip(&k, panels);
+                }
+                Cut::Chamfer(dp, ds) => {
+                    let (_, p, _) = self.chamfer_contacts(at, [dp, ds]);
+                    let (q, q1, k) = self.chamfer_side(at, [dp, ds]);
+                    let [_, e1, _] = self.edge(at);
+                    let into = if self.convex { -1.0 } else { 1.0 };
+                    let p1 = mul3(e1, (PIPE + into * dp) / PIPE);
+                    face += ruled_face(p, q, p1, q1, panels);
+                    side += self.side_strip(&k, panels);
+                }
+            }
         }
+        let plane = match cut {
+            Cut::Round(_) => (PI * PIPE * PIPE - h * green).abs(),
+            Cut::Chamfer(dp, _) => {
+                let into = if self.convex { -1.0 } else { 1.0 };
+                PI * (PIPE * PIPE - (PIPE + into * dp).powi(2)).abs()
+            }
+        };
+        h * (face - side) - plane
     }
 
     /// The rim's angle where it crosses the plane through `c` square to `t`, near `near`.
@@ -4027,8 +4156,8 @@ fn pipe_plate() -> Primitive {
 /// other; and the concave twin, the pipe standing on a plate with its foot blended alike. The cap
 /// is a plane and the side the pipe's, so each section is bounded by a straight trace, the ball
 /// or the chord, and the side's trace, found by root-finding on the distance from the path; the
-/// volume by the tube formula round the closed spine, as for a rim on the curved slab. Judged
-/// by the truth.
+/// volume by the tube formula round the closed spine, as for a rim on the curved slab; the area
+/// as [`PipeCap::blend_area`] works it. Judged by the truth.
 pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
     let path = Bezier { ctrl: PIPE_PATH };
     let convex = !r.next_u64().is_multiple_of(3);
@@ -4059,11 +4188,20 @@ pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
             pipe + 12.0 * 12.0 * 3.0,
         )
     };
+    // The pipe's side, 2π·2 times the path's length (the tube's area), and its caps; on the
+    // plate, the plate's area in place of the start's cap and as much of the plate's top.
+    let mut area = TAU * PIPE * path.length()
+        + if convex {
+            TAU * PIPE * PIPE
+        } else {
+            2.0 * (12.0 * 12.0 + 2.0 * 12.0 * 3.0)
+        };
     let mut sweeps = vec![];
     let mut points = vec![];
     for cap in &caps {
         let v = cap.blend_volume(cut, 64, 2);
         volume += if convex { -v } else { v };
+        area += cap.blend_area(cut, 64, 2);
         sweeps.push(cap.sweep(cut));
         points.push(cap.edge(r.range(0.0, TAU))[0]);
     }
@@ -4085,6 +4223,7 @@ pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, points, 0.5, radii))]),
         truth: Some(Truth {
             base: base.clone(),
@@ -5780,6 +5919,89 @@ mod tests {
                 }
                 assert!(dot3(d1, t).abs() < 1e-12);
                 assert!(dot3(d1, sub3(b.on_cylinder, c)).abs() < 1e-10);
+            }
+        }
+    }
+
+    /// The area `cut` round a pipe's cap rim adds, from flat triangles on the blend's face and
+    /// the side's strip and the polygons of the cap plane's, on `n` steps round the rim and `m`
+    /// across.
+    fn pipe_blend_area_by_mesh(cap: PipeCap, cut: Cut, n: usize, m: usize) -> f64 {
+        let [o, _, x, y] = cap.frame();
+        let (mut face, mut side) = (Vec::new(), Vec::new());
+        let (mut edge, mut contact) = (Vec::new(), Vec::new());
+        for i in 0..=n {
+            let at = TAU * i as f64 / n as f64;
+            let (across, p, k) = match cut {
+                Cut::Round(r) => {
+                    let (b, k) = cap.ball_on_side(r, at);
+                    let c = b.centre[0];
+                    let a = unit3(sub3(b.on_top, c));
+                    let mm = unit3(sub3(b.on_cylinder, c));
+                    let theta = dot3(a, mm).acos();
+                    let w = unit3(sub3(mm, mul3(a, dot3(mm, a))));
+                    let arc = (0..=m)
+                        .map(|j| {
+                            let (sn, cs) = (theta * j as f64 / m as f64).sin_cos();
+                            add3(c, mul3(add3(mul3(a, cs), mul3(w, sn)), r))
+                        })
+                        .collect::<Vec<_>>();
+                    (arc, b.on_top, k)
+                }
+                Cut::Chamfer(dp, ds) => {
+                    let (_, p, q) = cap.chamfer_contacts(at, [dp, ds]);
+                    let (_, _, k) = cap.chamfer_side(at, [dp, ds]);
+                    let rule = (0..=m)
+                        .map(|j| add3(p, mul3(sub3(q, p), j as f64 / m as f64)))
+                        .collect::<Vec<_>>();
+                    (rule, p, k)
+                }
+            };
+            face.push(across);
+            side.push(
+                (0..=m)
+                    .map(|j| {
+                        let lam = j as f64 / m as f64;
+                        let [pp, pd, _] = cap.path.at(lam * k.s);
+                        let tt = unit3(pd);
+                        let w = unit3(sub3(k.u, mul3(tt, dot3(k.u, tt))));
+                        add3(pp, mul3(w, PIPE))
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let flat = |q: Vec3| [dot3(sub3(q, o), x), dot3(sub3(q, o), y)];
+            edge.push(flat(cap.edge(at)[0]));
+            contact.push(flat(p));
+        }
+        let shoelace = |pts: &[P2]| 0.5 * pts.windows(2).map(|w| cross2(w[0], w[1])).sum::<f64>();
+        let plane = (shoelace(&edge) - shoelace(&contact)).abs();
+        mesh_area(&face) - mesh_area(&side) - plane
+    }
+
+    #[test]
+    fn the_pipes_areas_meet_a_mesh_of_the_faces() {
+        for cap in pipe_caps() {
+            for cut in [
+                Cut::Round(0.5),
+                Cut::Chamfer(0.5, 0.5),
+                Cut::Chamfer(0.25, 0.5),
+            ] {
+                let ours = cap.blend_area(cut, 64, 2);
+                let finer = cap.blend_area(cut, 128, 4);
+                assert!(
+                    (ours - finer).abs() < 1e-10,
+                    "{cap:?} {cut:?}: {ours} against {finer}"
+                );
+                let (coarse, along, fine) = (
+                    pipe_blend_area_by_mesh(cap, cut, 400, 16),
+                    pipe_blend_area_by_mesh(cap, cut, 800, 16),
+                    pipe_blend_area_by_mesh(cap, cut, 800, 32),
+                );
+                let by_mesh = fine + (along - coarse) / 3.0 + (fine - along) / 3.0;
+                assert!(
+                    (ours - by_mesh).abs() < 1e-6,
+                    "{cap:?} {cut:?}: {ours} against {by_mesh} ({coarse}, {along}, {fine})"
+                );
             }
         }
     }

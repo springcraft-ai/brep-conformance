@@ -2086,7 +2086,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-sweep-path-caps",
-        version: 1,
+        version: 2,
         count: 12,
         draw: splines::sweep_path_caps,
     },
@@ -8242,13 +8242,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "b0adba2a54227e76" {
+        if got != "c3f1e1d79eed3f2c" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "b0adba2a54227e76");
+        assert_eq!(got, "c3f1e1d79eed3f2c");
     }
 
     #[test]
