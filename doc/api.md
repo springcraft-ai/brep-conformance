@@ -707,7 +707,8 @@ and a box of `2·radius` about each concave one.
 Where a face the ball touches ends within the ball's reach, as at the rim of a hole through a wall,
 the ball rides the edge where the face ends, touching that edge, whichever side of the solid the
 ball is on. Where a chain turns from convex to concave, the fillet narrows to nothing where the
-faces meet flush and carries on as the other kind.
+faces meet flush and carries on as the other kind. Where the convexity changes at a vertex instead,
+the chain stops there, and each fillet ends as at a vertex with one named edge.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets. Where
 the boundary of the result is not the boundary of `s`, the boundary of the result has a tangent
@@ -1178,6 +1179,15 @@ The inputs every kernel must refuse:
 | A tube wider than its ring                                                        | `torus`                                                | Yes    |
 | Heights that do not rise                                                          | `loft_through`                                         | Yes    |
 | Sections whose holes do not pair one to one by overlap                            | `loft_through`                                         | No     |
+| Faces moved through the part                                                      | `move_faces`                                           | No     |
+| A profile swept so that the solid meets itself                                    | `sweep`, `sweep_path`                                  | No     |
+| Sections that cross each other                                                    | `loft_through`                                         | No     |
+| A tolerance of zero or less                                                       | `display`, `mesh`, `project`                           | No     |
+| A draft angle of π/2 or more                                                      | `draft`                                                | No     |
+| A height of zero or less                                                          | `slab`                                                 | No     |
+| A variable fillet on a closed chain, which has no end for `from`                  | `fillet_variable`                                      | No     |
+| An instance that names a part the file does not hold                              | `read_step`                                            | No     |
+| Faces that leave a gap                                                            | `sew`                                                  | No     |
 | A blend on an edge where the solid touches itself                                 | Every fillet and chamfer                               | No     |
 | A similarity matrix further off than `transform` allows                           | `transform`                                            | No     |
 | A radius or distance too large for the faces it must fit on                       | Every fillet and chamfer                               | Yes    |

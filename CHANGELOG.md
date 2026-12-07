@@ -28,9 +28,9 @@ of a loft).
   Each rule holds with the solid and the space round it exchanged. A fillet leaves no crease except
   where an unnamed sharp edge carries on. The ball rides the edge where a face it touches ends (a
   rim, such as a hole through a wall), and a chain turning from convex to concave narrows to nothing
-  and carries on. Smooth edges and earlier rounds are faces like any other to the ball. A fillet
-  changes nothing farther than the ball's contacts, in place of twice the radius, which was false at
-  knife edges.
+  and carries on; where the convexity changes at a vertex, the chain stops there. Smooth edges and
+  earlier rounds are faces like any other to the ball. A fillet changes nothing farther than the
+  ball's contacts, in place of twice the radius, which was false at knife edges.
 
 - [`chamfer`](doc/api.md#chamfer), [`chamfer_two`](doc/api.md#chamfer_two) and
   [`fillet_conic`](doc/api.md#fillet_conic) measure their distances straight from the edge, in the
@@ -52,9 +52,11 @@ of a loft).
 - [`transform`](doc/api.md#transform) takes a matrix within `‖MᵀM − c²I‖ ≤ 1e-8·c²` of a similarity.
 - A profile's loops may touch at isolated points, and every function builds a solid that touches
   itself, except a blend on the edge where it touches, which is refused.
-- [Refusals](doc/api.md#refusals) lists three new inputs, untested so far: loft sections whose holes
-  do not pair, a blend on an edge where the solid touches itself, and a matrix too far from a
-  similarity.
+- [Refusals](doc/api.md#refusals) lists twelve new inputs, untested so far: loft sections whose
+  holes do not pair or that cross, a blend on an edge where the solid touches itself, a matrix too
+  far from a similarity, faces moved through the part, a sweep that meets itself, a tolerance of
+  zero or less, a draft of π/2 or more, a slab height of zero or less, a variable fillet on a closed
+  chain, a STEP instance naming a missing part, and faces that leave a gap when sewn.
 - Planned for a later protocol release, as optional fields whose defaults are the behaviour above,
   so that adapters written to 1.1.0 keep working:
   - `fillet`'s `corner`: `roll`, the ball pivoting on the unnamed sharp edge between two rounds, or
