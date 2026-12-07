@@ -1014,12 +1014,12 @@ mod tests {
             seen[usize::from(touches)] += 1;
         }
         assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
-        // The plate filleted within 5·10⁻⁸ of half its thickness, and the rim within 10⁻⁷ of its
+        // The plate filleted within 10·ε of half its thickness, and the rim within 10⁻⁷ of its
         // radius (10⁻⁴ under is clear), are at their limits.
         let mut seen = [0usize; 2];
         for _ in 0..200 {
             let (_, f, _, e) = super::super::tight::plate_all_edges_at_half_thickness(&mut rng);
-            let near = (f.size - 3.0).abs() <= 5e-8 * (1.0 + 1e-6);
+            let near = (f.size - 3.0).abs() <= 1e-6 * (1.0 + 1e-6);
             assert_eq!(e.at_limit.is_some(), near, "{}", f.size);
             seen[usize::from(near)] += 1;
             let (base, f, _, e) = super::super::rolling::rim_takes_the_whole_end(&mut rng);

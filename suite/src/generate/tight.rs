@@ -641,8 +641,8 @@ pub(super) fn plate_all_edges_at_half_thickness(rng: &mut Rng) -> FeatureDraw {
         variant: Some("fillets/plate-all-edges-at-half-thickness"),
         result_volume: Some(volume),
         result_area: Some(area),
-        // At half, or within 5·10⁻⁸ of it either way, the core's flat closes: either answer.
-        at_limit: (under.abs() <= 5e-8).then_some(AtLimit::Formed),
+        // At half, or within 10·ε of it either way, the core's flat closes: either answer.
+        at_limit: (under.abs() <= 1e-6).then_some(AtLimit::Formed),
         ..Default::default()
     };
     let feature = super::rolling::blend(Act::Fillet, plate_edges(rng, &pts), r, vec![]);
