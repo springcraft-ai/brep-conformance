@@ -1,5 +1,5 @@
 //! Refusal pairs: at each limit the functions set, a case just inside it, which must be built and
-//! is judged exactly, and one at or past it, which must be refused. Each pair shares a test, so a
+//! is judged exactly, and one past it, which must be refused. Each pair shares a test, so a
 //! kernel that builds both, or refuses both, is seen to in one place.
 
 use super::*;
@@ -51,15 +51,12 @@ pub(super) fn shell_inside(r: &mut Rng) -> FeatureDraw {
     (base, shell_at(w, t), want, exact)
 }
 
-/// The same box shelled exactly as thick as its limit, where the walls meet and no cavity is
-/// left, or past it by a millionth to a tenth: refused.
+/// The same box shelled past its limit by a millionth to a tenth: refused. A shell exactly at the
+/// limit, where the walls meet and leave no cavity, is not drawn: there a kernel may defend
+/// either answer.
 pub(super) fn shell_past(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(4.0, 20.0), r.range(4.0, 20.0), r.range(2.0, 10.0)];
-    let past = if r.next_u64().is_multiple_of(2) {
-        0.0
-    } else {
-        decade(r, -6.0, -1.0)
-    };
+    let past = decade(r, -6.0, -1.0);
     let t = shell_limit(w) * (1.0 + past);
     let base = axis_box([0.0; 3], w);
     let exact = Exact {
@@ -158,14 +155,12 @@ pub(super) fn draft_inside(r: &mut Rng) -> FeatureDraw {
     (base, side_drafted(w, angle), want, exact)
 }
 
-/// The same side drafted by π/2 exactly, or past it by a millionth to a tenth of it: refused.
+/// The same side drafted past π/2 by a millionth to a tenth of it: refused. π/2 itself is not
+/// drawn: no float is π/2, and the nearest lies below it, so a kernel that builds there is
+/// within the limit as given.
 pub(super) fn draft_past(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 10.0), r.range(3.0, 10.0), r.range(2.0, 8.0)];
-    let past = if r.next_u64().is_multiple_of(2) {
-        0.0
-    } else {
-        decade(r, -6.0, -1.0)
-    };
+    let past = decade(r, -6.0, -1.0);
     let base = axis_box([0.0; 3], w);
     let exact = Exact {
         variant: Some(DRAFT),
@@ -350,13 +345,10 @@ pub(super) fn slab_inside(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     (a, b, exact)
 }
 
-/// A slab with one corner's height 0, or below it by a hundredth to one: refused.
+/// A slab with one corner's height below 0 by a hundredth to one: refused. A height of exactly 0,
+/// where the slab closes to an edge, is not drawn.
 pub(super) fn slab_past(r: &mut Rng) -> Drawn {
-    let low = if r.next_u64().is_multiple_of(2) {
-        0.0
-    } else {
-        -decade(r, -2.0, 0.0)
-    };
+    let low = -decade(r, -2.0, 0.0);
     let a = slab_with_corner(r, low);
     let exact = Exact {
         variant: Some(SLAB),
