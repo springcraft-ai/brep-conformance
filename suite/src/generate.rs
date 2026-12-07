@@ -14,6 +14,7 @@ mod curved;
 mod drawing;
 mod edits;
 mod hard;
+mod pairs;
 mod parts;
 mod paths;
 mod plane;
@@ -2015,6 +2016,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 12,
         draw: rolling::onto_an_earlier_round_short_side,
+    },
+    Family {
+        name: "fillet-analytic-pairs-off-axis",
+        version: 1,
+        count: 4,
+        draw: pairs::analytic_pairs_off_axis,
     },
     Family {
         name: "chain-after-union-l",
@@ -8168,13 +8175,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e719fdd855ae15cb" {
+        if got != "24453bbb72209ae9" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e719fdd855ae15cb");
+        assert_eq!(got, "24453bbb72209ae9");
     }
 
     #[test]
