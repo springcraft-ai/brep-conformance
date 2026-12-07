@@ -608,6 +608,8 @@ struct Beans {
     a: Loop,
     b: Loop,
     cross: [P2; 2],
+    /// The Gauss–Legendre panels [`Beans::boss_rim`] takes near each tip.
+    panels: usize,
 }
 
 /// Which way along a loop to go from a crossing to stay on the other loop's inside or outside.
@@ -655,6 +657,7 @@ impl Beans {
             a,
             b,
             cross: [cross[0], cross[1]],
+            panels: 4,
         }
     }
 
@@ -992,43 +995,202 @@ impl Beans {
     }
 }
 
-/// The lens where the two bean prisms overlap, sunk as a pocket 4 deep into a block, its rim
-/// rounded `r` (1, or 0.5 to 1.5) in one call naming both walls' top edges. The walls meet at two
-/// sharp tips, where the upright edge is concave and the two rim edges convex: the ball swings
-/// round the tip's edge, a horn torus. Run by run and tip by tip the round takes `∫(A − κM) ds +
-/// Σθ·M`, which with the lens's turning, `∫κ ds + Σθ = 2π` (Hopf's Umlaufsatz), is `L·A + 2π·M`
-/// for the lens's perimeter `L`. Judged by the truth.
+/// `∫₀ᵁ h(δ)(1 − κδ) dδ` for the depth `h` a run takes at `δ` in from its wall, in closed form,
+/// with `w = r − δ` and `c = 1 − κr`: for a round of radius `r`, `h = r − √(r² − w²)` and the
+/// antiderivative in `w` is `crw + κrw²/2 − c(w√(r² − w²) + r² asin(w/r))/2 + κ(r² − w²)^{3/2}/3`;
+/// for a chamfer `d` (as `r`), `h = w` and it is `cw²/2 + κw³/3`.
+fn run_depth(cut: Cut, kappa: f64, upper: f64) -> f64 {
+    let r = cut.size();
+    let c = 1.0 - kappa * r;
+    let g = |w: f64| match cut {
+        Cut::Round(_) => {
+            let root = (r * r - w * w).max(0.0).sqrt();
+            c * r * w + kappa * r * w * w / 2.0
+                - 0.5 * c * (w * root + r * r * (w / r).clamp(-1.0, 1.0).pasin())
+                + kappa * root.powi(3) / 3.0
+        }
+        Cut::Chamfer(..) => c * w * w / 2.0 + kappa * w.powi(3) / 3.0,
+    };
+    g(r) - g(r - upper)
+}
+
+impl Beans {
+    /// The distance from `p` to `lp`'s curve near its parameter `seed`: the foot by Newton's method
+    /// on `(p − W(u))·W′(u) = 0`.
+    fn distance_near(lp: &Loop, p: P2, seed: f64) -> f64 {
+        let mut u = seed;
+        for _ in 0..50 {
+            let [w, d, dd] = lp.at(u);
+            let v = sub2(p, w);
+            let f = dot2(v, d);
+            let df = dot2(v, dd) - dot2(d, d);
+            let step = f / df;
+            u -= step;
+            if step.abs() < 1e-15 {
+                break;
+            }
+        }
+        len2(sub2(p, lp.point(u)))
+    }
+
+    /// The volume the boss's top rim loses to a round or chamfer `cut` along both walls in one
+    /// call. Each wall's run takes a depth `h(δ)` at `δ` in from it, and goes straight on past
+    /// the tips, so the solid loses the deeper of the two runs' depths: at each point of the lens
+    /// the depth of the nearer wall's run. Wall by wall, over the lens's points nearer that wall,
+    /// in coordinates along it: `∫ |W′| ∫₀^{min(r, δ*)} h(δ)(1 − κδ) dδ dt`, with δ* where the
+    /// inward normal meets the points as near the other wall (found by Brent's method), and the
+    /// inner integral in closed form. Near a tip δ* grows from nothing as a square root of the
+    /// way along, which `t = tip + Δs²` smooths.
+    fn boss_rim(&self, cut: Cut) -> f64 {
+        let r = cut.size();
+        let [(a0, a1), (b0, b1)] = self.lens_arcs();
+        let walls = [
+            (&self.a, &self.b, a0, a1, [b1, b0]),
+            (&self.b, &self.a, b0, b1, [a1, a0]),
+        ];
+        walls
+            .into_iter()
+            .map(|(lp, other, t0, t1, other_tips)| {
+                // The other wall's parameter at the tip each end of this arc meets.
+                let near_seed = |t: f64| {
+                    if (t - t0).abs() < (t - t1).abs() {
+                        other_tips[0]
+                    } else {
+                        other_tips[1]
+                    }
+                };
+                let at = |t: f64, d: f64| {
+                    let (p, n) = (lp.point(t), lp.inward(t));
+                    [p[0] + d * n[0], p[1] + d * n[1]]
+                };
+                let gap = |t: f64, d: f64| Beans::distance_near(other, at(t, d), near_seed(t)) - d;
+                let limit = |t: f64| {
+                    if gap(t, r) >= 0.0 {
+                        r
+                    } else {
+                        brent(|d| gap(t, d), 0.0, r, 1e-15).expect("the bisector crosses")
+                    }
+                };
+                let inner =
+                    |t: f64, upper: f64| len2(lp.at(t)[1]) * run_depth(cut, lp.curvature(t), upper);
+                // Where the bisector leaves the strip r wide, near each tip.
+                let crossings: Vec<f64> = {
+                    let steps = 256;
+                    let h = (t1 - t0) / steps as f64;
+                    (0..steps)
+                        .filter_map(|i| {
+                            let (x, y) = (t0 + h * i as f64, t0 + h * (i + 1) as f64);
+                            let (gx, gy) = (gap(x.max(t0 + 1e-9), r), gap(y.min(t1 - 1e-9), r));
+                            ((gx >= 0.0) != (gy >= 0.0)).then(|| {
+                                brent(|t| gap(t, r), x.max(t0 + 1e-9), y.min(t1 - 1e-9), 1e-15)
+                                    .unwrap()
+                            })
+                        })
+                        .collect()
+                };
+                assert_eq!(
+                    crossings.len(),
+                    2,
+                    "the bisector leaves the strip once near each tip"
+                );
+                let (c0, c1) = (crossings[0], crossings[1]);
+                // The tips' pieces with t = tip + Δs², and the full strip between.
+                let tip = |from: f64, to: f64| {
+                    let g = |s: f64| {
+                        let t = from + (to - from) * s * s;
+                        2.0 * (to - from).abs() * s * inner(t, limit(t))
+                    };
+                    // Split at the knots between, where the wall's curvature bends.
+                    let (lo, hi) = (from.min(to), from.max(to));
+                    let mut ends = vec![0.0, 1.0];
+                    let mut k = lo.floor() + 1.0;
+                    while k < hi {
+                        ends.push(((k - from) / (to - from)).sqrt());
+                        k += 1.0;
+                    }
+                    ends.sort_by(f64::total_cmp);
+                    ends.windows(2)
+                        .map(|w| swept::gauss(&g, w[0], w[1], self.panels))
+                        .sum::<f64>()
+                };
+                tip(t0, c0) + lp.along(|t| inner(t, r), c0, c1) + tip(t1, c1)
+            })
+            .sum()
+    }
+}
+
+/// The block the lens stands on as a boss, its top at z = 0 and the boss's at z = 4.
+const BOSS_TOP: f64 = 4.0;
+
+/// The lens where the two bean prisms overlap, sunk as a pocket 4 deep into a block, or standing
+/// on it as a boss 4 high; its top rim blended in one call naming both walls' top edges. The walls
+/// meet at two sharp tips.
+///
+/// The pocket's rim rounded `r` (1, or 0.5 to 1.5): at a tip the upright edge is concave and the
+/// rim edges convex, so the ball swings round the tip's edge, a horn torus. Run by run and tip by
+/// tip the round takes `∫(A − κM) ds + Σθ·M`, which with the lens's turning, `∫κ ds + Σθ = 2π`
+/// (Hopf's Umlaufsatz), is `L·A + 2π·M` for the lens's perimeter `L`.
+///
+/// The boss's rim rounded or chamfered 1: at a tip all three edges are convex, so each run goes
+/// straight on and the two are trimmed against each other, the tip's upright edge carrying on as
+/// a crease; the volume as [`Beans::boss_rim`] works it. Judged by the truth: the pocket's runs and
+/// tips, or the boss's two runs along the whole of each bean.
 pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
     let beans = Beans::new();
-    let radius = if r.next_u64().is_multiple_of(2) {
+    let kind = r.next_u64() % 3;
+    let radius = if kind > 0 || r.next_u64().is_multiple_of(2) {
         1.0
     } else {
         r.range(0.5, 1.5)
     };
-    let lens = Shape::bool(
-        Op::Intersection,
-        Beans::prism(&beans.a, -4.0, 5.0),
-        Beans::prism(&beans.b, -4.0, 5.0),
-    );
-    let base = Shape::bool(Op::Difference, pocket_block(), lens);
-    let (runs, tips) = beans.pocket_rim(radius);
-    let taken = runs + tips;
-    let volume = 26.0 * 20.0 * 8.0 - 4.0 * beans.lens_area() - taken;
     let [(a0, a1), (b0, b1)] = beans.lens_arcs();
+    let top = if kind == 0 { 0.0 } else { BOSS_TOP };
     let on = |lp: &Loop, t0: f64, t1: f64, s: f64| {
         let q = lp.point(t0 + (t1 - t0) * s);
-        [q[0], q[1], 0.0]
+        [q[0], q[1], top]
     };
     let points = vec![
         on(&beans.a, a0, a1, r.range(0.3, 0.7)),
         on(&beans.b, b0, b1, r.range(0.3, 0.7)),
     ];
+    let block = 26.0 * 20.0 * 8.0;
+    let (base, volume, sweeps, act) = if kind == 0 {
+        let lens = Shape::bool(
+            Op::Intersection,
+            Beans::prism(&beans.a, -4.0, 5.0),
+            Beans::prism(&beans.b, -4.0, 5.0),
+        );
+        let (runs, tips) = beans.pocket_rim(radius);
+        (
+            Shape::bool(Op::Difference, pocket_block(), lens),
+            block - 4.0 * beans.lens_area() - runs - tips,
+            beans.pocket_sweeps(radius),
+            Act::Fillet,
+        )
+    } else {
+        let lens = Shape::bool(
+            Op::Intersection,
+            Beans::prism(&beans.a, -1.0, BOSS_TOP + 1.0),
+            Beans::prism(&beans.b, -1.0, BOSS_TOP + 1.0),
+        );
+        let (cut, act) = if kind == 1 {
+            (Cut::Round(1.0), Act::Fillet)
+        } else {
+            (Cut::Chamfer(1.0, 1.0), Act::Chamfer)
+        };
+        (
+            Shape::bool(Op::Union, pocket_block(), lens),
+            block + BOSS_TOP * beans.lens_area() - beans.boss_rim(cut),
+            beans.boss_sweeps(cut),
+            act,
+        )
+    };
     let exact = Exact {
         result_volume: Some(volume),
-        chain: Some(vec![Step::Act(blend(Act::Fillet, points, radius, vec![]))]),
+        chain: Some(vec![Step::Act(blend(act, points, radius, vec![]))]),
         truth: Some(Truth {
             base: base.clone(),
-            sweeps: beans.pocket_sweeps(radius),
+            sweeps,
             cut: vec![],
             join: vec![],
         }),
@@ -1036,6 +1198,52 @@ pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
         ..Default::default()
     };
     (base.clone(), base, exact)
+}
+
+impl Beans {
+    /// The boss rim's runs as sweeps, each along the whole of its bean: a round's ball centre `r`
+    /// in from the wall and `r` under the top, or a chamfer's edge along the top.
+    fn boss_sweeps(&self, cut: Cut) -> Vec<Sweep> {
+        let r = cut.size();
+        [&self.a, &self.b]
+            .into_iter()
+            .map(|lp| {
+                let (section, depth) = match cut {
+                    Cut::Round(_) => (
+                        Section::Round {
+                            radius: r,
+                            reach: 1.01 * SQRT_2 * r,
+                        },
+                        r,
+                    ),
+                    Cut::Chamfer(..) => (Section::Chord { reach: 1.01 * r }, 0.0),
+                };
+                let spine = Spine::sample(
+                    |t| {
+                        let [p, d, _] = lp.at(t);
+                        let n = lp.inward(t);
+                        let off = depth;
+                        let grow = 1.0 - off * lp.curvature(t);
+                        let point = [p[0] + off * n[0], p[1] + off * n[1], BOSS_TOP - off];
+                        let sides = match cut {
+                            Cut::Round(_) => [[-n[0], -n[1], 0.0], [0.0, 0.0, 1.0]],
+                            Cut::Chamfer(..) => [[0.0, 0.0, -r], [r * n[0], r * n[1], 0.0]],
+                        };
+                        (point, [d[0] * grow, d[1] * grow, 0.0], sides)
+                    },
+                    0.0,
+                    lp.n(),
+                    512,
+                    true,
+                );
+                Sweep {
+                    spine,
+                    section,
+                    fill: false,
+                }
+            })
+            .collect()
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2037,6 +2245,103 @@ mod tests {
             let [_, d1, _] = slab.round_spine(span, x, 1.0);
             let (a, m) = slab.round_section(span, x, 1.0, d1, 4);
             assert!(a > 0.0 && dot3(m, m) > 0.0);
+        }
+    }
+    #[test]
+    fn a_runs_depth_integral_is_its_closed_form() {
+        for cut in [Cut::Round(1.0), Cut::Chamfer(0.7, 0.7)] {
+            let r = cut.size();
+            for (kappa, upper) in [(0.0, r), (0.3, 0.4 * r), (-0.2, 0.9 * r)] {
+                let h = |d: f64| match cut {
+                    Cut::Round(_) => r - (r * r - (r - d) * (r - d)).sqrt(),
+                    Cut::Chamfer(..) => r - d,
+                };
+                // The round's depth has a square root at δ = 0: δ = r(1 − cos φ) smooths it.
+                let quad = integrate(
+                    |phi| {
+                        let d = r * (1.0 - phi.pcos());
+                        h(d) * (1.0 - kappa * d) * r * phi.psin()
+                    },
+                    0.0,
+                    (1.0 - upper / r).pacos(),
+                );
+                let closed = run_depth(cut, kappa, upper);
+                assert!(
+                    (quad - closed).abs() < 1e-13,
+                    "{cut:?} {kappa}: {closed} against {quad}"
+                );
+            }
+        }
+        // The full strip of a straight wall: the section's area.
+        assert!((run_depth(Cut::Round(2.0), 0.0, 2.0) - 4.0 * (1.0 - FRAC_PI_4)).abs() < 1e-14);
+    }
+
+    #[test]
+    fn the_boss_rims_truth_takes_what_its_volume_says() {
+        let beans = Beans::new();
+        let lens = Shape::bool(
+            Op::Intersection,
+            Beans::prism(&beans.a, -1.0, BOSS_TOP + 1.0),
+            Beans::prism(&beans.b, -1.0, BOSS_TOP + 1.0),
+        );
+        let base = Shape::bool(Op::Union, pocket_block(), lens);
+        for cut in [Cut::Round(1.0), Cut::Chamfer(1.0, 1.0)] {
+            let truth = Truth {
+                base: base.clone(),
+                sweeps: beans.boss_sweeps(cut),
+                cut: vec![],
+                join: vec![],
+            };
+            let (lo, hi) = ([-4.0, -6.0, BOSS_TOP - 1.0], [14.0, 6.0, BOSS_TOP]);
+            let n = [150, 100, 12];
+            let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
+            let mut sum = 0.0;
+            for i in 0..n[0] {
+                for j in 0..n[1] {
+                    for k in 0..n[2] {
+                        let idx = [i, j, k];
+                        let p = [0, 1, 2]
+                            .map(|d| lo[d] + (hi[d] - lo[d]) * (idx[d] as f64 + 0.5) / n[d] as f64);
+                        if crate::oracle::contains(&base, p) && !truth.contains(p) {
+                            sum += cell;
+                        }
+                    }
+                }
+            }
+            let want = beans.boss_rim(cut);
+            assert!(
+                (sum - want).abs() < 0.02 * want,
+                "{cut:?}: {want} against {sum}"
+            );
+        }
+    }
+    #[test]
+    fn the_boss_rims_volume_has_converged() {
+        // Four times the panels near the tips move nothing past rounding.
+        let mut beans = Beans::new();
+        for cut in [Cut::Round(1.0), Cut::Chamfer(1.0, 1.0)] {
+            beans.panels = 4;
+            let coarse = beans.boss_rim(cut);
+            beans.panels = 16;
+            let fine = beans.boss_rim(cut);
+            assert!(
+                (coarse - fine).abs() < 1e-12,
+                "{cut:?}: {coarse} against {fine}"
+            );
+            // Trimming the runs at the tips takes less than two runs round a smooth outline of
+            // the same length would, L·A − 2π·M, and more than the runs alone leave.
+            let l = beans.lens_perimeter();
+            let (area, moment) = match cut {
+                Cut::Round(r) => (
+                    r * r * (1.0 - FRAC_PI_4),
+                    r.powi(3) * (5.0 / 6.0 - FRAC_PI_4),
+                ),
+                Cut::Chamfer(d, _) => (d * d / 2.0, d.powi(3) / 6.0),
+            };
+            assert!(
+                coarse < l * area && coarse > l * area - TAU * moment - 1.0,
+                "{coarse}"
+            );
         }
     }
 }
