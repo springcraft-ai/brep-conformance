@@ -14,6 +14,7 @@ mod conics;
 mod cuts;
 mod drawing;
 mod edits;
+mod faces;
 mod hard;
 mod parts;
 mod paths;
@@ -1288,6 +1289,42 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 1,
         count: 20,
         draw: blends::full_round,
+    },
+    FeatureFamily {
+        name: "offset-polyhedra",
+        version: 1,
+        count: 9,
+        draw: faces::offset_polyhedron,
+    },
+    FeatureFamily {
+        name: "shells-open-at-two-faces",
+        version: 1,
+        count: 9,
+        draw: faces::shell_two_faces,
+    },
+    FeatureFamily {
+        name: "thicken-bores",
+        version: 1,
+        count: 12,
+        draw: faces::thicken_bores,
+    },
+    FeatureFamily {
+        name: "delete-closing",
+        version: 1,
+        count: 15,
+        draw: faces::delete_closing,
+    },
+    FeatureFamily {
+        name: "shrink-chamfered-boxes",
+        version: 1,
+        count: 6,
+        draw: faces::shrink_chamfered_box,
+    },
+    FeatureFamily {
+        name: "faces-past-closing",
+        version: 1,
+        count: 9,
+        draw: faces::faces_past_closing,
     },
 ];
 
@@ -8113,13 +8150,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "81d2ff50faf6a23d" {
+        if got != "c9456a13eb3f273d" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "81d2ff50faf6a23d");
+        assert_eq!(got, "c9456a13eb3f273d");
     }
 
     #[test]
