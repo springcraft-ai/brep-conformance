@@ -71,6 +71,157 @@ fn over_square(big: f64, xs: [f64; 2], ys: [f64; 2]) -> f64 {
     f(xs[1], ys[1]) - f(xs[0], ys[1]) - f(xs[1], ys[0]) + f(xs[0], ys[0])
 }
 
+/// A square post on a ball whose wall `x = x0`, facing −x, has its foot rounded by `r`.
+struct Foot {
+    big: f64,
+    x0: f64,
+    ys: [f64; 2],
+    r: f64,
+}
+
+impl Foot {
+    /// The sphere and the wall, and so the round, are the same in every plane through the line
+    /// `y = z = 0`: in such a plane, with `s` the distance from that line, the ball's centre is
+    /// `(x0 − r, s_c)` with `s_c = √((R + r)² − (x0 − r)²)`.
+    fn centre(&self) -> f64 {
+        ((self.big + self.r).ppowi(2) - (self.x0 - self.r).ppowi(2)).sqrt()
+    }
+
+    /// The fill's volume between the post's side faces `y = y0` and `y = y1`. In the plane at
+    /// angle θ from +y about the x axis, the section lies between the sphere `s = √(R² − x²)` and
+    /// the ball's arc, from the sphere's contact to the wall; each point of it at `s` runs round
+    /// from `θ = acos(y1/s)` to `acos(y0/s)`, so the volume is
+    /// `∬ s·(acos(y0/s) − acos(y1/s)) ds dx`, with x along the ball's arc as
+    /// `x0 − r + r·sin φ`, so the integrand stays smooth, by the suite's quadrature.
+    fn fill(&self) -> f64 {
+        let (big, x0, r) = (self.big, self.x0, self.r);
+        let sc = self.centre();
+        // The sphere's contact lies on the line from the origin to the centre.
+        let xt = (x0 - r) * big / (big + r);
+        let phi0 = ((xt - (x0 - r)) / r).pasin();
+        let [y0, y1] = self.ys;
+        integrate(
+            |phi| {
+                let (sn, co) = phi.psin_cos();
+                let x = x0 - r + r * sn;
+                let (lo, hi) = ((big * big - x * x).sqrt(), sc - r * co);
+                r * co
+                    * integrate(
+                        |s| {
+                            s * ((y0 / s).clamp(-1.0, 1.0).pacos()
+                                - (y1 / s).clamp(-1.0, 1.0).pacos())
+                        },
+                        lo,
+                        hi.max(lo),
+                    )
+            },
+            phi0,
+            FRAC_PI_2,
+        )
+    }
+
+    /// The round as a truth on `base`: the ball's centre runs on the circle of radius `s_c` in
+    /// the plane `x = x0 − r`, past both side faces, and what it fills past them is cut away.
+    fn truth(&self, base: Shape) -> crate::swept::Truth {
+        let (big, x0, r) = (self.big, self.x0, self.r);
+        let sc = self.centre();
+        let [y0, y1] = self.ys;
+        let (t0, t1) = (((y1 + 2.0 * r) / sc).pacos(), ((y0 - 2.0 * r) / sc).pacos());
+        let spine = crate::swept::Spine::sample(
+            |t| {
+                let (sn, co) = t.psin_cos();
+                let c = [x0 - r, sc * co, sc * sn];
+                let q = big + r;
+                (
+                    c,
+                    [0.0, -sc * sn, sc * co],
+                    [[1.0, 0.0, 0.0], [-c[0] / q, -c[1] / q, -c[2] / q]],
+                )
+            },
+            t0,
+            t1,
+            512,
+            false,
+        );
+        let se = (big * big - x0 * x0).sqrt();
+        let reach = r.phypot(sc - se) * 1.01;
+        let ball: Shape = Primitive::Sphere {
+            frame: Frame::at([0.0; 3]),
+            radius: big,
+        }
+        .into();
+        let past = |lo: f64, hi: f64| {
+            Shape::bool(
+                Op::Difference,
+                Shape::from(axis_box([x0 - 3.0 * r, lo, 0.0], [x0, hi, big + 2.0 * r])),
+                ball.clone(),
+            )
+        };
+        crate::swept::Truth {
+            base,
+            sweeps: vec![crate::swept::Sweep {
+                spine,
+                section: crate::swept::Section::Round { radius: r, reach },
+                fill: true,
+            }],
+            cut: vec![past(y1, y1 + 4.0 * r), past(y0 - 4.0 * r, y0)],
+            join: vec![],
+        }
+    }
+}
+
+/// `fillets/posts-on-a-ball`, one wall's foot rounded: the post of [`post_on_a_ball`], centred,
+/// off centre or with its wall 10⁻² to 0 from the pole, its wall `x = x0` rounded `r` where it
+/// meets the ball. The sphere and the wall are both turned into themselves about the x axis, so
+/// the round is the plane round in each plane through that axis, turned, and cut by the post's
+/// side faces at its ends: its volume by the suite's quadrature over the section, the base's by
+/// the post's.
+pub(super) fn post_foot_round(r: &mut Rng) -> Drawn {
+    let big = r.range(5.0, 10.0);
+    let floor = 0.3 * big;
+    let side = big * r.range(0.25, 0.45);
+    let half = side / 2.0;
+    let x0 = match r.next_u64() % 3 {
+        0 => -half,
+        1 => -big * r.range(0.1, 0.3),
+        _ => [1e-2, 1e-3, 1e-6, 0.0][(r.next_u64() % 4) as usize],
+    };
+    let y0 = r.range(-0.2, 0.2) * big - half;
+    let ys = [y0, y0 + side];
+    let rad = side * r.range(0.1, 0.3);
+    let foot = Foot {
+        big,
+        x0,
+        ys,
+        r: rad,
+    };
+    let top = big + r.range(1.0, 5.0);
+    let w = |x: f64, y: f64| (big * big - x * x - y * y).sqrt();
+    let shared = integrate2(|x, y| w(x, y) - floor, [x0, x0 + side], ys);
+    let ball = Primitive::Sphere {
+        frame: Frame::at([0.0; 3]),
+        radius: big,
+    };
+    let post = axis_box([x0, ys[0], floor], [x0 + side, ys[1], top]);
+    let base_v = ball.volume() + post.volume() - shared;
+    let base = Shape::bool(Op::Union, Shape::from(ball), Shape::from(post));
+    let ym = r.range(0.3, 0.7) * side + ys[0];
+    let edge = [x0, ym, w(x0, ym)];
+    let exact = Exact {
+        result_volume: Some(base_v + foot.fill()),
+        truth: Some(foot.truth(base.clone())),
+        chain: Some(vec![Step::Act(super::rolling::blend(
+            Act::Fillet,
+            vec![edge],
+            rad,
+            vec![],
+        ))]),
+        variant: Some("fillets/posts-on-a-ball"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +261,92 @@ mod tests {
         assert!((got - q).abs() < 1e-12, "{got} {q}");
         // An independent figure for it (scipy's dblquad): 0.98471841155316.
         assert!((got - 0.984_718_411_553_16).abs() < 1e-12);
+    }
+
+    /// The fill's quadrature turned the whole half turn (side faces past the section) against
+    /// Pappus on its section, and against a jittered sample of the truth on a post.
+    #[test]
+    fn a_post_foots_round_fills_its_quadrature() {
+        let foot = Foot {
+            big: 6.0,
+            x0: 0.5,
+            ys: [-20.0, 20.0],
+            r: 0.8,
+        };
+        // Over a half turn the volume is π∬ s ds dx, the section's moment about the axis, here
+        // by the same parametrisation in φ and a plain inner integral.
+        let (big, x0, r) = (foot.big, foot.x0, foot.r);
+        let sc = foot.centre();
+        let xt = (x0 - r) * big / (big + r);
+        let phi0 = ((xt - (x0 - r)) / r).asin();
+        let moment = integrate(
+            |phi| {
+                let x = x0 - r + r * phi.sin();
+                let (lo, hi) = ((big * big - x * x).sqrt(), sc - r * phi.cos());
+                r * phi.cos() * (hi * hi - lo * lo) / 2.0
+            },
+            phi0,
+            FRAC_PI_2,
+        );
+        // With |y0|, |y1| past every s the turn is from 0 to π: acos(−1) − acos(1).
+        let half_turn = Foot {
+            ys: [-1e9, 1e9],
+            ..foot
+        };
+        let got = half_turn.fill();
+        assert!(
+            (got - PI * moment).abs() < 1e-9 * got,
+            "{got} {}",
+            PI * moment
+        );
+        let mut rng = Rng::new(8);
+        let mut jitter = Rng::new(1);
+        for _ in 0..3 {
+            let (base, _, exact) = post_foot_round(&mut rng);
+            let truth = exact.truth.unwrap();
+            let Shape::Bool(_, _, post) = &base else {
+                panic!("ball ∪ post");
+            };
+            let Shape::Prim(Primitive::Box { frame, size }) = post.as_ref() else {
+                panic!("a box");
+            };
+            let (x0, y0, y1) = (frame.origin[0], frame.origin[1], frame.origin[1] + size[1]);
+            let Some(Step::Act(f)) = exact.chain.as_ref().and_then(|c| c.first()) else {
+                panic!("one fillet");
+            };
+            let (rad, big) = (f.size, f.points[0][2].hypot(x0).hypot(f.points[0][1]));
+            let z = |y: f64| (big * big - x0 * x0 - y * y).sqrt();
+            let far = y0.abs().max(y1.abs());
+            let lo = [x0 - 1.5 * rad, y0 - 0.5, z(far) - 1.5 * rad];
+            let hi = [x0, y1 + 0.5, z(0.0) + 1.5 * rad];
+            let n = [16, 80, 80];
+            let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
+            let mut got = 0.0;
+            for i in 0..n[0] {
+                for j in 0..n[1] {
+                    for k in 0..n[2] {
+                        let q = [i, j, k].map(|x| x as f64 + jitter.range(0.0, 1.0));
+                        let q = [0, 1, 2].map(|a| lo[a] + q[a] * (hi[a] - lo[a]) / n[a] as f64);
+                        if truth.contains(q) != crate::oracle::contains(&base, q) {
+                            got += cell;
+                        }
+                    }
+                }
+            }
+            let Shape::Bool(_, ball, _) = &base else {
+                unreachable!()
+            };
+            let Shape::Prim(Primitive::Sphere { radius, .. }) = ball.as_ref() else {
+                panic!("a ball");
+            };
+            let shared = integrate2(
+                |x, y| (radius * radius - x * x - y * y).sqrt() - frame.origin[2],
+                [x0, x0 + size[0]],
+                [y0, y1],
+            );
+            let base_v = 4.0 * PI * radius.powi(3) / 3.0 + size[0] * size[1] * size[2] - shared;
+            let want = exact.result_volume.unwrap() - base_v;
+            assert!((got - want).abs() < 0.05 * want, "{got} {want}");
+        }
     }
 }
