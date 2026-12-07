@@ -10,6 +10,7 @@ use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod blends;
 mod chains;
+mod cuts;
 mod drawing;
 mod edits;
 mod hard;
@@ -2263,6 +2264,84 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 1,
         draw: |_| parts::meshing_pair(20, 20, 2.0, 0.05, 8.0),
+    },
+    Family {
+        name: "sphere-pole-cuts",
+        version: 1,
+        count: 24,
+        draw: cuts::sphere_pole_cut,
+    },
+    Family {
+        name: "cone-apex-cuts",
+        version: 1,
+        count: 20,
+        draw: cuts::cone_apex_cut,
+    },
+    Family {
+        name: "half-space-millionth",
+        version: 1,
+        count: 4,
+        draw: cuts::half_space_millionth,
+    },
+    Family {
+        name: "hole-near-breaking",
+        version: 1,
+        count: 12,
+        draw: cuts::hole_near_breaking,
+    },
+    Family {
+        name: "box-past-cylinder-top",
+        version: 1,
+        count: 6,
+        draw: cuts::box_past_cylinder_top,
+    },
+    Family {
+        name: "ball-in-ring-tube",
+        version: 1,
+        count: 8,
+        draw: cuts::ball_in_ring_tube,
+    },
+    Family {
+        name: "void-touching-skin",
+        version: 1,
+        count: 9,
+        draw: cuts::void_touching_skin,
+    },
+    Family {
+        name: "rod-nodes",
+        version: 1,
+        count: 16,
+        draw: cuts::rod_node,
+    },
+    Family {
+        name: "rods-a-hair-apart",
+        version: 1,
+        count: 10,
+        draw: cuts::rods_a_hair_apart,
+    },
+    Family {
+        name: "ball-beside-rod",
+        version: 1,
+        count: 10,
+        draw: cuts::ball_beside_rod,
+    },
+    Family {
+        name: "torus-parallel-cuts",
+        version: 1,
+        count: 12,
+        draw: cuts::torus_parallel_cut,
+    },
+    Family {
+        name: "sectors-sharing-apex",
+        version: 1,
+        count: 15,
+        draw: cuts::sectors_sharing_apex,
+    },
+    Family {
+        name: "shaft-off-bore",
+        version: 1,
+        count: 6,
+        draw: cuts::shaft_off_bore,
     },
 ];
 
@@ -7997,13 +8076,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e9ffe3c92f73e60f" {
+        if got != "88ad9010e35a869c" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e9ffe3c92f73e60f");
+        assert_eq!(got, "88ad9010e35a869c");
     }
 
     #[test]
