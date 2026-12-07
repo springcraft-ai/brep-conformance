@@ -898,6 +898,23 @@ mod tests {
         }
     }
 
+    /// Every off-axis placement draws with its area, each in about a second or less.
+    #[test]
+    fn the_off_axis_pairs_draw_with_their_areas() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..40 {
+            let started = std::time::Instant::now();
+            let (base, _, exact) = analytic_pairs_off_axis(&mut crate::generate::Rng::new(seed));
+            let key = format!("{base:?}").chars().take(60).collect::<String>();
+            if !seen.insert(key) {
+                continue;
+            }
+            let (v, a) = (exact.result_volume.unwrap(), exact.result_area.unwrap());
+            eprintln!("{seed}: {v:.6} {a:.6} in {:?}", started.elapsed());
+            assert!(a > 0.0 && v > 0.0);
+        }
+    }
+
     #[test]
     fn the_general_solver_keeps_the_tee() {
         for (rho, union) in [(1.8, true), (3.0, false)] {
@@ -1120,16 +1137,16 @@ pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::ge
     let rod_volume = rod.volume();
     let (base, base_volume) = if union {
         (
-            Shape::bool(Op::Union, ball.clone(), rod),
+            Shape::bool(Op::Union, ball.clone(), rod.clone()),
             ball.volume() + rod_volume - shared,
         )
     } else {
         (
-            Shape::bool(Op::Difference, ball.clone(), rod),
+            Shape::bool(Op::Difference, ball.clone(), rod.clone()),
             ball.volume() - shared,
         )
     };
-    case(
+    let mut drawn = case(
         &pair,
         base,
         base_volume,
@@ -1137,7 +1154,33 @@ pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::ge
         t,
         face,
         "fillets/analytic-pairs-off-axis",
-    )
+    );
+    // The rod passes through, so the lower edge, the upper's mirror across z = 0, stays sharp:
+    // the faces inside it are those inside the upper edge, and the rod's side between them runs
+    // from the upper edge's height down, as if its inner end were at z = 0.
+    let placed = super::matrix::Placed {
+        pair,
+        body: ball,
+        tool: rod,
+        reach: super::matrix::Reach::Rod {
+            radius: rad,
+            from: 0.0,
+            to: 0.0,
+        },
+        face,
+        least: 0.0,
+        kinds: (if cx == 10.0 { "torus" } else { "sphere" }, "cylinder"),
+    };
+    let (body_area, rod_area) = (placed.body.area(), placed.tool.area());
+    let rod_area = if union { rod_area } else { 0.0 };
+    let sharp = super::matrix::faces(&placed, Blend::Round(0.0));
+    let area = body_area
+        + rod_area
+        + super::matrix::faces(&placed, blend)
+        + sharp
+        + placed.pair.blend_area(blend);
+    drawn.2.result_area = Some(area);
+    drawn
 }
 
 /// The cone of `analytic-pairs-off-axis`: a frustum from radius 4 at z = 6 to 2 at z = 12 standing
@@ -1173,11 +1216,14 @@ fn cone_on_a_bar(union: bool, blend: Blend, t: f64) -> crate::generate::Drawn {
     let bar_volume = bar.volume();
     let (base, base_volume) = if union {
         (
-            Shape::bool(Op::Union, bar, cone),
+            Shape::bool(Op::Union, bar.clone(), cone.clone()),
             bar_volume + frustum - shared,
         )
     } else {
-        (Shape::bool(Op::Difference, bar, cone), bar_volume - shared)
+        (
+            Shape::bool(Op::Difference, bar.clone(), cone.clone()),
+            bar_volume - shared,
+        )
     };
     let pair = Pair {
         a: Surf::Cylinder {
@@ -1198,29 +1244,34 @@ fn cone_on_a_bar(union: bool, blend: Blend, t: f64) -> crate::generate::Drawn {
         start: [10.0 / 3.0, 8.0],
         mirror: true,
     };
-    case(
+    let face = [12.0, 0.0, big];
+    let mut drawn = case(
         &pair,
         base,
         base_volume,
         blend,
         t,
-        [12.0, 0.0, big],
+        face,
         "fillets/analytic-pairs-off-axis",
-    )
+    );
+    let placed = super::matrix::Placed {
+        pair,
+        body: bar,
+        tool: cone,
+        reach: super::matrix::Reach::Frustum {
+            tan: 1.0 / 3.0,
+            apex: 18.0,
+            from: 6.0,
+            to: 12.0,
+        },
+        face,
+        least: 0.0,
+        kinds: ("cylinder", "cone"),
+    };
+    drawn.2.result_area = Some(super::matrix::result_area(&placed, blend));
+    drawn
 }
 
-/// The cones of `analytic-pairs-off-axis`: two cones of base radius 5 and height 10, their axes
-/// 60° apart. The draft's placement, both bases centred at the origin, crosses the sides in two
-/// branches that meet at two vertices and end on the bases; the definitions judge no blend there
-/// as one closed edge. So the second cone's apex is put inside the first, at (0, 0, 3) on its axis,
-/// and its axis leans 60° from the first's toward +x: every ray from that apex inside the second
-/// cone rises, and leaves the first through its side before the second's base, so the sides cross
-/// in one closed loop round the second's axis, and both bases stay clear of it. United (a spike
-/// standing out of the first cone's side) or cut (a conical hole into it).
-///
-/// The shared volume is the second cone's tip inside the first: from its apex, each direction
-/// inside it runs to where the first cone's side leaves off, so in spherical coordinates about its
-/// axis it is `∫∫ t³/3 sin θ dθ dψ`, a smooth integrand.
 fn cone_through_a_cone(union: bool, blend: Blend, t: f64) -> crate::generate::Drawn {
     use crate::generate::{Op, Primitive};
     use crate::model::Frame;

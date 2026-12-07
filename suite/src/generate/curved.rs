@@ -1098,11 +1098,13 @@ pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
     let bar = seamed_cylinder([-len / 2.0, 0.0, 0.0], [1.0, 0.0, 0.0], tee.big, len, seam);
     let stem_turn = r.range(0.0, TAU);
     let shared = tee.shared_half();
+    let tool;
     let bar_volume = PI * tee.big * tee.big * len;
     let (base, base_volume) = if union {
         let stem = seamed_cylinder([0.0; 3], [0.0, 0.0, 1.0], tee.rho, top, stem_turn);
         let v = bar_volume + PI * tee.rho * tee.rho * top - shared;
-        (Shape::bool(Op::Union, bar, stem), v)
+        tool = stem.clone();
+        (Shape::bool(Op::Union, bar.clone(), stem), v)
     } else {
         let bore = seamed_cylinder(
             [0.0, 0.0, -top],
@@ -1111,8 +1113,9 @@ pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
             2.0 * top,
             stem_turn,
         );
+        tool = bore.clone();
         (
-            Shape::bool(Op::Difference, bar, bore),
+            Shape::bool(Op::Difference, bar.clone(), bore),
             bar_volume - 2.0 * shared,
         )
     };
@@ -1137,6 +1140,7 @@ pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         truth: Some(truth),
+        result_area: Some(tee_area(&tee, bar, tool, super::pairs::Blend::Round(tee.r))),
         variant: Some("fillets/pipe-tee-junction"),
         ..Default::default()
     };
@@ -1172,11 +1176,13 @@ pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
     let bar = seamed_cylinder([-len / 2.0, 0.0, 0.0], [1.0, 0.0, 0.0], tee.big, len, seam);
     let stem_turn = r.range(0.0, TAU);
     let shared = tee.shared_half();
+    let tool;
     let bar_volume = PI * tee.big * tee.big * len;
     let (base, base_volume) = if union {
         let stem = seamed_cylinder([0.0; 3], [0.0, 0.0, 1.0], tee.rho, top, stem_turn);
         let v = bar_volume + PI * tee.rho * tee.rho * top - shared;
-        (Shape::bool(Op::Union, bar, stem), v)
+        tool = stem.clone();
+        (Shape::bool(Op::Union, bar.clone(), stem), v)
     } else {
         let bore = seamed_cylinder(
             [0.0, 0.0, -top],
@@ -1185,8 +1191,9 @@ pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
             2.0 * top,
             stem_turn,
         );
+        tool = bore.clone();
         (
-            Shape::bool(Op::Difference, bar, bore),
+            Shape::bool(Op::Difference, bar.clone(), bore),
             bar_volume - 2.0 * shared,
         )
     };
@@ -1210,7 +1217,7 @@ pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
         mirror: true,
     };
     let t = r.range(0.0, TAU);
-    case(
+    let mut drawn = case(
         &pair,
         base,
         base_volume,
@@ -1218,7 +1225,61 @@ pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
         t,
         [10.0, 0.0, tee.big],
         "chamfers/pipe-tee-junction",
-    )
+    );
+    drawn.2.result_area = Some(tee_area(&tee, bar, tool, blend));
+    drawn
+}
+
+/// A pipe tee's result area by [`super::matrix::result_area`]: the stem a tool from the bar's
+/// axis up, its foot hidden in the bar; or the bore through both walls, the lower rim sharp, so
+/// the faces inside it are those inside the upper rim's edge, by the mirror across z = 0.
+fn tee_area(tee: &Tee, bar: Primitive, tool: Primitive, blend: super::pairs::Blend) -> f64 {
+    use super::matrix::{Placed, Reach, faces, result_area};
+    use super::pairs::{Blend, Join, Pair, Surf};
+    let pair = Pair {
+        a: Surf::Cylinder {
+            o: [0.0; 3],
+            a: [1.0, 0.0, 0.0],
+            radius: tee.big,
+        },
+        b: Surf::Cylinder {
+            o: [0.0; 3],
+            a: [0.0, 0.0, 1.0],
+            radius: tee.rho,
+        },
+        join: if tee.union {
+            Join::Union
+        } else {
+            Join::Difference
+        },
+        o: [0.0; 3],
+        e1: [1.0, 0.0, 0.0],
+        e2: [0.0, 1.0, 0.0],
+        e3: [0.0, 0.0, 1.0],
+        start: [tee.rho, tee.big],
+        mirror: true,
+    };
+    let placed = Placed {
+        pair,
+        body: bar,
+        tool,
+        reach: Reach::Rod {
+            radius: tee.rho,
+            from: 0.0,
+            to: 14.0,
+        },
+        face: [10.0, 0.0, tee.big],
+        least: 0.0,
+        kinds: ("cylinder", "cylinder"),
+    };
+    if tee.union {
+        result_area(&placed, blend)
+    } else {
+        placed.body.area()
+            + faces(&placed, blend)
+            + faces(&placed, Blend::Round(0.0))
+            + placed.pair.blend_area(blend)
+    }
 }
 
 /// A floor round of radius `r` along the foot of a wall `x = wall` that a round hole of radius

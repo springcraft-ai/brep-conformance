@@ -28,6 +28,14 @@ pub(super) enum Reach {
     Spike { tan: f64, apex: f64, to: f64 },
     /// A ball of `radius` centred at `centre`.
     Ball { radius: f64, centre: f64 },
+    /// A frustum of a cone with its apex out at `apex`, narrowing up the line as `tan` (the
+    /// tangent of its half-angle), from its wide end at `from` in the body to `to`.
+    Frustum {
+        tan: f64,
+        apex: f64,
+        from: f64,
+        to: f64,
+    },
     /// A box whose bottom face is the plane square to the line at 0, reaching to `to`: wider than
     /// all the body it holds.
     Half { to: f64 },
@@ -43,6 +51,12 @@ impl Reach {
                 let h = (radius * radius - rho * rho).max(0.0).sqrt();
                 (centre - h, centre + h)
             }
+            Reach::Frustum {
+                tan,
+                apex,
+                from,
+                to,
+            } => (from, to.min(apex - rho / tan)),
             Reach::Half { to } => (0.0, to),
         }
     }
@@ -54,6 +68,9 @@ impl Reach {
             Reach::Rod { radius, .. } => Some(radius),
             Reach::Spike { tan, apex, to } => Some((to - apex) * tan),
             Reach::Ball { radius, .. } => Some(radius),
+            Reach::Frustum {
+                tan, apex, from, ..
+            } => Some((apex - from) * tan),
             Reach::Half { .. } => None,
         }
     }
@@ -67,6 +84,15 @@ impl Reach {
             Reach::Ball { radius, centre } => {
                 let (sn, co) = (PI * s).psin_cos();
                 [radius * sn, centre - radius * co]
+            }
+            Reach::Frustum {
+                tan,
+                apex,
+                from,
+                to,
+            } => {
+                let z = from + s * (to - from);
+                [(apex - z) * tan, z]
             }
             Reach::Half { .. } => [s * far, 0.0],
         }
@@ -432,11 +458,32 @@ fn half_through_a_ring(r: &mut Rng, body: Primitive, a: Surf, face: Vec3) -> Pla
 
 /// The result's area: the body's and (united) the tool's, less the body's face inside the blend's
 /// contact on it and the tool's face from its contact into the body (added, for a cut, as the
-/// hole's wall), plus the blend's face. In half-plane ψ about the line with the contact at
-/// distance ρ, the body's face inside it is `∫ ρ′/|n·e3| dρ′` from 0 to ρ, the face a graph over
-/// the plane square to the line, and the tool's in closed form; both integrated round the line
-/// through ψ(t), the contact's half-plane as the blend's curve runs on.
+/// hole's wall), by [`faces`], plus the blend's face.
 pub(super) fn result_area(placed: &Placed, blend: Blend) -> f64 {
+    let pair = &placed.pair;
+    let union = pair.join == Join::Union;
+    let cap = match placed.reach {
+        Reach::Rod { radius, .. } => PI * radius * radius,
+        Reach::Frustum {
+            tan, apex, from, ..
+        } => PI * ((apex - from) * tan).powi(2),
+        _ => 0.0,
+    };
+    let (tool, wall) = if union {
+        (placed.tool.area(), -1.0)
+    } else {
+        (0.0, 1.0)
+    };
+    placed.body.area() + tool + wall * cap + faces(placed, blend) + pair.blend_area(blend)
+}
+
+/// Less the body's face inside the blend's contact on it, and less (united) or plus (cut) the
+/// tool's side from its contact to its inner end. In half-plane ψ about the line with the contact
+/// at distance ρ, the body's face inside it is `∫ ρ′/|n·e3| dρ′` from 0 to ρ, the face a graph
+/// over the plane square to the line; the tool's side in closed form. Both are integrated round
+/// the line through ψ(t), the contact's half-plane as the blend's curve runs on. A round of
+/// radius 0 gives the faces inside the edge itself.
+pub(super) fn faces(placed: &Placed, blend: Blend) -> f64 {
     let pair = &placed.pair;
     let union = pair.join == Join::Union;
     let table = pair.blend_table(blend);
@@ -457,7 +504,7 @@ pub(super) fn result_area(placed: &Placed, blend: Blend) -> f64 {
     let stretch = |rho: f64, psi: f64| {
         let (s, c) = psi.psin_cos();
         let u = add(mul(pair.e1, c), mul(pair.e2, s));
-        let below = 8.0;
+        let below = 20.0;
         let p = add(add(pair.o, mul(u, rho)), mul(pair.e3, -below));
         let (_, n) = pair
             .a
@@ -481,11 +528,16 @@ pub(super) fn result_area(placed: &Placed, blend: Blend) -> f64 {
             0.5 * l2 * tan / (1.0 + tan * tan).sqrt()
         }
         Reach::Ball { radius, centre } => radius * (radius + z - centre),
+        Reach::Frustum {
+            tan, apex, from, ..
+        } => {
+            // From the wide end to the contact: the slant lengths from the apex, squared, differ
+            // by (1 + tan²) times the heights' squares.
+            let slant2 = 1.0 + tan * tan;
+            let both = (apex - from).powi(2) - (apex - z).powi(2);
+            0.5 * both * slant2 * tan / slant2.sqrt()
+        }
         Reach::Half { .. } => 0.5 * rho * rho,
-    };
-    let cap = match placed.reach {
-        Reach::Rod { radius, .. } => PI * radius * radius,
-        _ => 0.0,
     };
     let wall = if union { -1.0 } else { 1.0 };
     let g = |t: f64| {
@@ -497,9 +549,7 @@ pub(super) fn result_area(placed: &Placed, blend: Blend) -> f64 {
     // To 10⁻¹⁰ of the body's area per unit of the range: above the rounding of the contacts'
     // derivatives, and far below the suite's tolerance.
     let density = 1e-10 * placed.body.area().min(1e6) / PI;
-    let faces = 2.0 * adaptive(&g, 0.0, PI, PI / 8.0, density);
-    let tool_area = if union { placed.tool.area() } else { 0.0 };
-    placed.body.area() + tool_area + wall * cap + faces + pair.blend_area(blend)
+    2.0 * adaptive(&g, 0.0, PI, PI / 8.0, density)
 }
 
 /// `fillets/surface-pair-matrix`: a placement from [`place`], united (the edge concave) or the
@@ -777,6 +827,52 @@ mod tests {
             let got = result_area(&placed, Blend::Round(r));
             assert!(
                 (got - want).abs() < 1e-9 * want,
+                "{union}: {got} against {want}"
+            );
+        }
+        // A sharp edge: the ball's cap over the rod and the rod's side from z = 0 up to the edge.
+        let ball = Surf::Sphere {
+            o: [0.0; 3],
+            radius: big,
+        };
+        let reach = Reach::Rod {
+            radius: rho,
+            from: 0.0,
+            to: 0.0,
+        };
+        for union in [true, false] {
+            let placed = Placed {
+                pair: Pair {
+                    a: ball,
+                    b: Surf::Cylinder {
+                        o: [0.0; 3],
+                        a: Z,
+                        radius: rho,
+                    },
+                    join: if union { Join::Union } else { Join::Difference },
+                    o: [0.0; 3],
+                    e1: X,
+                    e2: Y,
+                    e3: Z,
+                    start: [rho, (big * big - rho * rho).sqrt()],
+                    mirror: true,
+                },
+                body: Primitive::Sphere {
+                    frame: Frame::at([0.0; 3]),
+                    radius: big,
+                },
+                tool: rod([0.0, 0.0, -14.0], [0.0, 0.0, 14.0], rho),
+                reach,
+                face: [0.0, 0.0, -big],
+                least: rho,
+                kinds: ("sphere", "cylinder"),
+            };
+            let ze = (big * big - rho * rho).sqrt();
+            let wall = if union { -1.0 } else { 1.0 };
+            let want = -2.0 * PI * big * (big - ze) + wall * 2.0 * PI * rho * ze;
+            let got = faces(&placed, Blend::Round(0.0));
+            assert!(
+                (got - want).abs() < 1e-9 * want.abs(),
                 "{union}: {got} against {want}"
             );
         }
