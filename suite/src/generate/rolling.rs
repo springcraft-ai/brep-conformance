@@ -5,6 +5,7 @@
 use super::plane;
 use super::*;
 use crate::portable::Portable;
+use std::f64::consts::{FRAC_1_SQRT_2, SQRT_2};
 
 /// The point of a turned part's meridian at `p`, turned to `phi` about the z axis.
 fn turned(p: [f64; 2], phi: f64) -> Vec3 {
@@ -326,6 +327,464 @@ pub(super) fn turned_rim(r: &mut Rng) -> FeatureDraw {
     }
 }
 
+/// The section a convex round of radius `r` takes off a square edge, `r²(1 − π/4)`, and its
+/// centroid's distance in from each face, `r(10 − 3π)/(12 − 3π)`.
+fn spandrel(r: f64) -> (f64, f64) {
+    (
+        r * r * (1.0 - FRAC_PI_4),
+        r * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI),
+    )
+}
+
+/// A box with one corner at the origin.
+fn block(hi: Vec3) -> Primitive {
+    axis_box([0.0; 3], hi)
+}
+
+/// The cylinder of `radius` along x from `x0` to `x1` about the line `(y, z)`.
+fn rod_x(y: f64, z: f64, x0: f64, x1: f64, radius: f64) -> Primitive {
+    rod([x0, y, z], [x1, y, z], radius)
+}
+
+/// A cube of side `a` less a cube of side `b` at its far corner, the notch's three concave edges
+/// rounded by `r` in one call: every edge named, all concave, so the result is what the balls
+/// outside the solid leave. That is the cube less the notch opened by `r`: the notch shrunk by `r`
+/// from its three inner faces and swelled by `r` again, so its inner corner is an eighth of a
+/// ball and its edges quarter cylinders. `V = a³ − b³ + (1 − π/4)r²·3(b − r) + (1 − π/6)r³`.
+pub(super) fn inside_corner_of_a_notch(r: &mut Rng) -> Drawn {
+    let a = r.range(16.0, 24.0);
+    let b = a * r.range(0.4, 0.6);
+    let rad = b * r.range(0.1, 0.35);
+    let (c, far) = (a - b, a + 1.0);
+    let k = c + rad;
+    let mut notch: Shape = axis_box([c, k, k], [far; 3]).into();
+    notch = Shape::bool(Op::Union, notch, axis_box([k, c, k], [far; 3]));
+    notch = Shape::bool(Op::Union, notch, axis_box([k, k, c], [far; 3]));
+    for axis in 0..3 {
+        let from = [k; 3];
+        let mut to = [k; 3];
+        to[axis] = far;
+        notch = Shape::bool(Op::Union, notch, rod(from, to, rad));
+    }
+    notch = Shape::bool(Op::Union, notch, sphere([k; 3], rad));
+    let cube = block([a; 3]);
+    let base = Shape::bool(Op::Difference, cube.clone(), axis_box([c; 3], [far; 3]));
+    let points = (0..3)
+        .map(|axis| {
+            let mut p = [c; 3];
+            p[axis] = a - b * r.range(0.2, 0.8);
+            p
+        })
+        .collect();
+    let (q, rest) = (1.0 - FRAC_PI_4, b - rad);
+    let volume =
+        a.ppowi(3) - b.ppowi(3) + 3.0 * q * rad * rad * rest + (1.0 - PI / 6.0) * rad.ppowi(3);
+    let inner = 3.0 * rest * rest + 3.0 * FRAC_PI_2 * rad * rest + FRAC_PI_2 * rad * rad;
+    // Each outer face the notch opens loses its square less the rounded corner.
+    let area = 6.0 * a * a - 3.0 * (b * b - q * rad * rad) + inner;
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        chain: Some(vec![Step::Act(blend(Act::Fillet, points, rad, vec![]))]),
+        variant: Some("fillets/inside-corner-of-a-notch"),
+        ..Default::default()
+    };
+    (base, Shape::bool(Op::Difference, cube, notch), exact)
+}
+
+/// A 40 × 30 × 20 box's top edge along x at y = 0, filleted by `r` or chamfered by `d`: the box
+/// less the quarter-square-less-quarter-disc, or the triangle, along the edge, with the volume
+/// and area that leaves.
+fn top_edge_taken(act: Act, size: f64) -> (Shape, f64, f64) {
+    let (l, w, h) = (40.0, 30.0, 20.0);
+    let full = 2.0 * (l * w + l * h + w * h);
+    if act == Act::Chamfer {
+        let cut = halfspace(
+            [0.0, 0.0, h - size],
+            [0.0, -FRAC_1_SQRT_2, FRAC_1_SQRT_2],
+            [1.0, 0.0, 0.0],
+        );
+        let shape = Shape::bool(Op::Difference, block([l, w, h]), cut);
+        let area = full - 2.0 * size * l + SQRT_2 * size * l - size * size;
+        (shape, l * w * h - l * size * size / 2.0, area)
+    } else {
+        let (q, _) = spandrel(size);
+        let mut shape: Shape = axis_box([0.0, size, 0.0], [l, w, h]).into();
+        shape = Shape::bool(Op::Union, shape, axis_box([0.0; 3], [l, w, h - size]));
+        shape = Shape::bool(Op::Union, shape, rod_x(size, h - size, 0.0, l, size));
+        let area = full - 2.0 * size * l + FRAC_PI_2 * size * l - 2.0 * q;
+        (shape, l * w * h - l * q, area)
+    }
+}
+
+/// A box with a hole of ⌀1.6 along x, or a cube void of 1, wholly in what a chamfer of 4 or a
+/// fillet of 8 on its top edge at y = 0 takes away: the hole or void goes with the wedge, and the
+/// result is the box blended as if it had none.
+pub(super) fn removes_a_hole_in_its_wedge(r: &mut Rng) -> Drawn {
+    let (act, size) = if r.next_u64().is_multiple_of(2) {
+        (Act::Chamfer, 4.0)
+    } else {
+        (Act::Fillet, 8.0)
+    };
+    let (shift, y) = (r.range(-0.1, 0.1), r.range(-0.1, 0.1));
+    let gone: Primitive = if r.next_u64().is_multiple_of(2) {
+        rod_x(1.2 + y, 18.8 + y, -1.0, 41.0, 0.8)
+    } else {
+        let lo = [20.0 + 10.0 * shift, 0.7 + y, 18.3 + y];
+        axis_box(lo, [lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0])
+    };
+    let base = Shape::bool(Op::Difference, block([40.0, 30.0, 20.0]), gone);
+    let (want, volume, area) = top_edge_taken(act, size);
+    let point = [r.range(5.0, 35.0), 0.0, 20.0];
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        chain: Some(vec![Step::Act(blend(act, vec![point], size, vec![]))]),
+        variant: Some("fillets/removes-a-hole-in-its-wedge"),
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
+/// One edge of a 40 × 30 × 20 box named by two points in one fillet call: it is blended once.
+pub(super) fn edge_named_twice(r: &mut Rng) -> FeatureDraw {
+    let rad = r.range(2.0, 8.0);
+    let points = vec![
+        [r.range(2.0, 18.0), 0.0, 20.0],
+        [r.range(22.0, 38.0), 0.0, 20.0],
+    ];
+    let (want, volume, area) = top_edge_taken(Act::Fillet, rad);
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant: Some("fillets/edge-named-twice"),
+        ..Default::default()
+    };
+    (
+        block([40.0, 30.0, 20.0]),
+        blend(Act::Fillet, points, rad, vec![]),
+        want,
+        exact,
+    )
+}
+
+/// A cylinder's top rim blended at or a hair under its radius, past what the rim families draw.
+/// Chamfered at the radius it leaves a cone on the cylinder; filleted at the radius, a hemisphere.
+/// Filleted a part in 10⁴ or 10⁷ under it, the ball's centre runs round a circle `ε = R − r` about
+/// the axis, and the top is the cylinder to `H − r` and the balls about the disc of radius `ε`:
+/// turned, the meridian's rectangle `ε` wide and the half disc beside it, a spindle torus's outer
+/// part. `V = πR²H − 2π(R − x̄)·r²(1 − π/4)`, `x̄` the section's centroid in from the wall.
+pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
+    let big = r.range(4.0, 12.0);
+    let h = big * r.range(2.0, 2.5);
+    let phi = r.range(0.0, TAU);
+    let edge = [big * phi.pcos(), big * phi.psin(), h];
+    let base = Primitive::Cylinder {
+        frame: Frame::at([0.0; 3]),
+        radius: big,
+        height: h,
+    };
+    let stem = |top: f64| Primitive::Cylinder {
+        frame: Frame::at([0.0; 3]),
+        radius: big,
+        height: top,
+    };
+    let disc = PI * big * big;
+    let (act, size, want, volume, area) = match r.next_u64() % 4 {
+        0 => {
+            let tip = cone(Frame::at([0.0, 0.0, h - big]), big, 0.0, big);
+            let v = disc * (h - big) + disc * big / 3.0;
+            let a = disc + TAU * big * (h - big) + PI * big * big * SQRT_2;
+            (
+                Act::Chamfer,
+                big,
+                Shape::bool(Op::Union, stem(h - big), tip),
+                v,
+                a,
+            )
+        }
+        1 => {
+            let dome = sphere([0.0, 0.0, h - big], big);
+            let v = disc * (h - big) + TAU / 3.0 * big.ppowi(3);
+            let a = disc + TAU * big * (h - big) + TAU * big * big;
+            (
+                Act::Fillet,
+                big,
+                Shape::bool(Op::Union, stem(h - big), dome),
+                v,
+                a,
+            )
+        }
+        k => {
+            let rad = big * (1.0 - if k == 2 { 1e-4 } else { 1e-7 });
+            let eps = big - rad;
+            let zc = h - rad;
+            let top = revolved(vec![
+                Seg::Line {
+                    a: [0.0, zc - rad],
+                    b: [eps, zc - rad],
+                },
+                Seg::Arc {
+                    center: [eps, zc],
+                    radius: rad,
+                    start: -FRAC_PI_2,
+                    sweep: PI,
+                },
+                Seg::Line {
+                    a: [eps, h],
+                    b: [0.0, h],
+                },
+                Seg::Line {
+                    a: [0.0, h],
+                    b: [0.0, zc - rad],
+                },
+            ]);
+            let (q, bar) = spandrel(rad);
+            let v = disc * h - TAU * (big - bar) * q;
+            let a = disc
+                + TAU * big * (h - rad)
+                + PI * eps * eps
+                + PI * PI * rad * eps
+                + TAU * rad * rad;
+            (
+                Act::Fillet,
+                rad,
+                Shape::bool(Op::Union, stem(zc), top),
+                v,
+                a,
+            )
+        }
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant: Some("fillets/rim-blend-takes-the-whole-end"),
+        ..Default::default()
+    };
+    (base, blend(act, vec![edge], size, vec![]), want, exact)
+}
+
+/// A cylinder's top rim filleted a part in a million past its radius: no ball fits.
+pub(super) fn rim_past_the_radius(r: &mut Rng) -> FeatureDraw {
+    let big = r.range(4.0, 12.0);
+    let h = big * r.range(2.0, 2.5);
+    let phi = r.range(0.0, TAU);
+    let base = Primitive::Cylinder {
+        frame: Frame::at([0.0; 3]),
+        radius: big,
+        height: h,
+    };
+    let f = blend(
+        Act::Fillet,
+        vec![[big * phi.pcos(), big * phi.psin(), h]],
+        big * (1.0 + 1e-6),
+        vec![],
+    );
+    let exact = Exact {
+        variant: Some("fillets/rim-blend-takes-the-whole-end"),
+        ..Default::default()
+    };
+    (base.clone(), f, base.into(), exact)
+}
+
+/// An L prism, legs 40 × 10 and 10 × 30, 20 high, the top edge of its inner face y = 10 chamfered
+/// or filleted. That edge ends on the other inner face, x = 10, which grows by the blend's end
+/// section: `V = 12000 − 30·S`, the section `S` along the 30 of the edge.
+pub(super) fn edge_ending_at_an_inner_corner(r: &mut Rng) -> FeatureDraw {
+    let pts = [
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 10.0],
+        [10.0, 10.0],
+        [10.0, 30.0],
+        [0.0, 30.0],
+    ];
+    let base = extruded(plane::sharp(&pts), 20.0);
+    let size = r.range(0.5, 4.0);
+    let chamfer = r.next_u64().is_multiple_of(2);
+    let along_x = Frame {
+        origin: [10.0, 0.0, 0.0],
+        x: [0.0, 1.0, 0.0],
+        y: [0.0, 0.0, 1.0],
+        z: [1.0, 0.0, 0.0],
+    };
+    let (act, taken, section, face) = if chamfer {
+        let tri = Primitive::Extrude {
+            frame: along_x,
+            profile: polygon(&[[10.0 - size, 20.0], [10.0, 20.0 - size], [10.0, 20.0]]),
+            height: 30.0,
+        };
+        (
+            Act::Chamfer,
+            Shape::from(tri),
+            size * size / 2.0,
+            SQRT_2 * size,
+        )
+    } else {
+        let corner = axis_box([10.0, 10.0 - size, 20.0 - size], [40.0, 10.0, 20.0]);
+        let round = rod_x(10.0 - size, 20.0 - size, 10.0, 40.0, size);
+        let (q, _) = spandrel(size);
+        (
+            Act::Fillet,
+            Shape::bool(Op::Difference, corner, round),
+            q,
+            FRAC_PI_2 * size,
+        )
+    };
+    let exact = Exact {
+        result_volume: Some(12000.0 - 30.0 * section),
+        result_area: Some(4000.0 - 60.0 * size + 30.0 * face),
+        variant: Some("chamfers/edge-ending-at-an-inner-corner"),
+        ..Default::default()
+    };
+    let point = [r.range(15.0, 35.0), 10.0, 20.0];
+    (
+        base.clone(),
+        blend(act, vec![point], size, vec![]),
+        Shape::bool(Op::Difference, base, taken),
+        exact,
+    )
+}
+
+/// The section a concave round of radius `r` fills at the foot of a wall whose floor runs only
+/// `g` out before it ends at a convex rim: with `g < r` the ball, outside the solid, rides the rim,
+/// its centre `r` from the wall and `r` from the rim, `h = √(r² − (r − g)²)` up. The section is
+/// the rectangle `g × h` less the disc's part in it: `g·h − (πr²/4 − ½((r − g)h + r²·asin((r −
+/// g)/r)))`; with `g ≥ r` it is the plain round's. Also the reach `g` and height `h` it fills.
+fn ridden(r: f64, g: f64) -> (f64, f64, f64) {
+    let g = g.min(r);
+    let h = (r * r - (r - g) * (r - g)).sqrt();
+    let disc = PI * r * r / 4.0 - 0.5 * ((r - g) * h + r * r * ((r - g) / r).pasin());
+    (g * h - disc, g, h)
+}
+
+/// A wall standing `g` back from a low ledge's front edge, its foot in front rounded by `r`: with
+/// `g` under `r` the ball rides the ledge's front rim all along, a hair under `r`, at `r` or past
+/// it. On a ledge 10 × 4 × 30 with a wall 4 × 6 × 20, `V = 1680 + 20·S` with the section `S` of
+/// [`ridden`]; on a disc with a boss standing on it, turned, by Pappus.
+pub(super) fn rides_a_rim_along_its_edge(r: &mut Rng) -> Drawn {
+    let rad = r.range(1.5, 3.0);
+    let g = rad
+        * match r.next_u64() % 4 {
+            0 => r.range(0.3, 0.7),
+            1 => 1.0 - 1e-6,
+            2 => 1.0,
+            _ => r.range(1.1, 1.5),
+        };
+    let (section, reach, h) = ridden(rad, g);
+    let ledge = block([10.0, 30.0, 4.0]);
+    let wall = axis_box([g, 5.0, 4.0], [g + 4.0, 25.0, 10.0]);
+    let base = Shape::bool(Op::Union, ledge, wall);
+    let (x0, centre) = (g - reach, [g - rad, 4.0 + h]);
+    let fill = Shape::bool(
+        Op::Difference,
+        axis_box([x0, 5.0, 4.0], [g, 25.0, 4.0 + h]),
+        rod(
+            [centre[0], 4.0, centre[1]],
+            [centre[0], 26.0, centre[1]],
+            rad,
+        ),
+    );
+    let turn = ((rad - reach) / rad).pacos();
+    let area = 1208.0 - 20.0 * reach - 20.0 * h + 20.0 * rad * turn + 2.0 * section;
+    let point = [g, r.range(8.0, 22.0), 4.0];
+    let exact = Exact {
+        result_volume: Some(1680.0 + 20.0 * section),
+        result_area: Some(area),
+        chain: Some(vec![Step::Act(blend(
+            Act::Fillet,
+            vec![point],
+            rad,
+            vec![],
+        ))]),
+        variant: Some("fillets/rides-a-rim-along-its-edge"),
+        ..Default::default()
+    };
+    (base.clone(), Shape::bool(Op::Union, base, fill), exact)
+}
+
+/// The meridian of a disc of radius `disc`, 4 thick, with a boss `g` inside its rim standing 6
+/// higher, the boss's foot rounded by `rad`.
+fn ridden_meridian(disc: f64, g: f64, rad: f64) -> Vec<Seg> {
+    let boss = disc - g;
+    let (_, reach, h) = ridden(rad, g);
+    let centre = [boss + rad, 4.0 + h];
+    let foot = [boss + reach, 4.0];
+    let start = (foot[1] - centre[1]).patan2(foot[0] - centre[0]);
+    let mut lp = vec![
+        Seg::Line {
+            a: [0.0, 0.0],
+            b: [disc, 0.0],
+        },
+        Seg::Line {
+            a: [disc, 0.0],
+            b: [disc, 4.0],
+        },
+    ];
+    if foot[0] < disc {
+        lp.push(Seg::Line {
+            a: [disc, 4.0],
+            b: foot,
+        });
+    }
+    lp.extend([
+        Seg::Arc {
+            center: centre,
+            radius: rad,
+            start,
+            sweep: -(start + PI),
+        },
+        Seg::Line {
+            a: [boss, 4.0 + h],
+            b: [boss, 10.0],
+        },
+        Seg::Line {
+            a: [boss, 10.0],
+            b: [0.0, 10.0],
+        },
+        Seg::Line {
+            a: [0.0, 10.0],
+            b: [0.0, 0.0],
+        },
+    ]);
+    lp
+}
+
+/// [`rides_a_rim_along_its_edge`] turned: a disc of radius `R` 4 thick with a boss `g` inside its
+/// rim, 6 higher, the boss's foot rounded by `r`.
+pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
+    let rad = r.range(1.5, 3.0);
+    let g = rad
+        * match r.next_u64() % 4 {
+            0 => r.range(0.3, 0.7),
+            1 => 1.0 - 1e-6,
+            2 => 1.0,
+            _ => r.range(1.1, 1.5),
+        };
+    let disc = r.range(9.0, 12.0);
+    let boss = disc - g;
+    let lp = ridden_meridian(disc, g, rad);
+    let pts = [
+        [0.0, 0.0],
+        [disc, 0.0],
+        [disc, 4.0],
+        [boss, 4.0],
+        [boss, 10.0],
+        [0.0, 10.0],
+    ];
+    let phi = r.range(0.0, TAU);
+    let exact = Exact {
+        variant: Some("fillets/rides-a-rim-along-its-edge"),
+        ..Default::default()
+    };
+    (
+        revolved(plane::sharp(&pts)),
+        blend(Act::Fillet, vec![turned([boss, 4.0], phi)], rad, vec![]),
+        revolved(lp).into(),
+        exact,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,6 +861,40 @@ mod tests {
         assert!(
             lands > 5 && meets > 5 && clear > 5,
             "{lands} {meets} {clear}"
+        );
+    }
+
+    /// The issue's worked figures for a ball riding a rim, r = 3 and g = 2: the section kept,
+    /// the ledge and the turned disc.
+    #[test]
+    fn a_ball_riding_a_rim_keeps_the_worked_section() {
+        let (kept, _, h) = ridden(3.0, 2.0);
+        assert!((h - 8f64.sqrt()).abs() < 1e-15);
+        let closed = 5.0 * SQRT_2 + 4.5 * (1.0f64 / 3.0).pasin() - 9.0 * PI / 4.0;
+        assert!((kept - closed).abs() < 1e-13, "{kept} {closed}");
+        assert!((1680.0 + 20.0 * kept - 1710.6350).abs() < 1e-4);
+        let disc = revolved(ridden_meridian(10.0, 2.0, 3.0));
+        assert!(
+            (disc.volume() - 2545.1803).abs() < 1e-4,
+            "{}",
+            disc.volume()
+        );
+        // m = ∫₀² x·w(x) dx with w(x) = √8 − √(9 − (x − 3)²), x out from the wall; with
+        // x = 3 − 3cos θ the root is 3 sin θ, smooth to the rim.
+        let m = crate::swept::integrate(
+            |t| {
+                let (s, c) = t.psin_cos();
+                let x = 3.0 - 3.0 * c;
+                (8.0 + x) * (8f64.sqrt() - 3.0 * s) * 3.0 * s
+            },
+            0.0,
+            (1.0f64 / 3.0).pacos(),
+        );
+        let pappus = 784.0 * PI + TAU * m;
+        assert!(
+            (disc.volume() - pappus).abs() < 1e-9,
+            "{} {pappus}",
+            disc.volume()
         );
     }
 }

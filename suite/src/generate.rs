@@ -879,6 +879,12 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
         draw: invalid_blend_size,
     },
     FeatureFamily {
+        name: "fillet-rim-past-the-radius",
+        version: 1,
+        count: 3,
+        draw: rolling::rim_past_the_radius,
+    },
+    FeatureFamily {
         name: "invalid-points",
         version: 1,
         count: 18,
@@ -1282,6 +1288,30 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 1,
         count: 18,
         draw: rolling::turned_rim,
+    },
+    FeatureFamily {
+        name: "fillet-edge-named-twice",
+        version: 1,
+        count: 3,
+        draw: rolling::edge_named_twice,
+    },
+    FeatureFamily {
+        name: "fillet-rim-takes-the-whole-end",
+        version: 1,
+        count: 12,
+        draw: rolling::rim_takes_the_whole_end,
+    },
+    FeatureFamily {
+        name: "chamfer-edge-ending-at-an-inner-corner",
+        version: 1,
+        count: 6,
+        draw: rolling::edge_ending_at_an_inner_corner,
+    },
+    FeatureFamily {
+        name: "fillet-rides-a-rim-turned",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_turned,
     },
     FeatureFamily {
         name: "full-rounds",
@@ -1864,6 +1894,24 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 12,
         draw: rolling::onto_an_earlier_round_turned,
+    },
+    Family {
+        name: "fillet-inside-corner-of-a-notch",
+        version: 1,
+        count: 6,
+        draw: rolling::inside_corner_of_a_notch,
+    },
+    Family {
+        name: "fillet-removes-a-hole-in-its-wedge",
+        version: 1,
+        count: 8,
+        draw: rolling::removes_a_hole_in_its_wedge,
+    },
+    Family {
+        name: "fillet-rides-a-rim",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_along_its_edge,
     },
     Family {
         name: "chain-after-union-l",
@@ -8017,13 +8065,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "8adc339210fa04bf" {
+        if got != "687b2038f55005cf" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "8adc339210fa04bf");
+        assert_eq!(got, "687b2038f55005cf");
     }
 
     #[test]
