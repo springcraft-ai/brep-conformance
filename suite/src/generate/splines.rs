@@ -2587,6 +2587,8 @@ struct RimBall {
     centre: [Vec3; 3],
     on_cylinder: Vec3,
     on_top: Vec3,
+    /// The top's (or cap's) contact's derivative along the curve.
+    on_top_d: Vec3,
 }
 
 impl Rim {
@@ -2687,6 +2689,7 @@ impl Rim {
             ],
             on_cylinder: [self.axis[0] + RIM * c, self.axis[1] + RIM * s, z],
             on_top: [x, y, f[0]],
+            on_top_d: [xp, yp, f[1] * xp + f[2] * yp],
         }
     }
 
@@ -2795,6 +2798,138 @@ impl Rim {
             * h
     }
 
+    /// The chamfer's contacts at azimuth `phi`, as [`Rim::chamfer_contacts`], and their
+    /// derivatives in `phi`: `[edge, on the cylinder, on the top, d/dφ of each contact]`. Each
+    /// contact `X(w)` solves `(X − e)·e′ = 0` and `|X − e| = d` for the edge `e(φ)`; its motion
+    /// by implicit differentiation of the two.
+    fn chamfer_motion(&self, slab: &KnotSlab, phi: f64, d: [f64; 2]) -> [Vec3; 5] {
+        let [e, e1, e2] = self.edge(slab, phi);
+        let (e, p, q) = {
+            let (e0, p, q) = self.chamfer_contacts(slab, phi, d);
+            debug_assert!(dot3(sub3(e0, e), sub3(e0, e)) < 1e-24);
+            (e, p, q)
+        };
+        let motion = |x: Vec3, xw: [Vec3; 2]| {
+            let v = sub3(x, e);
+            let rho = dot3(v, v).sqrt();
+            let j = [
+                [dot3(xw[0], e1), dot3(xw[1], e1)],
+                [dot3(v, xw[0]) / rho, dot3(v, xw[1]) / rho],
+            ];
+            let f = [-dot3(e1, e1) + dot3(v, e2), -dot3(v, e1) / rho];
+            let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+            let w = [
+                -(j[1][1] * f[0] - j[0][1] * f[1]) / det,
+                -(-j[1][0] * f[0] + j[0][0] * f[1]) / det,
+            ];
+            add3(mul3(xw[0], w[0]), mul3(xw[1], w[1]))
+        };
+        let (dx, dy) = (p[0] - self.axis[0], p[1] - self.axis[1]);
+        let dp = motion(p, [[-dy, dx, 0.0], [0.0, 0.0, 1.0]]);
+        let g = slab.top(q[0], q[1]);
+        let dq = motion(q, [[1.0, 0.0, g[1]], [0.0, 1.0, g[2]]]);
+        [e, p, q, dp, dq]
+    }
+
+    /// The top's area over the plan between the rim's circle and the top contact `q`'s curve, per
+    /// unit of the curve's parameter: `φ′ ∫ ρ √(1 + f_x² + f_y²) dρ` from `RIM` out to `q`, in
+    /// polar coordinates `(ρ, φ)` about the axis, with `dq` the plan's derivative.
+    fn top_strip(&self, slab: &KnotSlab, q: Vec3, dq: P2, panels: usize) -> f64 {
+        let v = [q[0] - self.axis[0], q[1] - self.axis[1]];
+        let rho = len2(v);
+        let turn = cross2(v, dq) / (rho * rho);
+        let (s, c) = (v[1] / rho, v[0] / rho);
+        turn * swept::gauss(
+            &|w: f64| {
+                let f = slab.top(self.axis[0] + w * c, self.axis[1] + w * s);
+                w * (1.0 + f[1] * f[1] + f[2] * f[2]).sqrt()
+            },
+            RIM,
+            rho,
+            panels,
+        )
+    }
+
+    /// What `cut` round the whole rim does to the area: the blend's face added, and the strips of
+    /// the cylinder and the top between the edge and the contacts taken away (the boss's foot
+    /// covers them; the hole's rim takes them off). By the trapezoidal rule on `steps` steps of
+    /// the spine's parameter, as [`Rim::blend_volume`], and Gauss–Legendre on `panels` panels
+    /// across each strip and face.
+    ///
+    /// A round's face is the arc of the ball between its contacts swept along the centre curve
+    /// `c(ψ)`: its area element is `r (|c′| − r w·c″/|c′|) dθ dψ` for the unit `w` from the
+    /// centre square to `c′` (the tube's, A. Gray, *Tubes*, 2nd ed., 2004, ch. 3), and `∫w dθ`
+    /// over the arc is in closed form. A chamfer's face is ruled between its contacts:
+    /// `∫∫ |(p′ + s(q′ − p′)) × (q − p)| ds dφ`. On the cylinder, unrolled, the strip lies between
+    /// the edge's curve and the contact's: `RIM |∮ z dφ − ∮ z dθ|` by Green's theorem.
+    fn blend_area(&self, slab: &KnotSlab, cut: Cut, steps: usize, panels: usize) -> f64 {
+        let h = TAU / steps as f64;
+        let (mut face, mut edge_z, mut contact_z, mut top) = (0.0, 0.0, 0.0, 0.0);
+        for k in 0..steps {
+            let at = h * k as f64;
+            edge_z += self.edge(slab, at)[0][2];
+            match cut {
+                Cut::Round(r) => {
+                    let b = self.ball(slab, r, at);
+                    let [c, d1, d2] = b.centre;
+                    let a = unit3(sub3(b.on_cylinder, c));
+                    let m = unit3(sub3(b.on_top, c));
+                    let theta = dot3(cross3(a, m), cross3(a, m)).sqrt().patan2(dot3(a, m));
+                    let n = unit3(sub3(m, mul3(a, dot3(m, a))));
+                    let (sn, cs) = theta.psin_cos();
+                    let w = add3(mul3(a, sn), mul3(n, 1.0 - cs));
+                    let speed = dot3(d1, d1).sqrt();
+                    face += r * theta * speed - r * r * dot3(w, d2) / speed;
+                    // The cylinder's contact is at the ball's own azimuth.
+                    contact_z += c[2];
+                    let dq = b.on_top_d;
+                    top += self.top_strip(slab, b.on_top, [dq[0], dq[1]], panels);
+                }
+                Cut::Chamfer(dc, dt) => {
+                    let [_, p, q, dp, dq] = self.chamfer_motion(slab, at, [dc, dt]);
+                    let pq = sub3(q, p);
+                    face += swept::gauss(
+                        &|u| {
+                            let n = cross3(add3(dp, mul3(sub3(dq, dp), u)), pq);
+                            dot3(n, n).sqrt()
+                        },
+                        0.0,
+                        1.0,
+                        panels,
+                    );
+                    let (dx, dy) = (p[0] - self.axis[0], p[1] - self.axis[1]);
+                    contact_z += p[2] * cross2([dx, dy], [dp[0], dp[1]]) / (RIM * RIM);
+                    top += self.top_strip(slab, q, [dq[0], dq[1]], panels);
+                }
+            }
+        }
+        h * (face - top - RIM * (contact_z - edge_z).abs())
+    }
+
+    /// The slab's area the cylinder changes: the boss's side above the top and its top disc,
+    /// less the top under it; or the hole's wall, less the top and the bottom over its disc.
+    fn base_area(&self, slab: &KnotSlab) -> f64 {
+        let side = integrate(
+            |phi| {
+                let z = self.edge(slab, phi)[0][2];
+                RIM * if self.boss { 12.0 - z } else { z }
+            },
+            0.0,
+            TAU,
+        );
+        let under = integrate2(
+            |rho, phi| {
+                let (s, c) = phi.psin_cos();
+                let f = slab.top(self.axis[0] + rho * c, self.axis[1] + rho * s);
+                rho * (1.0 + f[1] * f[1] + f[2] * f[2]).sqrt()
+            },
+            [0.0, RIM],
+            [0.0, TAU],
+        );
+        let disc = PI * RIM * RIM;
+        side - under + if self.boss { disc } else { -disc }
+    }
+
     /// The volume between the top and the boss's top, z = 12, over the boss's disc, or under the
     /// top over the hole's: in polar coordinates about the axis, to rounding.
     fn plug_volume(&self, slab: &KnotSlab) -> f64 {
@@ -2892,7 +3027,8 @@ fn boss_and_hole_base(slab: &KnotSlab) -> Shape {
 /// Round each rim the volume is the tube formula along the ball's centre curve (or the edge, for a
 /// chamfer), a closed curve, by the trapezoidal rule; each section by Green's theorem round its
 /// boundary, the faces' traces found by root-finding. The front edge's as in
-/// `across-a-repeated-knot`. Judged by the truth.
+/// `across-a-repeated-knot`. The area as [`Rim::blend_area`] and [`KnotSlab::blend_area`] work
+/// it, on the slab's own with the cylinders' sides and discs. Judged by the truth.
 pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
     let slab = level_ends_slab();
     let rims = [
@@ -2924,11 +3060,13 @@ pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
     };
     let base = boss_and_hole_base(&slab);
     let mut volume = slab.volume() + rims[0].plug_volume(&slab) - rims[1].plug_volume(&slab);
+    let mut area = slab.area(4) + rims[0].base_area(&slab) + rims[1].base_area(&slab);
     let mut sweeps = vec![];
     let mut points = vec![];
     for &e in &edges {
         if e == 2 {
             volume -= slab.blend_volume(cut, 4);
+            area += slab.blend_area(cut, 4);
             sweeps.extend(slab.sweeps(cut));
             let x = r.range(2.0, 18.0);
             points.push([x, 0.0, slab.top(x, 0.0)[0]]);
@@ -2936,6 +3074,7 @@ pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
             let rim = rims[e];
             let v = rim.blend_volume(&slab, cut, 64, 2);
             volume += if rim.boss { v } else { -v };
+            area += rim.blend_area(&slab, cut, 64, 2);
             sweeps.push(rim.sweep(&slab, cut));
             points.push(rim.edge(&slab, r.range(0.0, TAU))[0]);
         }
@@ -2959,6 +3098,7 @@ pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, points, 1.0, radii))]),
         truth: Some(Truth {
             base: base.clone(),
@@ -3614,6 +3754,8 @@ impl PipeCap {
             centre: [c, c1, c2],
             on_cylinder: add3(p, mul3(u, PIPE)),
             on_top: sub3(c, mul3(t, r)),
+            // The cap is a plane square to t, so its contact moves as the centre does.
+            on_top_d: c1,
         }
     }
 
@@ -5086,6 +5228,100 @@ mod tests {
             (m[0] - 9.0).abs() < 1e-13 && (m[1] - 9.0).abs() < 1e-13,
             "{m:?}"
         );
+    }
+
+    /// The area `cut` round a rim adds to the slab, from flat triangles on the blend's face and
+    /// the top's strip and the trapezoidal rule on the cylinder unrolled, on `n` steps round the
+    /// rim and `m` across.
+    fn rim_blend_area_by_mesh(slab: &KnotSlab, rim: Rim, cut: Cut, n: usize, m: usize) -> f64 {
+        let (mut face, mut top) = (Vec::new(), Vec::new());
+        let (mut edge, mut contact) = (Vec::new(), Vec::new());
+        let azimuth = |p: Vec3| (p[1] - rim.axis[1]).patan2(p[0] - rim.axis[0]);
+        for i in 0..=n {
+            let at = TAU * i as f64 / n as f64;
+            let (across, p, q) = match cut {
+                Cut::Round(r) => {
+                    let b = rim.ball(slab, r, at);
+                    let c = b.centre[0];
+                    let a = unit3(sub3(b.on_cylinder, c));
+                    let mm = unit3(sub3(b.on_top, c));
+                    let theta = dot3(a, mm).acos();
+                    let w = unit3(sub3(mm, mul3(a, dot3(mm, a))));
+                    let arc = (0..=m)
+                        .map(|j| {
+                            let (sn, cs) = (theta * j as f64 / m as f64).sin_cos();
+                            add3(c, mul3(add3(mul3(a, cs), mul3(w, sn)), r))
+                        })
+                        .collect::<Vec<_>>();
+                    (arc, b.on_cylinder, b.on_top)
+                }
+                Cut::Chamfer(dc, dt) => {
+                    let (_, p, q) = rim.chamfer_contacts(slab, at, [dc, dt]);
+                    let rule = (0..=m)
+                        .map(|j| add3(p, mul3(sub3(q, p), j as f64 / m as f64)))
+                        .collect::<Vec<_>>();
+                    (rule, p, q)
+                }
+            };
+            face.push(across);
+            let (phi, out) = (azimuth(q), (q[0] - rim.axis[0]).hypot(q[1] - rim.axis[1]));
+            let (s, c) = phi.sin_cos();
+            top.push(
+                (0..=m)
+                    .map(|j| {
+                        let w = RIM + (out - RIM) * j as f64 / m as f64;
+                        let (x, y) = (rim.axis[0] + w * c, rim.axis[1] + w * s);
+                        [x, y, slab.top(x, y)[0]]
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            edge.push((at, rim.edge(slab, at)[0][2]));
+            contact.push((azimuth(p), p[2]));
+        }
+        // ∮ z dθ by the trapezoidal rule, the angle's steps taken the short way round.
+        let loop_z = |pts: &[(f64, f64)]| {
+            pts.windows(2)
+                .map(|w| {
+                    let step = (w[1].0 - w[0].0 + PI).rem_euclid(TAU) - PI;
+                    0.5 * (w[0].1 + w[1].1) * step
+                })
+                .sum::<f64>()
+        };
+        let cylinder = RIM * (loop_z(&contact) - loop_z(&edge)).abs();
+        mesh_area(&face) - mesh_area(&top) - cylinder
+    }
+
+    #[test]
+    fn the_rims_areas_meet_a_mesh_of_the_faces() {
+        let slab = level_ends_slab();
+        for boss in [true, false] {
+            let rim = Rim {
+                axis: if boss { BOSS_AT } else { HOLE_AT },
+                boss,
+            };
+            for cut in [
+                Cut::Round(1.0),
+                Cut::Chamfer(1.0, 1.0),
+                Cut::Chamfer(0.5, 1.0),
+            ] {
+                let ours = rim.blend_area(&slab, cut, 64, 2);
+                let finer = rim.blend_area(&slab, cut, 128, 4);
+                assert!(
+                    (ours - finer).abs() < 1e-10,
+                    "{cut:?}: {ours} against {finer}"
+                );
+                let (coarse, along, fine) = (
+                    rim_blend_area_by_mesh(&slab, rim, cut, 200, 16),
+                    rim_blend_area_by_mesh(&slab, rim, cut, 400, 16),
+                    rim_blend_area_by_mesh(&slab, rim, cut, 400, 32),
+                );
+                let by_mesh = fine + (along - coarse) / 3.0 + (fine - along) / 3.0;
+                assert!(
+                    (ours - by_mesh).abs() < 1e-5,
+                    "{boss} {cut:?}: {ours} against {by_mesh} ({coarse}, {along}, {fine})"
+                );
+            }
+        }
     }
 
     #[test]
