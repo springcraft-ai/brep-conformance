@@ -17,6 +17,7 @@ mod cuts;
 mod drawing;
 mod edits;
 mod faces;
+mod files;
 mod hard;
 mod parts;
 mod paths;
@@ -116,6 +117,18 @@ pub struct Fixture {
     /// An act on the solid read, whose result must be `b`.
     pub feature: Option<Feature>,
 }
+
+/// A fixture's text, by its name in `suite/fixtures/step/`.
+macro_rules! fixture_text {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/step/",
+            $name
+        ))
+    };
+}
+pub(crate) use fixture_text;
 
 /// What the kernel must do with a fixture.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -902,6 +915,126 @@ pub const STEP_FAMILIES: &[Family] = &[
         version: 1,
         count: 20,
         draw: |r| pair(step_tessellated(r)),
+    },
+    Family {
+        name: "fixture-slab-read",
+        version: 1,
+        count: 1,
+        draw: files::slab_read,
+    },
+    Family {
+        name: "fixture-slab-rounded",
+        version: 1,
+        count: 1,
+        draw: files::slab_rounded,
+    },
+    Family {
+        name: "fixture-slab-chamfered",
+        version: 1,
+        count: 1,
+        draw: files::slab_chamfered,
+    },
+    Family {
+        name: "fixture-slab-top-bezier",
+        version: 1,
+        count: 1,
+        draw: files::slab_bezier,
+    },
+    Family {
+        name: "fixture-slab-top-uniform",
+        version: 1,
+        count: 1,
+        draw: files::slab_uniform,
+    },
+    Family {
+        name: "fixture-slab-top-quasi-uniform",
+        version: 1,
+        count: 1,
+        draw: files::slab_quasi_uniform,
+    },
+    Family {
+        name: "fixture-slab-top-still-row",
+        version: 1,
+        count: 1,
+        draw: files::slab_still_row,
+    },
+    Family {
+        name: "fixture-assembly",
+        version: 1,
+        count: 1,
+        draw: files::assembly_read,
+    },
+    Family {
+        name: "fixture-assembly-missing-part",
+        version: 1,
+        count: 1,
+        draw: files::assembly_missing_part,
+    },
+    Family {
+        name: "fixture-sew-ball",
+        version: 1,
+        count: 1,
+        draw: files::sew_ball,
+    },
+    Family {
+        name: "fixture-sew-cone",
+        version: 1,
+        count: 1,
+        draw: files::sew_cone,
+    },
+    Family {
+        name: "fixture-sew-lens",
+        version: 1,
+        count: 1,
+        draw: files::sew_lens,
+    },
+    Family {
+        name: "fixture-sew-two-squares",
+        version: 1,
+        count: 1,
+        draw: files::sew_two_squares,
+    },
+    Family {
+        name: "fixture-ball-bounded-at-poles",
+        version: 1,
+        count: 1,
+        draw: files::ball_bounded_at_poles,
+    },
+    Family {
+        name: "fixture-half-ball-rim-through-poles",
+        version: 1,
+        count: 1,
+        draw: files::half_ball_rim_through_poles,
+    },
+    Family {
+        name: "fixture-half-ball-bounds-flagged",
+        version: 1,
+        count: 1,
+        draw: files::half_ball_bounds_flagged,
+    },
+    Family {
+        name: "fixture-parabola-prism",
+        version: 1,
+        count: 1,
+        draw: files::parabola_prism,
+    },
+    Family {
+        name: "fixture-hyperbola-prism",
+        version: 1,
+        count: 1,
+        draw: files::hyperbola_prism,
+    },
+    Family {
+        name: "fixture-box-zero-length-edge",
+        version: 1,
+        count: 1,
+        draw: files::box_zero_length_edge,
+    },
+    Family {
+        name: "fixture-void-outside",
+        version: 1,
+        count: 1,
+        draw: files::void_outside,
     },
 ];
 
@@ -8245,13 +8378,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "17c6a06020f7c4e8" {
+        if got != "5512ad3c11c87fd5" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "17c6a06020f7c4e8");
+        assert_eq!(got, "5512ad3c11c87fd5");
     }
 
     #[test]
