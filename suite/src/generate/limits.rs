@@ -966,6 +966,31 @@ mod tests {
             let (_, f, _, _) = variable_on_a_closed_chain(&mut rng);
             let (a, b) = (f.size, f.radii[0]);
             assert!(a.max(b) >= 1.1 * a.min(b) * (1.0 - 1e-12), "{a} and {b}");
+            // The plate's fillet, past half its thickness of 6.
+            let (_, f, _, e) = super::super::tight::plate_past_half_thickness(&mut rng);
+            assert!(f.size - 3.0 >= margin, "{f:?}");
+            assert!(e.at_limit.is_none());
+            // The rim's fillet, past the cylinder's radius.
+            let (base, f, _, e) = super::super::rolling::rim_past_the_radius(&mut rng);
+            let Primitive::Cylinder { radius, .. } = base else {
+                panic!("a cylinder");
+            };
+            assert!(f.size - radius >= margin, "{f:?}");
+            assert!(e.at_limit.is_none());
+            // The swept disc, past the bend's radius of 5.
+            let (a, _, e) = super::super::bends::sweep_past_bend(&mut rng);
+            let Shape::Prim(Primitive::Sweep { profile, .. }) = a else {
+                panic!("a sweep");
+            };
+            assert!(profile.bounds().1[0] - 5.0 >= margin, "{profile:?}");
+            assert!(e.at_limit.is_none());
+            // The turned profile, dipping past the axis at the middle of its ends on it.
+            let (a, _, e) = super::super::conics::dips_past_axis(&mut rng);
+            let Shape::Prim(Primitive::Revolve { profile, .. }) = a else {
+                panic!("a revolution");
+            };
+            assert!(profile.contains([-margin, 0.0]), "{profile:?}");
+            assert!(e.at_limit.is_none());
         }
     }
 
@@ -987,6 +1012,22 @@ mod tests {
             let touches = profile.loops.len() == 2;
             assert_eq!(e.at_limit.is_some(), touches);
             seen[usize::from(touches)] += 1;
+        }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+        // The plate filleted within 5·10⁻⁸ of half its thickness, and the rim within 10⁻⁷ of its
+        // radius (10⁻⁴ under is clear), are at their limits.
+        let mut seen = [0usize; 2];
+        for _ in 0..200 {
+            let (_, f, _, e) = super::super::tight::plate_all_edges_at_half_thickness(&mut rng);
+            let near = (f.size - 3.0).abs() <= 5e-8 * (1.0 + 1e-6);
+            assert_eq!(e.at_limit.is_some(), near, "{}", f.size);
+            seen[usize::from(near)] += 1;
+            let (base, f, _, e) = super::super::rolling::rim_takes_the_whole_end(&mut rng);
+            let Primitive::Cylinder { radius, .. } = base else {
+                panic!("a cylinder");
+            };
+            let near = radius - f.size <= 1e-6 * radius;
+            assert_eq!(e.at_limit.is_some(), near, "{} of {radius}", f.size);
         }
         assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
         // Past the limit `transform` sets, the matrix is at a limit, never refused outright.

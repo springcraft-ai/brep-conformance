@@ -600,7 +600,8 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
         height: top,
     };
     let disc = PI * big * big;
-    let (act, size, want, volume, area) = match r.next_u64() % 4 {
+    let kind = r.next_u64() % 4;
+    let (act, size, want, volume, area) = match kind {
         0 => {
             let tip = cone(Frame::at([0.0, 0.0, h - big]), big, 0.0, big);
             let v = disc * (h - big) + disc * big / 3.0;
@@ -669,6 +670,8 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
         result_volume: Some(volume),
         result_area: Some(area),
         variant: Some("fillets/rim-blend-takes-the-whole-end"),
+        // At the radius, or 10⁻⁷ of it under, the blend takes the whole end: either answer.
+        at_limit: (kind != 2).then_some(AtLimit::Formed),
         ..Default::default()
     };
     (base, blend(act, vec![edge], size, vec![]), want, exact)
@@ -775,13 +778,17 @@ fn ridden(r: f64, g: f64) -> (f64, f64, f64) {
 /// [`ridden`]; on a disc with a boss standing on it, turned, by Pappus.
 pub(super) fn rides_a_rim_along_its_edge(r: &mut Rng) -> Drawn {
     let rad = r.range(1.5, 3.0);
+    let kind = r.next_u64() % 4;
     let g = rad
-        * match r.next_u64() % 4 {
+        * match kind {
             0 => r.range(0.3, 0.7),
             1 => 1.0 - 1e-6,
             2 => 1.0,
             _ => r.range(1.1, 1.5),
         };
+    // The ledge at the radius, or a millionth of it under, is at the limit where the ball stops
+    // riding the rim: either answer.
+    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
     let (section, reach, h) = ridden(rad, g);
     let ledge = block([10.0, 30.0, 4.0]);
     let wall = axis_box([g, 5.0, 4.0], [g + 4.0, 25.0, 10.0]);
@@ -809,6 +816,7 @@ pub(super) fn rides_a_rim_along_its_edge(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         variant: Some("fillets/rides-a-rim-along-its-edge"),
+        at_limit,
         ..Default::default()
     };
     (base.clone(), Shape::bool(Op::Union, base, fill), exact)
@@ -865,13 +873,17 @@ fn ridden_meridian(disc: f64, g: f64, rad: f64) -> Vec<Seg> {
 /// rim, 6 higher, the boss's foot rounded by `r`.
 pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
     let rad = r.range(1.5, 3.0);
+    let kind = r.next_u64() % 4;
     let g = rad
-        * match r.next_u64() % 4 {
+        * match kind {
             0 => r.range(0.3, 0.7),
             1 => 1.0 - 1e-6,
             2 => 1.0,
             _ => r.range(1.1, 1.5),
         };
+    // The ledge at the radius, or a millionth of it under, is at the limit where the ball stops
+    // riding the rim: either answer.
+    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
     let disc = r.range(9.0, 12.0);
     let boss = disc - g;
     let lp = ridden_meridian(disc, g, rad);
@@ -886,6 +898,7 @@ pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
     let phi = r.range(0.0, TAU);
     let exact = Exact {
         variant: Some("fillets/rides-a-rim-along-its-edge"),
+        at_limit,
         ..Default::default()
     };
     (
@@ -938,8 +951,9 @@ pub(super) fn corner_radius_equals_round(r: &mut Rng) -> FeatureDraw {
     let pts = convex_polygon(r);
     let n = pts.len();
     let rho = round_limit(&pts) * r.range(0.4, 1.0);
+    let kind = r.next_u64() % 3;
     let rad = rho
-        * match r.next_u64() % 3 {
+        * match kind {
             0 => 1.0,
             1 => 1.0 - 1e-6,
             _ => 1.0 - 1e-3,
@@ -987,6 +1001,9 @@ pub(super) fn corner_radius_equals_round(r: &mut Rng) -> FeatureDraw {
         ),
         result_area: Some(a + l * z + ai + FRAC_PI_2 * rad * li + TAU * rad * rad),
         variant: Some("fillets/corner-radius-equals-round"),
+        // At the corners' radius, or a millionth of it under, the ball's centre stands still at
+        // each corner: either answer.
+        at_limit: (kind != 2).then_some(AtLimit::Formed),
         ..Default::default()
     };
     (extruded(outer.loops[0].clone(), h), feature, shape, exact)

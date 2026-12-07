@@ -2787,6 +2787,11 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
             Err(e) => {
                 ops.push(json!({"op": name, "outcome": e.outcome().word(), "ms": ms,
                                 "error": e.message()}));
+                // The last act, at a limit, may be refused.
+                let last = i + 1 == steps.len() && matches!(st, crate::generate::Step::Act(_));
+                if let Some(note) = refused_at_limit(c, &e).filter(|_| last) {
+                    return finish(c, Outcome::Pass, ops, vec![note]);
+                }
                 return finish(c, e.outcome(), ops, vec![]);
             }
         }
@@ -2803,6 +2808,10 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         }
     };
     let mut checks = vec![record("B1", valid(&g.issues), g.issues.join("; "))];
+    // Built at a limit where the definition says nothing more of the solid: B1 alone.
+    if c.exact.at_limit == Some(AtLimit::Valid) {
+        return finish(c, Outcome::Pass, ops, checks);
+    }
     if let Some(v) = c.exact.result_volume {
         let area = c.exact.result_area.unwrap_or(g.area);
         let (dv, vb) = (g.volume - v, volume_bound(area, v));
@@ -5428,6 +5437,28 @@ mod tests {
             seen.push(c.exact.at_limit.unwrap());
         }
         assert!(seen.contains(&AtLimit::Formed) && seen.contains(&AtLimit::Valid));
+    }
+
+    #[test]
+    fn a_chain_whose_last_fillet_is_at_a_limit_passes_refused_and_one_clear_of_it_does_not() {
+        let all = cases(1);
+        let chained = |at: bool| {
+            all.iter()
+                .find(|c| c.family == "fillet-rides-a-rim" && c.exact.at_limit.is_some() == at)
+                .unwrap()
+        };
+        let at = chained(true);
+        assert!(!at.refuse);
+        let v = run_chain(&mut RefusesBlends, at, at.exact.chain.as_ref().unwrap());
+        assert_eq!(v["outcome"], "pass", "{v}");
+        assert_eq!(v["checks"][0]["clause"], "B18", "{v}");
+        let clear = chained(false);
+        let v = run_chain(
+            &mut RefusesBlends,
+            clear,
+            clear.exact.chain.as_ref().unwrap(),
+        );
+        assert_eq!(v["outcome"], "refused", "{v}");
     }
 
     #[test]

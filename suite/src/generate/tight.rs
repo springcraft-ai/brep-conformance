@@ -625,9 +625,9 @@ fn plate_outline(rng: &mut Rng) -> Vec<[f64; 2]> {
 /// half its thickness, or a hair under or over it. Filleting every edge of a convex solid gives
 /// the union of the balls of the radius inside it: the plate's outline inset by `r`, from `r` to
 /// `6 − r`, swelled by `r`, which Steiner's formula measures. At exactly half the thickness the
-/// core is flat, and a cube becomes a ball and a square bar a capsule. A radius over half by less
-/// than the suite's tolerance must still be built, as the round at half (the two differ by less
-/// than the tolerance allows).
+/// core is flat, and a cube becomes a ball and a square bar a capsule. At half, or within 5·10⁻⁸
+/// of it either way, the case is at a limit: a kernel may refuse, and a build is judged as the
+/// round at half (over half by a hair, the two differ by less than the tolerance allows).
 pub(super) fn plate_all_edges_at_half_thickness(rng: &mut Rng) -> FeatureDraw {
     const OFF: [f64; 8] = [0.0, 1e-9, 5e-8, 2e-7, 1e-6, 1e-5, -1e-9, -5e-8];
     let pts = plate_outline(rng);
@@ -641,20 +641,23 @@ pub(super) fn plate_all_edges_at_half_thickness(rng: &mut Rng) -> FeatureDraw {
         variant: Some("fillets/plate-all-edges-at-half-thickness"),
         result_volume: Some(volume),
         result_area: Some(area),
+        // At half, or within 5·10⁻⁸ of it either way, the core's flat closes: either answer.
+        at_limit: (under.abs() <= 5e-8).then_some(AtLimit::Formed),
         ..Default::default()
     };
     let feature = super::rolling::blend(Act::Fillet, plate_edges(rng, &pts), r, vec![]);
     (plate(&pts), feature, shape, exact)
 }
 
-/// As [`plate_all_edges_at_half_thickness`], over half the thickness by more than the tolerance,
-/// 2e-7 or 1e-6: the ball does not fit, and the fillet must be refused.
+/// As [`plate_all_edges_at_half_thickness`], over half the thickness by 2·10⁻⁵ or 10⁻⁴, well past
+/// the contract's band of either answer at a limit: the ball does not fit, and the fillet must be
+/// refused.
 pub(super) fn plate_past_half_thickness(rng: &mut Rng) -> FeatureDraw {
     let pts = plate_outline(rng);
     let over = if rng.next_u64().is_multiple_of(2) {
-        2e-7
+        2e-5
     } else {
-        1e-6
+        1e-4
     };
     let base = plate(&pts);
     let feature = super::rolling::blend(

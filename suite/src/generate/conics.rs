@@ -391,7 +391,8 @@ pub(super) fn tangent_to_axis(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let angle = [FRAC_PI_2, PI, 3.0 * FRAC_PI_2][pick(r, 3)];
-    let (solid, volume, area) = match pick(r, 4) {
+    let kind = pick(r, 4);
+    let (solid, volume, area) = match kind {
         0 => {
             let rho = r.range(1.0, 4.0);
             let solid = Primitive::Revolve {
@@ -462,6 +463,9 @@ pub(super) fn tangent_to_axis(r: &mut Rng) -> Drawn {
         intersection_volume: Some(volume),
         intersection_area: Some(area),
         variant: Some("constructions/revolve-tangent-to-axis"),
+        // The disc, parabola and ellipse touch the axis exactly, where a kernel may refuse to turn
+        // them; the spline stays clear of it.
+        at_limit: (kind < 3).then_some(AtLimit::Formed),
         ..Default::default()
     };
     (solid.into(), around.into(), exact)

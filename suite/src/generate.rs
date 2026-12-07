@@ -1088,7 +1088,7 @@ pub const STEP_FAMILIES: &[Family] = &[
 pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     FeatureFamily {
         name: "fillet-plate-past-half-thickness",
-        version: 1,
+        version: 2,
         count: 4,
         draw: tight::plate_past_half_thickness,
     },
@@ -1205,7 +1205,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-plate-all-edges-at-half-thickness",
-        version: 1,
+        version: 2,
         count: 16,
         draw: tight::plate_all_edges_at_half_thickness,
     },
@@ -1613,7 +1613,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-rim-takes-the-whole-end",
-        version: 1,
+        version: 2,
         count: 12,
         draw: rolling::rim_takes_the_whole_end,
     },
@@ -1625,13 +1625,13 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-rides-a-rim-turned",
-        version: 1,
+        version: 2,
         count: 12,
         draw: rolling::rides_a_rim_turned,
     },
     FeatureFamily {
         name: "fillet-corner-radius-equals-round",
-        version: 1,
+        version: 2,
         count: 12,
         draw: rolling::corner_radius_equals_round,
     },
@@ -2339,7 +2339,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-rides-a-rim",
-        version: 1,
+        version: 2,
         count: 12,
         draw: rolling::rides_a_rim_along_its_edge,
     },
@@ -2956,7 +2956,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "tangent-to-axis",
-        version: 1,
+        version: 2,
         count: 12,
         draw: conics::tangent_to_axis,
     },
@@ -8891,13 +8891,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "a978dd2a8751c726" {
+        if got != "088c7ed0b2bad5af" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "a978dd2a8751c726");
+        assert_eq!(got, "088c7ed0b2bad5af");
     }
 
     #[test]
