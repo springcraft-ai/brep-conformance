@@ -2051,25 +2051,25 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "lofts-smooth",
-        version: 1,
+        version: 2,
         count: 24,
         draw: smooth_loft,
     },
     Family {
         name: "lofts-equal-sections",
-        version: 1,
+        version: 2,
         count: 12,
         draw: equal_sections_loft,
     },
     Family {
         name: "lofts-equal-holed-sections",
-        version: 1,
+        version: 2,
         count: 8,
         draw: bends::holed_equal_lofts,
     },
     Family {
         name: "lofts-equal-curved-sections",
-        version: 1,
+        version: 2,
         count: 8,
         draw: bends::curved_equal_lofts,
     },
@@ -8891,13 +8891,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "bfeb69aefcfe97e7" {
+        if got != "3bddcf05937d0efe" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "bfeb69aefcfe97e7");
+        assert_eq!(got, "3bddcf05937d0efe");
     }
 
     #[test]

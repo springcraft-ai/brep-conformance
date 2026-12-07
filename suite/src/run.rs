@@ -3569,6 +3569,9 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
                                   "outcome": e.outcome().word(), "error": e.message()})];
             checks.push(record("Q1", false, e.message()));
             let mut v = finish(c, e.outcome(), ops, checks);
+            // A loft the kernel declines is scored as the refusal it is, as a sound act's is:
+            // Q1 records it, and does not make it a failure.
+            v["outcome"] = json!(e.outcome().word());
             v["sound"] = json!(true);
             return v;
         }
@@ -5340,6 +5343,34 @@ mod tests {
             _points: &[Vec3],
         ) -> Result<Vec<crate::model::Side>, Refusal> {
             Err(Refusal::new(self.0, "could not place the points"))
+        }
+        fn loft_through(
+            &mut self,
+            _frame: &crate::model::Frame,
+            _profiles: &[crate::profile::Profile],
+            _heights: &[f64],
+        ) -> Result<(), Refusal> {
+            Err(Refusal::new(self.0, "could not loft"))
+        }
+    }
+
+    #[test]
+    fn a_sound_loft_declined_is_scored_unsupported_or_refused_and_not_failed() {
+        let all = cases(1);
+        let c = all
+            .iter()
+            .find(|c| c.family == "lofts-equal-holed-sections" && !c.refuse)
+            .unwrap();
+        let l = c.exact.loft.as_ref().unwrap();
+        for (kind, word) in [
+            (Kind::Unsupported, "unsupported"),
+            (Kind::Failed, "refused"),
+            (Kind::Invalid, "refused"),
+        ] {
+            let v = run_loft(&mut Declines(kind), c, l);
+            assert_eq!(v["outcome"], word, "{v}");
+            assert_eq!(v["checks"][0]["clause"], "Q1", "{v}");
+            assert_eq!(v["checks"][0]["ok"], false, "{v}");
         }
     }
 
