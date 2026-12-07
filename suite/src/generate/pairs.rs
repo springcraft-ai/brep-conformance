@@ -9,7 +9,7 @@ use crate::model::{Shape, Vec3};
 use crate::portable::Portable;
 use crate::swept::{self, Section, Spine, Sweep, Truth};
 use std::cell::RefCell;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -1147,7 +1147,10 @@ fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, density: f64) 
         let [widest, density] = w;
         let m = 0.5 * (a + b);
         let (l, r) = (swept::gauss(g, a, m, 1), swept::gauss(g, m, b, 1));
-        if (l + r - whole).abs() <= density * (b - a) && b - a <= widest {
+        // A panel a ten-billionth wide about a square-root edge is done: what it can still be
+        // off by is its width times the integrand.
+        let tiny = b - a <= 1e-10 * (1.0 + a.abs().max(b.abs()));
+        if ((l + r - whole).abs() <= density * (b - a) || tiny) && b - a <= widest {
             return l + r;
         }
         assert!(
@@ -1157,4 +1160,147 @@ fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, density: f64) 
         step(g, a, m, l, w, depth - 1) + step(g, m, b, r, w, depth - 1)
     }
     step(g, a, b, swept::gauss(g, a, b, 1), [widest, density], 48)
+}
+
+/// Two rings, by the draft's placement: one (major 10, minor 3) in the xy plane about the origin,
+/// the other the same in the xz plane about (16, 0, 0), whose centre circle passes (6, 0, 0), 4
+/// from the first's, so the tubes cross there in one loop. United (concave) or the second cut from
+/// the first (convex); rounded 1, chamfered 1 or chamfered 1 along the first and 0.5 along the
+/// second. The tubes' shared volume is the suite's own integral, along lines parallel to x through
+/// the loop's shadow on the yz plane; the blend's by the tube formula round the line through
+/// (8, 0, 0) along x, which meets each half-plane about it once.
+pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
+    use crate::generate::{Op, Primitive};
+    use crate::model::Frame;
+    let union = r.next_u64().is_multiple_of(2);
+    let blend = match r.next_u64() % 3 {
+        0 => Blend::Round(1.0),
+        1 => Blend::Chamfer(1.0, 1.0),
+        _ => Blend::Chamfer(1.0, 0.5),
+    };
+    let t = r.range(0.0, TAU);
+    let (major, minor) = (10.0, 3.0);
+    let a = Surf::Torus {
+        o: [0.0; 3],
+        a: [0.0, 0.0, 1.0],
+        major,
+        minor,
+    };
+    let b = Surf::Torus {
+        o: [16.0, 0.0, 0.0],
+        a: [0.0, 1.0, 0.0],
+        major,
+        minor,
+    };
+    let first = Primitive::Torus {
+        frame: Frame::at([0.0; 3]),
+        major,
+        minor,
+    };
+    let second = Primitive::Torus {
+        frame: Frame {
+            origin: [16.0, 0.0, 0.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 0.0, -1.0],
+            z: [0.0, 1.0, 0.0],
+        },
+        major,
+        minor,
+    };
+    let shared = rings_shared(a, b);
+    let ring = 2.0 * PI * PI * major * minor * minor;
+    let (base, base_volume) = if union {
+        (Shape::bool(Op::Union, first, second), 2.0 * ring - shared)
+    } else {
+        (Shape::bool(Op::Difference, first, second), ring - shared)
+    };
+    let pair = Pair {
+        a,
+        b,
+        join: if union { Join::Union } else { Join::Difference },
+        o: [8.0, 0.0, 0.0],
+        e1: [0.0, 1.0, 0.0],
+        e2: [0.0, 0.0, 1.0],
+        e3: [1.0, 0.0, 0.0],
+        // Near the edge at angle 0, as if the tubes were straight there: Newton's method finds it.
+        start: [8f64.sqrt(), -1.0],
+        mirror: true,
+    };
+    case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        [-13.0, 0.0, 0.0],
+        "fillets/analytic-pairs-off-axis",
+    )
+}
+
+/// The volume two solids bounded by `a` and `b` share near the origin side of x = 16: over the
+/// loop's shadow on the yz plane, within |y|, |z| ≤ 3, the length of each line parallel to x,
+/// from x = 0 to 16, that both hold. Nested quadrature, each level over the span where its
+/// integrand is not zero, found by bisection; there the integrand rises from its ends as a square
+/// root, which t = 3s² − 2s³ smooths.
+fn rings_shared(a: Surf, b: Surf) -> f64 {
+    let inside = |s: Surf, p: Vec3| s.dist(p) <= 0.0;
+    let length = |y: f64, z: f64| {
+        let p = [0.0, y, z];
+        let u = [1.0, 0.0, 0.0];
+        let mut cuts = vec![0.0];
+        cuts.extend(a.crossings(p, u, 16.0));
+        cuts.extend(b.crossings(p, u, 16.0));
+        cuts.push(16.0);
+        cuts.sort_by(f64::total_cmp);
+        cuts.windows(2)
+            .filter(|w| {
+                let m = add(p, mul(u, 0.5 * (w[0] + w[1])));
+                inside(a, m) && inside(b, m)
+            })
+            .map(|w| w[1] - w[0])
+            .sum::<f64>()
+    };
+    let inner = |z: f64| smoothed_over_support(&|y| length(y, z), 3.0, 1e-9);
+    smoothed_over_support(&inner, 3.0, 1e-8)
+}
+
+/// ∫ f over [−half, half], where f is zero outside one span and rises from its ends as a square
+/// root: the span's ends by bisection from a coarse scan, then t = y0 + (y1 − y0)(3s² − 2s³).
+fn smoothed_over_support(f: &impl Fn(f64) -> f64, half: f64, density: f64) -> f64 {
+    let n = 16;
+    let at = |i: usize| -half + 2.0 * half * i as f64 / n as f64;
+    let inside: Vec<usize> = (0..=n).filter(|&i| f(at(i)) > 0.0).collect();
+    let (Some(&first), Some(&last)) = (inside.first(), inside.last()) else {
+        return 0.0;
+    };
+    let edge = |out: f64, inn: f64| {
+        let (mut o, mut i) = (out, inn);
+        for _ in 0..32 {
+            let m = 0.5 * (o + i);
+            if f(m) > 0.0 {
+                i = m;
+            } else {
+                o = m;
+            }
+        }
+        0.5 * (o + i)
+    };
+    let y0 = if first == 0 {
+        -half
+    } else {
+        edge(at(first - 1), at(first))
+    };
+    let y1 = if last == n {
+        half
+    } else {
+        edge(at(last + 1), at(last))
+    };
+    let h = y1 - y0;
+    adaptive(
+        &|s: f64| f(y0 + h * s * s * (3.0 - 2.0 * s)) * h * 6.0 * s * (1.0 - s),
+        0.0,
+        1.0,
+        0.25,
+        density,
+    )
 }
