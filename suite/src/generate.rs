@@ -20,6 +20,7 @@ mod parts;
 mod paths;
 mod plane;
 mod ride;
+mod rims;
 mod robust;
 mod rolling;
 
@@ -859,6 +860,12 @@ pub const STEP_FAMILIES: &[Family] = &[
 
 pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     FeatureFamily {
+        name: "chamfer-elliptic-rim-past-the-curvature",
+        version: 1,
+        count: 3,
+        draw: rims::elliptic_chamfer_past_the_curvature,
+    },
+    FeatureFamily {
         name: "fillet-every-edge-past-the-widest",
         version: 1,
         count: 3,
@@ -903,6 +910,12 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
 ];
 
 pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
+    FeatureFamily {
+        name: "blend-elliptic-prism-rim",
+        version: 1,
+        count: 12,
+        draw: rims::elliptic_prism_rim,
+    },
     FeatureFamily {
         name: "fillet-every-edge-of-a-curved-solid",
         version: 1,
@@ -2066,6 +2079,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: ride::rides_a_hole_rim_turned,
+    },
+    Family {
+        name: "blend-elliptic-foot-and-hole",
+        version: 1,
+        count: 8,
+        draw: rims::elliptic_foot_and_hole,
     },
     Family {
         name: "fillet-rides-a-leaning-hole-rim",
@@ -8249,13 +8268,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "b88f98ec209d75f5" {
+        if got != "f191633083d6646b" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "b88f98ec209d75f5");
+        assert_eq!(got, "f191633083d6646b");
     }
 
     #[test]
