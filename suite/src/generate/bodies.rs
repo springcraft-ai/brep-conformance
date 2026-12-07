@@ -1,0 +1,723 @@
+//! Rounds and chamfers of solids with curved faces whose result is still a boolean of primitives:
+//! every edge of a convex prism on a curved outline, whose result is the union of the balls inside
+//! it, measured by Steiner's formula; chamfers measured by straight distance on curved faces; and
+//! the round at a turned groove's mouth.
+
+use super::rolling::blend;
+use super::*;
+use crate::portable::Portable;
+
+fn prism(lp: Vec<Seg>, z0: f64, h: f64) -> Primitive {
+    Primitive::Extrude {
+        frame: Frame::at([0.0, 0.0, z0]),
+        profile: Profile { loops: vec![lp] },
+        height: h,
+    }
+}
+
+/// The ends of a segment of a counter-clockwise loop, and its outward normals there.
+fn ends(s: &Seg) -> ([[f64; 2]; 2], [[f64; 2]; 2]) {
+    match *s {
+        Seg::Line { a, b } => {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l = dx.hypot(dy);
+            let n = [dy / l, -dx / l];
+            ([a, b], [n, n])
+        }
+        Seg::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
+            let at = |t: f64| {
+                let (s, c) = t.psin_cos();
+                ([center[0] + radius * c, center[1] + radius * s], [c, s])
+            };
+            let (p, n) = at(start);
+            let (q, m) = at(start + sweep);
+            ([p, q], [n, m])
+        }
+        _ => unreachable!("the loops here are lines and counter-clockwise arcs"),
+    }
+}
+
+/// A convex counter-clockwise loop of lines and counter-clockwise arcs grown by `r`: each line
+/// moved out by `r`, each arc's radius grown by `r`, and an arc of radius `r` about each corner
+/// from one piece's normal to the next's.
+fn grown(lp: &[Seg], r: f64) -> Vec<Seg> {
+    let mut out = Vec::new();
+    for (i, s) in lp.iter().enumerate() {
+        let ([a, b], [na, nb]) = ends(s);
+        out.push(match *s {
+            Seg::Line { .. } => Seg::Line {
+                a: [a[0] + r * na[0], a[1] + r * na[1]],
+                b: [b[0] + r * nb[0], b[1] + r * nb[1]],
+            },
+            Seg::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => Seg::Arc {
+                center,
+                radius: radius + r,
+                start,
+                sweep,
+            },
+            _ => unreachable!(),
+        });
+        let (_, [n_next, _]) = ends(&lp[(i + 1) % lp.len()]);
+        let from = nb[1].patan2(nb[0]);
+        let mut turn = n_next[1].patan2(n_next[0]) - from;
+        while turn < 0.0 {
+            turn += TAU;
+        }
+        if turn > 1e-12 {
+            out.push(Seg::Arc {
+                center: b,
+                radius: r,
+                start: from,
+                sweep: turn,
+            });
+        }
+    }
+    out
+}
+
+/// The union of the balls of radius `r` inside the prism on `outer` from z = 0 to `len`, given
+/// `inner`, the outline shrunk by `r`: the inner prism `[r, len − r]` grown by `r`. As a union of
+/// primitives: the grown outline's prism over `[r, len − r]`, the inner outline's over the whole
+/// length, and at each end a cylinder along each straight edge of the inner outline, a ring's
+/// sector along each arc and a ball at each corner.
+fn balls_inside(inner: &[Seg], r: f64, len: f64) -> Shape {
+    let mut parts: Vec<Shape> = vec![
+        prism(grown(inner, r), r, len - 2.0 * r).into(),
+        prism(inner.to_vec(), 0.0, len).into(),
+    ];
+    for z in [r, len - r] {
+        for s in inner {
+            let ([a, b], _) = ends(s);
+            parts.push(sphere([a[0], a[1], z], r).into());
+            match *s {
+                Seg::Line { .. } => parts.push(rod([a[0], a[1], z], [b[0], b[1], z], r).into()),
+                Seg::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => {
+                    let (sn, cs) = start.psin_cos();
+                    parts.push(
+                        Primitive::Revolve {
+                            frame: Frame {
+                                origin: [center[0], center[1], z],
+                                x: [cs, sn, 0.0],
+                                y: [-sn, cs, 0.0],
+                                z: [0.0, 0.0, 1.0],
+                            },
+                            profile: Profile {
+                                loops: vec![vec![Seg::Arc {
+                                    center: [radius, 0.0],
+                                    radius: r,
+                                    start: 0.0,
+                                    sweep: TAU,
+                                }]],
+                            },
+                            angle: sweep,
+                        }
+                        .into(),
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    let mut it = parts.into_iter();
+    let first = it.next().unwrap();
+    it.fold(first, |a, b| Shape::bool(Op::Union, a, b))
+}
+
+/// Steiner's formula for the inner prism, of area `a` and perimeter `p` over `len − 2r`, grown by
+/// `r` (L. A. Santaló, *Integral Geometry and Geometric Probability*, 1976, ch. 13): the volume
+/// `aL + (2a + pL)r + (πL + πp/2)r² + 4πr³/3`, where the mean-curvature term is the outline's whole
+/// turn 2π along the length and a right angle round each end; and the area, its derivative in `r`
+/// with the inner prism held.
+fn steiner(a: f64, p: f64, r: f64, len: f64) -> (f64, f64) {
+    let l = len - 2.0 * r;
+    let s = 2.0 * a + p * l;
+    let m = PI * l + PI * p / 2.0;
+    (
+        a * l + s * r + m * r * r + 4.0 * PI * r.ppowi(3) / 3.0,
+        s + 2.0 * m * r + 4.0 * PI * r * r,
+    )
+}
+
+/// A half disc of radius `big` on y ≥ 0, shrunk by `r` (none for the half disc itself): the
+/// chord at y = r and the arc of radius `big − r` from it.
+fn half_disc(big: f64, r: f64) -> Vec<Seg> {
+    let rho = big - r;
+    let u = (rho * rho - r * r).sqrt();
+    let a0 = r.patan2(u);
+    vec![
+        Seg::Line {
+            a: [-u, r],
+            b: [u, r],
+        },
+        Seg::Arc {
+            center: [0.0, 0.0],
+            radius: rho,
+            start: a0,
+            sweep: PI - 2.0 * a0,
+        },
+    ]
+}
+
+/// The lens where discs of radius `big − r` about (±d, 0) overlap: the arc about (−d, 0) on the
+/// right and the one about (d, 0) on the left.
+fn lens(big: f64, d: f64, r: f64) -> Vec<Seg> {
+    let rho = big - r;
+    let beta = (d / rho).pacos();
+    vec![
+        Seg::Arc {
+            center: [-d, 0.0],
+            radius: rho,
+            start: -beta,
+            sweep: 2.0 * beta,
+        },
+        Seg::Arc {
+            center: [d, 0.0],
+            radius: rho,
+            start: PI - beta,
+            sweep: 2.0 * beta,
+        },
+    ]
+}
+
+/// A half cylinder of radius `big` or a lens prism (discs of radius `big` about (±d, 0)), `len`
+/// long up z, and a point on each of its edges.
+fn curved_prism(r: &mut Rng) -> (f64, f64, f64, Vec<[f64; 3]>, bool) {
+    let big = r.range(4.0, 10.0);
+    let len = big * r.range(2.0, 3.0);
+    let half = r.next_u64().is_multiple_of(2);
+    let d = if half { 0.0 } else { big * r.range(0.2, 0.6) };
+    let m = len / 2.0;
+    let points = if half {
+        vec![
+            [big, 0.0, m],
+            [-big, 0.0, m],
+            [0.0, big, 0.0],
+            [0.0, big, len],
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, len],
+        ]
+    } else {
+        let tip = (big * big - d * d).sqrt();
+        vec![
+            [0.0, tip, m],
+            [0.0, -tip, m],
+            [big - d, 0.0, 0.0],
+            [d - big, 0.0, 0.0],
+            [big - d, 0.0, len],
+            [d - big, 0.0, len],
+        ]
+    };
+    (big, len, d, points, half)
+}
+
+/// The largest round that fits: half the radius in a half cylinder, `big − d` in a lens.
+fn widest(big: f64, d: f64, half: bool) -> f64 {
+    if half { big / 2.0 } else { big - d }
+}
+
+/// Every edge of a half cylinder or a lens prism rounded in one call. The solid is convex, so the
+/// result is the union of the balls inside it: the prism on the outline shrunk by r, from r to
+/// `len − r`, grown by r, whose volume and area are Steiner's formula over the shrunk outline's
+/// area and perimeter. Rounds from a tenth to 0.45 of the largest that fits.
+pub(super) fn every_edge_of_a_curved_solid(r: &mut Rng) -> FeatureDraw {
+    let (big, len, d, points, half) = curved_prism(r);
+    let rad = widest(big, d, half) * r.range(0.1, 0.9);
+    let outline = |s: f64| {
+        if half {
+            half_disc(big, s)
+        } else {
+            lens(big, d, s)
+        }
+    };
+    let base = prism(outline(0.0), 0.0, len);
+    let inner = Profile {
+        loops: vec![outline(rad)],
+    };
+    let (volume, area) = steiner(inner.area(), inner.perimeter(), rad, len);
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant: Some("fillets/every-edge-of-a-curved-solid"),
+        ..Default::default()
+    };
+    (
+        base,
+        blend(Act::Fillet, points, rad, vec![]),
+        balls_inside(&outline(rad), rad, len),
+        exact,
+    )
+}
+
+/// The same solids with every edge rounded past the largest ball that fits, by 2·10⁻⁵ or more: no
+/// ball fits, so the call must be refused.
+pub(super) fn every_edge_past_the_widest(r: &mut Rng) -> FeatureDraw {
+    let (big, len, d, points, half) = curved_prism(r);
+    let rad = widest(big, d, half) + [2e-5, 1e-3, 0.1][(r.next_u64() % 3) as usize];
+    let outline = if half {
+        half_disc(big, 0.0)
+    } else {
+        lens(big, d, 0.0)
+    };
+    let base = prism(outline, 0.0, len);
+    let exact = Exact {
+        variant: Some("fillets/every-edge-of-a-curved-solid"),
+        ..Default::default()
+    };
+    (
+        base.clone(),
+        blend(Act::Fillet, points, rad, vec![]),
+        base.into(),
+        exact,
+    )
+}
+
+/// What a cut through the contacts `flat` back along the flat and `curve` straight from the edge
+/// along the arc takes from a half disc of radius `big` at its corner (big, 0): the contact on the
+/// arc, at `x = big − curve²/2big`; the triangle on the edge and the two contacts and the circle's
+/// segment beyond the chord from the edge to the arc's contact, `½·big²(φ − sin φ)` with
+/// `φ = 2·asin(curve/2big)`; and the cut's width, the chord between the contacts.
+fn corner_cut(big: f64, flat: f64, curve: f64) -> ([f64; 2], f64, f64) {
+    let x = big - curve * curve / (2.0 * big);
+    let y = curve * (1.0 - (curve / (2.0 * big)).powi(2)).sqrt();
+    let phi = 2.0 * (curve / (2.0 * big)).pasin();
+    let section = flat * y / 2.0 + big * big * (phi - phi.psin()) / 2.0;
+    let width = (x - (big - flat)).hypot(y);
+    ([x, y], section, width)
+}
+
+/// A half cylinder of radius `big`, `len` long up z on y ≥ 0, one or both of its long edges
+/// (90° between the flat and the curve) chamfered: `d` along each face, or `chamfer_two` with `d1`
+/// along the flat and `d2` along the curve. Each distance is straight from the edge, so the
+/// contact on the curve is `d` from it in a straight line, at `x = big − d²/2big`; the cut is the
+/// plane through the two contacts, and the solid loses the section along its length. The draft's
+/// case, R 10, 20 long, d 3, is one draw in four.
+pub(super) fn half_cylinder_chamfers(r: &mut Rng) -> FeatureDraw {
+    let worked = r.next_u64().is_multiple_of(4);
+    let big = if worked { 10.0 } else { r.range(5.0, 12.0) };
+    let len = if worked {
+        20.0
+    } else {
+        big * r.range(1.5, 3.0)
+    };
+    let (act, d1, d2, both) = match r.next_u64() % 3 {
+        0 if !worked => {
+            let d1 = big * r.range(0.1, 0.5);
+            (Act::ChamferTwo, d1, big * r.range(0.1, 0.5), false)
+        }
+        k => {
+            let d = if worked { 3.0 } else { big * r.range(0.1, 0.6) };
+            (Act::Chamfer, d, d, k == 2)
+        }
+    };
+    let base = prism(half_disc(big, 0.0), 0.0, len);
+    let ([bx, by], section, width) = corner_cut(big, d1, d2);
+    let sides: &[f64] = if both { &[1.0, -1.0] } else { &[1.0] };
+    let mut want: Shape = base.clone().into();
+    for &s in sides {
+        // The half-space past the plane through the contacts, on the edge's side.
+        let a = [s * (big - d1), 0.0];
+        let t = [s * bx - a[0], by - a[1]];
+        let l = t[0].hypot(t[1]);
+        let t = [t[0] / l, t[1] / l];
+        let n = [s * t[1], -s * t[0]];
+        let cut = Primitive::Box {
+            frame: Frame {
+                origin: [a[0] - 2.0 * big * t[0], a[1] - 2.0 * big * t[1], -1.0],
+                x: [t[0], t[1], 0.0],
+                y: [n[0], n[1], 0.0],
+                z: [0.0, 0.0, 1.0],
+            },
+            size: [4.0 * big, 2.0 * big, len + 2.0],
+        };
+        want = Shape::bool(Op::Difference, want, cut);
+    }
+    let k = sides.len() as f64;
+    let volume = PI * big * big * len / 2.0 - k * section * len;
+    let phi = 2.0 * (d2 / (2.0 * big)).pasin();
+    let area = PI * big * big + PI * big * len + 2.0 * big * len
+        - k * (len * (d1 + big * phi - width) + 2.0 * section);
+    let (points, radii) = match act {
+        Act::ChamferTwo => (vec![[big, 0.0, len / 2.0], [0.0, 0.0, len / 2.0]], vec![d2]),
+        _ if both => (vec![[big, 0.0, len / 2.0], [-big, 0.0, len / 2.0]], vec![]),
+        _ => (vec![[big, 0.0, len / 2.0]], vec![]),
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant: Some("chamfers/distances-on-curved-faces"),
+        ..Default::default()
+    };
+    (base, blend(act, points, d1, radii), want, exact)
+}
+
+/// A ball of radius 5 bored through along z by radius 2, as one turned solid, its upper rim
+/// chamfered by `chamfer_two` 2 down the bore and 1 along the ball (or the other way round), its
+/// lower rim, between the same two faces, left sharp. About a turned circle the cut is the cone
+/// through the two contact circles, each contact straight from the rim: down the bore at
+/// `z = √21 − d`, and on the ball where the circle of 5 meets the circle of `d` about the rim,
+/// `2·asin(d/10)` round from it. The result is the meridian with that corner cut by the chord.
+pub(super) fn bored_ball_chamfer(r: &mut Rng) -> FeatureDraw {
+    let (big, bore) = (5.0f64, 2.0f64);
+    let top = (big * big - bore * bore).sqrt();
+    let swap = r.next_u64().is_multiple_of(2);
+    let (on_bore, on_ball) = if swap { (1.0, 2.0) } else { (2.0, 1.0) };
+    let rim = top.patan2(bore);
+    let b = rim - 2.0 * (on_ball / (2.0 * big)).pasin();
+    let (bs, bc) = b.psin_cos();
+    let low = -rim;
+    let meridian = |cut: bool| -> Vec<Seg> {
+        let end = if cut { b } else { rim };
+        let mut lp = vec![Seg::Arc {
+            center: [0.0, 0.0],
+            radius: big,
+            start: low,
+            sweep: end - low,
+        }];
+        if cut {
+            lp.push(Seg::Line {
+                a: [big * bc, big * bs],
+                b: [bore, top - on_bore],
+            });
+            lp.push(Seg::Line {
+                a: [bore, top - on_bore],
+                b: [bore, -top],
+            });
+        } else {
+            lp.push(Seg::Line {
+                a: [bore, top],
+                b: [bore, -top],
+            });
+        }
+        lp
+    };
+    let turned = |lp: Vec<Seg>| Primitive::Revolve {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile { loops: vec![lp] },
+        angle: TAU,
+    };
+    let base = turned(meridian(false));
+    let want = turned(meridian(true));
+    let phi = r.range(0.0, TAU);
+    let (s, c) = phi.psin_cos();
+    let exact = Exact {
+        result_volume: Some(want.volume()),
+        result_area: Some(want.area()),
+        variant: Some("chamfers/distances-on-curved-faces"),
+        ..Default::default()
+    };
+    // The rim at `phi`, and a point on the bore halfway down.
+    let f = blend(
+        Act::ChamferTwo,
+        vec![[bore * c, bore * s, top], [-bore * c, -bore * s, 0.0]],
+        on_bore,
+        vec![on_ball],
+    );
+    (base, f, want.into(), exact)
+}
+
+/// The groove of `groove-mouth` in the meridian: a cylinder of radius 6, 12 tall, less the half
+/// ellipse about (6, 6) 3 deep and 1.5 high, `(6 + 3cos t, 6 + 1.5 sin t)` for t in [π/2, 3π/2].
+const GROOVE: [f64; 4] = [6.0, 6.0, 3.0, 1.5];
+
+fn groove_point(t: f64) -> ([f64; 2], [f64; 2]) {
+    let [cx, cz, a, b] = GROOVE;
+    let (s, c) = t.psin_cos();
+    ([cx + a * c, cz + b * s], [-a * s, b * c])
+}
+
+/// The ellipse's arc from `t0` to `t1` as one conic segment: the rational quadratic through its
+/// ends with its apex where their tangents cross and weight `cos((t1 − t0)/2)`, exact for an
+/// ellipse since it is an affine image of a circle (L. Piegl and W. Tiller, *The NURBS Book*,
+/// 2nd ed., 1997, §7.5).
+fn groove_arc(t0: f64, t1: f64) -> Seg {
+    let ([a0, a1], _) = groove_point(t0);
+    let ([b0, b1], _) = groove_point(t1);
+    let h = (t1 - t0) / 2.0;
+    let (m, _) = groove_point(t0 + h);
+    let [cx, cz, ..] = GROOVE;
+    // The apex lies on the ray from the centre through the middle point, 1/cos h out.
+    let k = 1.0 / h.pcos();
+    Seg::Conic {
+        a: [a0, a1],
+        apex: [cx + k * (m[0] - cx), cz + k * (m[1] - cz)],
+        b: [b0, b1],
+        w: h.pcos(),
+    }
+}
+
+/// The lower mouth of the groove rounded `r`: the ball, in the material, `r` in from the wall and
+/// `r` out from the ellipse, so its centre is `p(t) + r·ν(t)` with `6 + 3cos t + r·ν_x(t) = 6 − r`,
+/// ν the ellipse's outward unit normal; found by Brent's method. The parameter of the contact on
+/// the ellipse, and the centre.
+fn groove_mouth_ball(r: f64) -> (f64, [f64; 2]) {
+    let normal = |t: f64| {
+        let (_, d) = groove_point(t);
+        let l = d[0].hypot(d[1]);
+        [d[1] / l, -d[0] / l]
+    };
+    let f = |t: f64| groove_point(t).0[0] + r * normal(t)[0] - (GROOVE[0] - r);
+    let t = crate::swept::brent(f, PI, 1.5 * PI, 1e-15).expect("the mouth's ball has a contact");
+    let (p, _) = groove_point(t);
+    let n = normal(t);
+    (t, [p[0] + r * n[0], p[1] + r * n[1]])
+}
+
+/// The groove's meridian, its lower mouth rounded `r` or left sharp, counter-clockwise.
+fn groove_meridian(r: Option<f64>) -> Vec<Seg> {
+    let [cx, ..] = GROOVE;
+    let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+    let mut lp = vec![line([0.0, 0.0], [cx, 0.0])];
+    let t_low = match r {
+        Some(r) => {
+            let (t, c) = groove_mouth_ball(r);
+            let (p, _) = groove_point(t);
+            lp.push(line([cx, 0.0], [cx, c[1]]));
+            lp.push(Seg::Arc {
+                center: c,
+                radius: r,
+                start: 0.0,
+                sweep: (p[1] - c[1]).patan2(p[0] - c[0]),
+            });
+            t
+        }
+        None => {
+            lp.push(line([cx, 0.0], [cx, 4.5]));
+            1.5 * PI
+        }
+    };
+    // The ellipse runs clockwise round its centre, from the lower mouth to the upper.
+    lp.push(groove_arc(t_low, PI));
+    lp.push(groove_arc(PI, 0.5 * PI));
+    lp.extend([
+        line([cx, 7.5], [cx, 12.0]),
+        line([cx, 12.0], [0.0, 12.0]),
+        line([0.0, 12.0], [0.0, 0.0]),
+    ]);
+    lp
+}
+
+/// The volume and area of the groove turned with its lower mouth rounded `r`, by the suite's own
+/// integrals round the meridian: `π∮x² dz` (Green's theorem with Pappus) and `2π∫x ds`, the
+/// ellipse in its own parameter and the arc in its angle.
+fn groove_measures(r: f64) -> (f64, f64) {
+    let [cx, cz, a, b] = GROOVE;
+    let (t, c) = groove_mouth_ball(r);
+    let (p, _) = groove_point(t);
+    let theta = (p[1] - c[1]).patan2(p[0] - c[0]);
+    use crate::swept::integrate;
+    // Lines: the wall x = 6 from 0 to the round and from 7.5 to 12, the top; the axis gives none.
+    let mut volume = PI * cx * cx * (c[1] + 4.5);
+    let mut area = TAU * cx * (c[1] + 4.5) + PI * cx * cx * 2.0;
+    // The round, counter-clockwise from 0 to θ.
+    volume += PI
+        * integrate(
+            |s: f64| (c[0] + r * s.pcos()).powi(2) * r * s.pcos(),
+            0.0,
+            theta,
+        );
+    area += TAU * integrate(|s: f64| (c[0] + r * s.pcos()) * r, 0.0, theta);
+    // The ellipse, from t down to π/2.
+    let x = |s: f64| cx + a * s.pcos();
+    volume -= PI * integrate(|s: f64| x(s).powi(2) * b * s.pcos(), 0.5 * PI, t);
+    area += TAU
+        * integrate(
+            |s| {
+                let (sn, cs) = s.psin_cos();
+                x(s) * (a * sn).hypot(b * cs)
+            },
+            0.5 * PI,
+            t,
+        );
+    let _ = cz;
+    (volume, area)
+}
+
+/// A cylinder of radius 6, 12 tall, turned with a half-elliptic groove 3 deep and 3 high about
+/// z = 6, its lower mouth, a circle where the groove meets the wall at 90°, rounded `r`. The solid
+/// stays turned, so the round is a ring's sector: the meridian rounded by the circle `r` from the
+/// wall and from the ellipse, the volume and area by the meridian's own integrals. The draft's
+/// round is 0.5.
+pub(super) fn groove_mouth(r: &mut Rng) -> FeatureDraw {
+    let rad = if r.next_u64().is_multiple_of(3) {
+        0.5
+    } else {
+        r.range(0.2, 1.2)
+    };
+    let turned = |lp: Vec<Seg>| Primitive::Revolve {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile { loops: vec![lp] },
+        angle: TAU,
+    };
+    let base = turned(groove_meridian(None));
+    let want = turned(groove_meridian(Some(rad)));
+    let (volume, area) = groove_measures(rad);
+    let phi = r.range(0.0, TAU);
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant: Some("fillets/groove-mouth"),
+        ..Default::default()
+    };
+    let edge = [GROOVE[0] * phi.pcos(), GROOVE[0] * phi.psin(), 4.5];
+    (
+        base,
+        blend(Act::Fillet, vec![edge], rad, vec![]),
+        want.into(),
+        exact,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Steiner's formula against the union of balls it describes, by a jittered sample, and the
+    /// half disc and lens outlines against their closed-form areas.
+    #[test]
+    fn curved_prisms_rounded_hold_steiners_volume() {
+        // A half disc of 6 shrunk by 1: the chord at 1, the arc of 5.
+        let hd = Profile {
+            loops: vec![half_disc(6.0, 1.0)],
+        };
+        let a0 = (1.0f64 / 5.0).pasin();
+        let seg = 25.0 * (PI - 2.0 * a0) / 2.0 - 24f64.sqrt();
+        assert!((hd.area() - seg).abs() < 1e-12, "{} {seg}", hd.area());
+        let lz = Profile {
+            loops: vec![lens(6.0, 2.0, 1.0)],
+        };
+        let b = (2.0f64 / 5.0).pacos();
+        let want = 2.0 * (25.0 * b - 2.0 * 21f64.sqrt());
+        assert!((lz.area() - want).abs() < 1e-12);
+        assert!((lz.perimeter() - 20.0 * b).abs() < 1e-12);
+        let mut jitter = Rng::new(3);
+        for (inner, len, rad) in [
+            (half_disc(6.0, 1.5), 14.0, 1.5),
+            (lens(6.0, 2.0, 1.0), 12.0, 1.0),
+        ] {
+            let p = Profile {
+                loops: vec![inner.clone()],
+            };
+            let (v, _) = steiner(p.area(), p.perimeter(), rad, len);
+            let s = balls_inside(&inner, rad, len);
+            let (lo, hi) = crate::oracle::bounds(&s).unwrap();
+            let n = 64;
+            let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n as f64).product();
+            let mut got = 0.0;
+            for i in 0..n {
+                for j in 0..n {
+                    for k in 0..n {
+                        let q = [i, j, k].map(|x| x as f64 + jitter.range(0.0, 1.0));
+                        let q = [0, 1, 2].map(|a| lo[a] + q[a] * (hi[a] - lo[a]) / n as f64);
+                        if crate::oracle::contains(&s, q) {
+                            got += cell;
+                        }
+                    }
+                }
+            }
+            assert!((got - v).abs() < 0.01 * v, "{got} {v}");
+        }
+    }
+
+    /// The groove's own integrals: with no round to speak of they give the cylinder less the
+    /// groove by Pappus, `432π − (27π² − 18π)`; rounded, they meet the turned primitive's measures.
+    #[test]
+    fn a_groove_mouths_round_meets_its_closed_forms() {
+        let bare = 432.0 * PI - (27.0 * PI * PI - 18.0 * PI);
+        let (v, _) = groove_measures(1e-9);
+        assert!((v - bare).abs() < 1e-6, "{v} {bare}");
+        let (t, c) = groove_mouth_ball(0.5);
+        assert!((c[0] - 5.5).abs() < 1e-12);
+        let (p, _) = groove_point(t);
+        assert!(((p[0] - c[0]).hypot(p[1] - c[1]) - 0.5).abs() < 1e-12);
+        let (v, a) = groove_measures(0.5);
+        let want = Primitive::Revolve {
+            frame: Frame::at([0.0; 3]),
+            profile: Profile {
+                loops: vec![groove_meridian(Some(0.5))],
+            },
+            angle: TAU,
+        };
+        assert!(
+            (v - want.volume()).abs() < 1e-6 * v,
+            "{v} {}",
+            want.volume()
+        );
+        assert!((a - want.area()).abs() < 1e-6 * a, "{a} {}", want.area());
+        // Less than a square corner's spandrel round the wall's circle takes, since the ellipse
+        // turns away from the ball.
+        let square = TAU * 6.0 * 0.25 * (1.0 - FRAC_PI_4);
+        assert!(v > bare - square && v < bare - 0.5 * square, "{v} {bare}");
+    }
+
+    /// The draft's half cylinder, R 10 and d 3: the contact on the curve at x = 10 − 0.45, and
+    /// the section `½d²√(1 − d²/4R²) + ½R²(φ − sin φ)`, against the cut by a jittered sample.
+    #[test]
+    fn a_half_cylinders_chamfer_keeps_the_straight_distance() {
+        let ([x, y], section, _) = corner_cut(10.0, 3.0, 3.0);
+        assert!((x - 9.55).abs() < 1e-12 && ((10.0 - x).hypot(y) - 3.0).abs() < 1e-12);
+        let phi = 2.0 * 0.15f64.pasin();
+        let want = 4.5 * (1.0 - 0.0225f64).sqrt() + 50.0 * (phi - phi.psin());
+        assert!((section - want).abs() < 1e-12);
+        let mut rng = Rng::new(1);
+        let mut jitter = Rng::new(2);
+        for _ in 0..6 {
+            let (base, _, want, exact) = half_cylinder_chamfers(&mut rng);
+            let v = exact.result_volume.unwrap();
+            let (lo, hi) = crate::oracle::bounds(&want).unwrap();
+            let n = 48;
+            let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n as f64).product();
+            let mut got = 0.0;
+            for i in 0..n {
+                for j in 0..n {
+                    for k in 0..n {
+                        let q = [i, j, k].map(|x| x as f64 + jitter.range(0.0, 1.0));
+                        let q = [0, 1, 2].map(|a| lo[a] + q[a] * (hi[a] - lo[a]) / n as f64);
+                        if crate::oracle::contains(&want, q) {
+                            got += cell;
+                        }
+                    }
+                }
+            }
+            assert!((got - v).abs() < 0.01 * v, "{got} {v}");
+            assert!(v < base.volume());
+        }
+    }
+
+    /// The bored ball's contact on the ball is 1 (or 2) straight from the rim.
+    #[test]
+    fn a_bored_balls_chamfer_cuts_one_rim() {
+        let mut rng = Rng::new(4);
+        for _ in 0..4 {
+            let (base, f, want, exact) = bored_ball_chamfer(&mut rng);
+            let v = exact.result_volume.unwrap();
+            let taken = base.volume() - v;
+            // The cone's cut lies within the corner's triangle and its circle's segment.
+            assert!(taken > 0.0 && taken < 2.0 * PI * 5.0 * 2.0, "{taken}");
+            let Shape::Prim(Primitive::Revolve { profile, .. }) = want else {
+                unreachable!()
+            };
+            let Seg::Line { a, .. } = profile.loops[0][1] else {
+                unreachable!()
+            };
+            let rim = [2.0, 21f64.sqrt()];
+            let on_ball = f.radii[0];
+            assert!(((a[0] - rim[0]).hypot(a[1] - rim[1]) - on_ball).abs() < 1e-12);
+            assert!((a[0].hypot(a[1]) - 5.0).abs() < 1e-12);
+        }
+    }
+}

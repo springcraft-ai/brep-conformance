@@ -9,6 +9,7 @@ use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod blends;
+mod bodies;
 mod chains;
 mod curved;
 mod drawing;
@@ -858,6 +859,12 @@ pub const STEP_FAMILIES: &[Family] = &[
 
 pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     FeatureFamily {
+        name: "fillet-every-edge-past-the-widest",
+        version: 1,
+        count: 3,
+        draw: bodies::every_edge_past_the_widest,
+    },
+    FeatureFamily {
         name: "invalid-acts",
         version: 3,
         count: 18,
@@ -896,6 +903,30 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
 ];
 
 pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
+    FeatureFamily {
+        name: "fillet-every-edge-of-a-curved-solid",
+        version: 1,
+        count: 12,
+        draw: bodies::every_edge_of_a_curved_solid,
+    },
+    FeatureFamily {
+        name: "chamfer-half-cylinder-straight-distances",
+        version: 1,
+        count: 8,
+        draw: bodies::half_cylinder_chamfers,
+    },
+    FeatureFamily {
+        name: "chamfer-bored-ball-upper-rim",
+        version: 1,
+        count: 4,
+        draw: bodies::bored_ball_chamfer,
+    },
+    FeatureFamily {
+        name: "fillet-groove-mouth",
+        version: 1,
+        count: 6,
+        draw: bodies::groove_mouth,
+    },
     FeatureFamily {
         name: "rounded-boxes",
         version: 1,
@@ -8206,13 +8237,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "21488818e049040b" {
+        if got != "76d6dd49ab6cb1ce" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "21488818e049040b");
+        assert_eq!(got, "76d6dd49ab6cb1ce");
     }
 
     #[test]
