@@ -145,6 +145,9 @@ never answers, a failed check misleads, and a crash takes the operation down.
 | B40    | The solid's nearest point to a point is a point of it, as near as the closed form |
 | B41    | A point of the boundary is on it; a point clear of it is in or out as it is held  |
 | B42    | A display closes the solid with its normals exact, and draws exactly its edges    |
+| B43    | A round base turned about its axis gives the same result, wherever its seam lies  |
+| B44    | The same act on a solid made afresh gives the same result, to the last bit        |
+| B45    | Edges apart, blended one at a time or in another order, give the one call's solid |
 
 Sound cases ([process.md](process.md#two-kinds-of-test)) check limits instead of one answer, and
 have their own clauses. They count in the same total as every other case:
@@ -398,6 +401,23 @@ as its row in the table above says:
   no face, gives no turn, flags no split and lists no seam, as an adapter written to protocol 1.0.0
   does, fails this check alone, as not reported. A ball is the exception: it has no edge to report,
   so its display passes this check with nothing said.
+
+- **B43, the seam spin.** A feature case whose base is round about its own axis (a cylinder, a cone,
+  a ball, a ring, or a whole revolution) is run again on its base turned about that axis: by the
+  golden angle, π(3 − √5), and by the angle that brings the frame's x axis, where a kernel is likely
+  to put its seam, round to the first named point. The solid is the same, and so are the points, so
+  the result's volume and area must meet the first result's within B14's bounds, and it must place
+  the sample points as B15 does.
+- **B44, repeatability.** Every feature that is built is built again: its base made afresh, after
+  the calls on the first, and the same act applied. The volume and area must be the same to the last
+  bit, as B20 asks of an intersection. Where the kernel writes STEP, the two files must hold as many
+  faces, edges and vertices (`ADVANCED_FACE`, `EDGE_CURVE` and `VERTEX_POINT`).
+- **B45, one call against several.** A fillet or chamfer of a prism's side edges, or of a turned
+  solid's rims, names edges that share no vertex, and the blends do not reach each other. The act is
+  applied again with the edges in reverse order, and once per edge, one after another. Each result
+  must be valid and meet the one call's volume and area within B14's bounds. Blends that meet at a
+  corner are left out: chamfers meeting at a corner may close at a point or flat
+  ([api.md](api.md#chamfer)), and fillets one at a time cross where one call rolls.
 
 The face edits `delete_faces`, `move_faces` and `thicken` are treated as features, so B14 to B16
 judge each result as the primitive it must be. `sweep_path` is treated as a constructor, so B0 to

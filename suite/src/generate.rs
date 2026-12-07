@@ -89,6 +89,9 @@ pub struct Exact {
     pub itself: bool,
     /// The loft's sections leave one answer, and it is `b`.
     pub loft_is_b: bool,
+    /// A feature case's named edges share no vertex and their blends do not reach each other, so
+    /// blending them one call at a time, or in another order, gives the one call's solid.
+    pub separate: bool,
 }
 
 /// One step of a chain, applied to the solid so far.
@@ -752,6 +755,12 @@ fn as_draw(f: (Primitive, Feature, Primitive)) -> FeatureDraw {
     (f.0, f.1, f.2.into(), Exact::default())
 }
 
+/// The draw, its named edges marked as sharing no vertex.
+fn separate(mut d: FeatureDraw) -> FeatureDraw {
+    d.3.separate = true;
+    d
+}
+
 /// Families of inputs the kernel must refuse.
 pub const REFUSAL_FAMILIES: &[Family] = &[
     Family {
@@ -980,25 +989,25 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         name: "fillet-prisms",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_prism(r, Act::Fillet)),
+        draw: |r| separate(as_draw(blended_prism(r, Act::Fillet))),
     },
     FeatureFamily {
         name: "chamfer-prisms",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_prism(r, Act::Chamfer)),
+        draw: |r| separate(as_draw(blended_prism(r, Act::Chamfer))),
     },
     FeatureFamily {
         name: "fillet-rims",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_rim(r, Act::Fillet)),
+        draw: |r| separate(as_draw(blended_rim(r, Act::Fillet))),
     },
     FeatureFamily {
         name: "chamfer-rims",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_rim(r, Act::Chamfer)),
+        draw: |r| separate(as_draw(blended_rim(r, Act::Chamfer))),
     },
     FeatureFamily {
         name: "fillet-chains",

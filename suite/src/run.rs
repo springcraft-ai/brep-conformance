@@ -1130,6 +1130,74 @@ fn want_holds(c: &Case, p: Vec3) -> bool {
     }
 }
 
+/// The turns B43 gives a round base about its own axis: the golden angle, and the angle that
+/// brings the seam, where the frame's x axis meets the side, round to the first named point.
+/// None for a base that is not round about its axis.
+fn seam_spins(base: &Primitive, f: &Feature) -> Vec<(&'static str, f64)> {
+    let round = match base {
+        Primitive::Cylinder { .. }
+        | Primitive::Cone { .. }
+        | Primitive::Sphere { .. }
+        | Primitive::Torus { .. } => true,
+        Primitive::Revolve { angle, .. } => *angle >= std::f64::consts::TAU,
+        _ => false,
+    };
+    let Some(&p) = f.points.first().filter(|_| round) else {
+        return Vec::new();
+    };
+    let fr = base.frame();
+    let d = [0, 1, 2].map(|i| p[i] - fr.origin[i]);
+    let along = |a: Vec3| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    vec![
+        ("by the golden angle", golden),
+        (
+            "to bring the seam to the edge",
+            along(fr.y).atan2(along(fr.x)),
+        ),
+    ]
+}
+
+/// How many sample points the result places otherwise than the blended solid holds them, past
+/// those excused, of how many: as B15 counts. `None` where the kernel has no classifier, or the
+/// case no box.
+fn placed_against<K: Kernel>(
+    k: &mut K,
+    s: &K::Solid,
+    c: &Case,
+    bx: Option<(oracle::Bounds, oracle::Bounds)>,
+) -> Option<Result<(usize, usize, usize), String>> {
+    let (x, y) = bx?;
+    let lo = [0, 1, 2].map(|i| x.0[i].min(y.0[i]));
+    let hi = [0, 1, 2].map(|i| x.1[i].max(y.1[i]));
+    let pts = oracle::samples((lo, hi), SAMPLES);
+    let holds = |p: Vec3| want_holds(c, p);
+    let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
+    Some(placed(k, s, &pts)?.map(|got| {
+        let (off, excused) = misplaced(&pts, &got, &truth, holds);
+        (off, pts.len(), excused)
+    }))
+}
+
+/// How many faces, edges and vertices a STEP file holds: its `ADVANCED_FACE`, `EDGE_CURVE` and
+/// `VERTEX_POINT` instances. Two writes of one solid by one kernel hold as many of each.
+fn step_topology(text: &str) -> [usize; 3] {
+    let count = |name: &str| {
+        text.match_indices(name)
+            .filter(|(i, _)| {
+                let after = text[i + name.len()..].trim_start();
+                let before = text[..*i].trim_end();
+                after.starts_with('(') && before.ends_with('=')
+            })
+            .count()
+    };
+    [
+        count("ADVANCED_FACE"),
+        count("EDGE_CURVE"),
+        count("VERTEX_POINT"),
+    ]
+}
+
 fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Feature) -> Value {
     if let Some(sound) = &c.exact.sound {
         return run_sound(k, c, f, sound);
@@ -1230,12 +1298,15 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     let step = !lacks(k)
         .iter()
         .any(|u| u == "write_step" || u == "read_step");
+    // The result's STEP file, kept for B44 to count its faces, edges and vertices.
+    let mut written: Option<String> = None;
     let through = step
         .then(|| {
             let t = Instant::now();
             let r = attempt(|| {
                 let s = act(k, &a, f)?;
                 let text = k.write_step(&s)?;
+                written = Some(text.clone());
                 let read = k.read_step(&text)?;
                 Ok(got(k, &read))
             });
@@ -1379,6 +1450,124 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             // A query the kernel has not built for these points leaves its check out.
             Err(e) if e.outcome() == Outcome::Unsupported => {}
             Err(e) => check("B39", false, e.message().to_string()),
+        }
+    }
+    if let Some(g) = &res {
+        // B43: the round base turned about its own axis, by the golden angle and by the angle that
+        // brings its seam to the first named point, is the same solid, and the act gives the same.
+        if f.act != Act::FilletVariable {
+            for (what, angle) in seam_spins(base, f) {
+                let spun = base.moved(&crate::model::Rigid::about(
+                    base.frame().origin,
+                    base.frame().z,
+                    angle,
+                ));
+                let r = attempt(|| {
+                    let b = construct(k, &spun)?;
+                    let s = act(k, &b, f)?;
+                    let m = k.measure(&s);
+                    Ok((m, placed_against(k, &s, c, bx)))
+                });
+                match r {
+                    Ok((m, pl)) => {
+                        let (dv, da) = (m.volume - g.volume, m.area - g.area);
+                        check(
+                            "B43",
+                            tiers(|| {
+                                within(VOLUME, dv, vb) && within(AREA, da, area_bound(g.area))
+                            }),
+                            format!("turned {what}"),
+                        );
+                        match pl {
+                            Some(Ok((off, n, excused))) => check(
+                                "B43",
+                                tally("sample points placed wrongly", off, 1),
+                                format!(
+                                    "turned {what}: {off} of {n} sample points against the \
+                                     blended solid{}",
+                                    excused_words(excused)
+                                ),
+                            ),
+                            Some(Err(why)) => check("B43", false, why),
+                            None => {}
+                        }
+                    }
+                    Err(e) => check("B43", false, format!("turned {what}: {}", e.message())),
+                }
+            }
+        }
+        // B44: the same act again, on a solid made afresh after the calls on the first, gives
+        // the same result: its volume and area to the last bit, and in STEP as many faces, edges
+        // and vertices.
+        let r = attempt(|| {
+            let fresh = construct(k, base)?;
+            let s = act(k, &fresh, f)?;
+            let m = k.measure(&s);
+            let text = if written.is_some() {
+                Some(k.write_step(&s)?)
+            } else {
+                None
+            };
+            Ok((m, text))
+        });
+        match r {
+            Ok((m, text)) => {
+                let same = m.volume.to_bits() == g.volume.to_bits()
+                    && m.area.to_bits() == g.area.to_bits();
+                check(
+                    "B44",
+                    same,
+                    format!(
+                        "on a fresh solid: volumes {} and {}, areas {} and {}",
+                        g.volume, m.volume, g.area, m.area
+                    ),
+                );
+                if let (Some(x), Some(y)) = (&written, &text) {
+                    let (cx, cy) = (step_topology(x), step_topology(y));
+                    check(
+                        "B44",
+                        cx == cy,
+                        format!("faces, edges and vertices in STEP: {cx:?} and {cy:?}"),
+                    );
+                }
+            }
+            Err(e) => check("B44", false, format!("on a fresh solid: {}", e.message())),
+        }
+        // B45: edges that share no vertex, blended one call at a time and in one call with their
+        // order reversed, give the one call's solid.
+        if c.exact.separate && f.points.len() > 1 {
+            let mut reversed = f.clone();
+            reversed.points.reverse();
+            let r = attempt(|| {
+                let mut s = act(k, &a, &reversed)?;
+                let backward = k.measure(&s);
+                s = a.clone();
+                for &p in &f.points {
+                    let one = Feature {
+                        points: vec![p],
+                        ..f.clone()
+                    };
+                    s = act(k, &s, &one)?;
+                }
+                Ok((backward, k.measure(&s)))
+            });
+            match r {
+                Ok((backward, apart)) => {
+                    for (what, m) in [("in reverse order", backward), ("one at a time", apart)] {
+                        let (dv, da) = (m.volume - g.volume, m.area - g.area);
+                        check(
+                            "B45",
+                            tiers(|| {
+                                valid(&m.issues)
+                                    && within(VOLUME, dv, vb)
+                                    && within(AREA, da, area_bound(g.area))
+                            }),
+                            format!("{what}: ; {}", m.issues.join("; ")),
+                        );
+                    }
+                }
+                Err(e) => check("B45", false, e.message().to_string()),
+            }
         }
     }
     // B7: the blend leaves its operand as it was.
@@ -4938,5 +5127,56 @@ mod tests {
             inside.matrix.unwrap(),
         );
         assert_eq!(v["checks"][0]["clause"], "B25", "{v}");
+    }
+
+    #[test]
+    fn a_round_base_is_turned_to_bring_its_seam_to_the_named_point_and_a_box_is_not_turned() {
+        let frame = crate::model::Frame::along([1.0, -2.0, 0.5], [0.6, 0.0, 0.8]);
+        let cyl = Primitive::Cylinder {
+            frame,
+            radius: 3.0,
+            height: 4.0,
+        };
+        let theta = 2.2_f64;
+        let p = [0, 1, 2].map(|i| {
+            frame.origin[i]
+                + 3.0 * (theta.cos() * frame.x[i] + theta.sin() * frame.y[i])
+                + 4.0 * frame.z[i]
+        });
+        let f = Feature {
+            act: Act::Fillet,
+            points: vec![p],
+            size: 0.5,
+            pull: None,
+            radii: Vec::new(),
+            matrix: None,
+        };
+        let spins = seam_spins(&cyl, &f);
+        assert_eq!(spins.len(), 2);
+        assert!((spins[1].1 - theta).abs() < 1e-12, "{spins:?}");
+        // Turned by it, the frame's x axis points at the named point.
+        let turned = cyl.moved(&crate::model::Rigid::about(
+            frame.origin,
+            frame.z,
+            spins[1].1,
+        ));
+        let x = turned.frame().x;
+        let d = [0, 1, 2].map(|i| p[i] - frame.origin[i] - 4.0 * frame.z[i]);
+        let cos = (0..3).map(|i| x[i] * d[i]).sum::<f64>() / 3.0;
+        assert!((cos - 1.0).abs() < 1e-12, "{cos}");
+        let block = Primitive::Box {
+            frame,
+            size: [1.0; 3],
+        };
+        assert!(seam_spins(&block, &f).is_empty());
+    }
+
+    #[test]
+    fn a_step_file_s_faces_edges_and_vertices_are_its_instances_of_them() {
+        let text = "DATA;\n#1=ADVANCED_FACE('',(#2),#3,.T.);\n#4 = EDGE_CURVE('',#5,#5,#6,.T.);\n\
+                    #5=VERTEX_POINT('',#7);\n#8=ORIENTED_EDGE('',*,*,#4,.T.);\n\
+                    #9=( GEOMETRIC_REPRESENTATION_CONTEXT(3) );\n\
+                    #10=ADVANCED_FACE ('',(#2),#3,.F.);\nENDSEC;";
+        assert_eq!(step_topology(text), [2, 1, 1]);
     }
 }
