@@ -55,9 +55,18 @@ of a loft).
 - [Refusals](doc/api.md#refusals) lists three new inputs, untested so far: loft sections whose holes
   do not pair, a blend on an edge where the solid touches itself, and a matrix too far from a
   similarity.
-- Planned for a later protocol release: a `corner` field on `fillet`, `roll` by default (the rule
-  above) or `mitre`, where two rounds meeting at a sharp edge of the other convexity run on and are
-  trimmed against each other. The suite will then score both.
+- Planned for a later protocol release, as optional fields whose defaults are the behaviour above,
+  so that adapters written to 1.1.0 keep working:
+  - `fillet`'s `corner`: `roll`, the ball pivoting on the unnamed sharp edge between two rounds, or
+    `miter`, the two rounds running on past it and trimmed against each other;
+  - `fillet`'s `rim`: `ride`, the ball touching the edge where a face it touches ends, or `extend`,
+    the face taken as running on past its edge and what lies beyond then cutting the round;
+  - `fillet`'s `swallowed`: `drop`, a feature lying wholly in the material the round removes going
+    with it, or `keep`, the feature cut again through the round;
+  - `fillet_variable`'s `law`: `linear` in length along the edge, or `eased`,
+    `r₀ + (r₁ − r₀)(3t² − 2t³)` with `t` the fraction of the edge's length.
+
+  The suite will then run the tests each field touches under every value a kernel names.
 
 ### Scoring (to land before release)
 
