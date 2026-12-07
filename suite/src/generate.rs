@@ -2343,7 +2343,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-onto-an-earlier-round-turned",
-        version: 1,
+        version: 2,
         count: 12,
         draw: rolling::onto_an_earlier_round_turned,
     },
@@ -2421,7 +2421,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-onto-an-earlier-round-short-side",
-        version: 1,
+        version: 2,
         count: 12,
         draw: rolling::onto_an_earlier_round_short_side,
     },
@@ -8913,13 +8913,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e47a9be3dad43c62" {
+        if got != "adc57ee2381fa613" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e47a9be3dad43c62");
+        assert_eq!(got, "adc57ee2381fa613");
     }
 
     #[test]

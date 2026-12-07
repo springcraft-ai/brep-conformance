@@ -1,6 +1,6 @@
-//! Rolling-ball blends past a box's edges: rounds that land on earlier rounds, rounds of turned
-//! parts' rims where a plane meets a sphere or a torus, and others whose result is a profile or a
-//! meridian worked exactly in its plane.
+//! Rolling-ball blends past a box's edges: rounds that land on or are trimmed against earlier
+//! rounds, rounds of turned parts' rims where a plane meets a sphere or a torus, and others whose
+//! result is a profile or a meridian worked exactly in its plane.
 
 use super::plane;
 use super::*;
@@ -123,55 +123,101 @@ pub(super) fn onto_an_earlier_round_prism(r: &mut Rng) -> Drawn {
 /// The two corners at the ends of a short side AB of a prism, both convex, or both concave where
 /// the outline is a pocket in a block, rounded one call after the other in either order. By the
 /// contract a ball fits where each contact stays on its face, so it may reach past another side's
-/// line: on a rectangle whose first round reaches past the far side the second lands on the first,
-/// and where the sides beside AB lean apart at 120° a large second round sweeps the first away. A
-/// draw is kept only where exactly one ball fits each call. The result is the prism on the loop
-/// the rounds leave, worked in the profile by circle tangency.
+/// line, and where the second round's contact on AB reaches past AB's smooth edge with the first
+/// round, which curves the same way, the second keeps its radius as if AB ran on, and is trimmed
+/// against the first along a crease. Each round then takes the region between its circle and its
+/// sharp corner, whichever comes first, so the order does not matter. On a rectangle whose first
+/// round reaches past the far side the two regions overlap; where the sides beside AB lean apart
+/// at 120° they overlap too, and a draw is kept only where the second round's arc crosses the
+/// first's and nothing else, so that the trim closes. The result is the prism on the loop the
+/// rounds leave, worked in the profile by circle tangency and the circles' crossing.
 pub(super) fn onto_an_earlier_round_short_side(r: &mut Rng) -> Drawn {
     loop {
         let len = r.range(1.5, 3.0);
         let lean = r.next_u64().is_multiple_of(2);
-        let (pts, r1) = if lean {
-            let (w, h) = (2.5 * len, 2.5 * len * 3f64.sqrt());
-            (
-                vec![[0.0, 0.0], [len, 0.0], [len + w, h], [-w, h]],
-                len * r.range(1.3, 1.6),
-            )
-        } else {
-            let h = 5.0 * len;
-            (
-                vec![[0.0, 0.0], [len, 0.0], [len, h], [0.0, h]],
-                len * r.range(0.55, 0.9),
-            )
-        };
+        let r1 = len
+            * if lean {
+                r.range(1.3, 1.6)
+            } else {
+                r.range(0.55, 0.9)
+            };
         let r2 = r1 * r.range(0.1, 1.0);
-        let pocket = r.next_u64().is_multiple_of(2);
-        let a_first = r.next_u64().is_multiple_of(2);
-        let lp = if pocket {
-            let rev: Vec<[f64; 2]> = pts.iter().rev().copied().collect();
-            plane::sharp(&rev)
-        } else {
-            plane::sharp(&pts)
+        let side = ShortSide {
+            len,
+            lean,
+            r1,
+            r2,
+            pocket: r.next_u64().is_multiple_of(2),
+            a_first: r.next_u64().is_multiple_of(2),
         };
-        let (a, b) = (pts[0], pts[1]);
-        let order = if a_first {
-            [(a, r1), (b, r2)]
-        } else {
-            [(b, r2), (a, r1)]
-        };
-        let Some(first) =
-            plane::round_by_contacts(&lp, plane::ending_at(&lp, order[0].0), order[0].1)
-        else {
+        if side.rounded().is_none() {
             continue;
-        };
-        let Some(done) =
-            plane::round_by_contacts(&first, plane::ending_at(&first, order[1].0), order[1].1)
-        else {
-            continue;
-        };
+        }
         let h = r.range(3.0, 8.0);
         let z = h * r.range(0.2, 0.8);
-        let steps = order
+        if let Some(drawn) = side.drawn(h, z) {
+            return drawn;
+        }
+    }
+}
+
+/// A draw of [`onto_an_earlier_round_short_side`]: AB `len` long on y = 0 from the origin, the
+/// sides beside it upright or leaning apart at 120°, rounded `r1` at A and `r2` at B, A's first
+/// where `a_first`; the outline a pocket in a block where `pocket`.
+#[derive(Clone, Copy, Debug)]
+struct ShortSide {
+    len: f64,
+    lean: bool,
+    r1: f64,
+    r2: f64,
+    pocket: bool,
+    a_first: bool,
+}
+
+impl ShortSide {
+    /// The outline's corners, counter-clockwise from A.
+    fn corners(&self) -> Vec<[f64; 2]> {
+        let len = self.len;
+        if self.lean {
+            let (w, h) = (2.5 * len, 2.5 * len * 3f64.sqrt());
+            vec![[0.0, 0.0], [len, 0.0], [len + w, h], [-w, h]]
+        } else {
+            let h = 5.0 * len;
+            vec![[0.0, 0.0], [len, 0.0], [len, h], [0.0, h]]
+        }
+    }
+
+    /// The sharp loop round the material: the outline, or reversed for a pocket.
+    fn sharp(&self) -> Vec<Seg> {
+        let mut pts = self.corners();
+        if self.pocket {
+            pts.reverse();
+        }
+        plane::sharp(&pts)
+    }
+
+    /// The corners in the order they are rounded, each with its radius.
+    fn order(&self) -> [([f64; 2], f64); 2] {
+        let pts = self.corners();
+        let (a, b) = ((pts[0], self.r1), (pts[1], self.r2));
+        if self.a_first { [a, b] } else { [b, a] }
+    }
+
+    /// The loop the two rounds leave, or `None` where one has no result.
+    fn rounded(&self) -> Option<Vec<Seg>> {
+        let [(p, r0), (q, r1)] = self.order();
+        let lp = self.sharp();
+        let first = plane::round_past(&lp, plane::ending_at(&lp, p), r0)?;
+        plane::round_past(&first, plane::ending_at(&first, q), r1)
+    }
+
+    /// The case `h` high, each edge named at `z`.
+    fn drawn(&self, h: f64, z: f64) -> Option<Drawn> {
+        let done = self.rounded()?;
+        let lp = self.sharp();
+        let pts = self.corners();
+        let steps = self
+            .order()
             .iter()
             .map(|&(p, rad)| Step::Act(blend(Act::Fillet, vec![[p[0], p[1], z]], rad, vec![])))
             .collect();
@@ -180,7 +226,7 @@ pub(super) fn onto_an_earlier_round_short_side(r: &mut Rng) -> Drawn {
             (p.area().abs(), p.perimeter())
         };
         let (area, length) = measure(&done);
-        let (base, want, volume, surface) = if pocket {
+        let (base, want, volume, surface) = if self.pocket {
             // A block 4 clear of the outline all round.
             let (lo, hi) = pts.iter().fold(
                 ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
@@ -226,7 +272,7 @@ pub(super) fn onto_an_earlier_round_short_side(r: &mut Rng) -> Drawn {
             variant: Some("fillets/onto-an-earlier-round/prism"),
             ..Default::default()
         };
-        return (base.into(), want.into(), exact);
+        Some((base.into(), want.into(), exact))
     }
 }
 
@@ -321,8 +367,12 @@ fn meridian(r: &mut Rng) -> (Vec<Seg>, Vec<Pair>) {
 }
 
 /// [`onto_an_earlier_round_prism`] in a turned part's meridian: two corners next to each other
-/// rounded one call after the other, the second landing on the first or staying clear of it, worked
-/// in the meridian and turned, so the volume is Pappus's.
+/// rounded one call after the other, worked in the meridian and turned, so the volume is Pappus's.
+/// At a shoulder or a cone's foot the corners turn opposite ways, and the second round lands on the
+/// first or stays clear of it. At a ball's cap on a cylinder and at a blind bore's mouth both are
+/// convex: where the second round's contact reaches the first round it keeps its radius, as if
+/// the face ran on, and is trimmed against the first along a crease, a draw kept only where that
+/// trim closes.
 pub(super) fn onto_an_earlier_round_turned(r: &mut Rng) -> Drawn {
     loop {
         let (lp, pairs) = meridian(r);
@@ -334,7 +384,15 @@ pub(super) fn onto_an_earlier_round_turned(r: &mut Rng) -> Drawn {
         let Some(first) = plane::round(&lp, plane::ending_at(&lp, a), ra) else {
             continue;
         };
-        let Some(second) = plane::round(&first, plane::ending_at(&first, b), rb) else {
+        // Where the two corners turn the same way and the second round's contact reaches the
+        // first, it keeps its radius and is trimmed against the first; otherwise it rolls on.
+        let (ia, ib) = (plane::ending_at(&lp, a), plane::ending_at(&first, b));
+        let second = if plane::turns_left(&lp, ia) == plane::turns_left(&first, ib) {
+            plane::round_past(&first, ib, rb)
+        } else {
+            plane::round(&first, ib, rb)
+        };
+        let Some(second) = second else {
             continue;
         };
         let phi = r.range(0.0, TAU);
@@ -1852,9 +1910,10 @@ mod tests {
 
     /// The issue's worked figures: a hemisphere R 10 rounded 2 has its round's centre at (√60, 2);
     /// a quarter tube R 20, r 5 rounded 1 at (20 + √15, 1).
-    /// The short-side family draws rounds that stay clear, land and sweep, convex and as pockets.
+    /// The short-side family draws rounds that stay clear and rounds trimmed against each other
+    /// at a crease, convex and as pockets, and its outline is the same in either order.
     #[test]
-    fn the_short_side_family_clears_lands_and_sweeps() {
+    fn the_short_side_family_stays_clear_or_trims() {
         let mut rng = Rng::new(3);
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..300 {
@@ -1863,20 +1922,143 @@ mod tests {
                 panic!("a prism");
             };
             let lp = profile.loops.last().unwrap();
-            let arcs = lp.iter().filter(|s| matches!(s, Seg::Arc { .. })).count();
+            let arcs: Vec<usize> = (0..lp.len())
+                .filter(|&i| matches!(lp[i], Seg::Arc { .. }))
+                .collect();
             let ab = lp.iter().any(|s| match *s {
                 Seg::Line { a, b } => a[1].abs() < 1e-12 && b[1].abs() < 1e-12,
                 _ => false,
             });
-            let kind = match (arcs, ab) {
-                (2, true) => "clear",
-                (2, false) => "lands",
-                (1, false) => "sweeps",
+            // Trimmed, the two arcs follow each other, and turn at the crease.
+            let crease = arcs.len() == 2 && (arcs[1] == arcs[0] + 1 || arcs == [0, lp.len() - 1]);
+            let kind = match (arcs.len(), ab, crease) {
+                (2, true, false) => "clear",
+                (2, false, true) => "trimmed",
                 other => panic!("{other:?}"),
             };
             seen.insert((profile.loops.len() == 2, kind));
         }
-        assert_eq!(seen.len(), 6, "{seen:?}");
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        let mut rng = Rng::new(5);
+        for _ in 0..200 {
+            let side = ShortSide {
+                len: rng.range(1.5, 3.0),
+                lean: rng.next_u64().is_multiple_of(2),
+                r1: rng.range(1.0, 4.0),
+                r2: rng.range(0.2, 4.0),
+                pocket: rng.next_u64().is_multiple_of(2),
+                a_first: true,
+            };
+            let other = ShortSide {
+                a_first: false,
+                ..side
+            };
+            let area = |s: ShortSide| s.rounded().map(|lp| one_loop(lp).area().abs());
+            if let (Some(a), Some(b)) = (area(side), area(other)) {
+                assert!((a - b).abs() < 1e-12 * a, "{side:?}: {a} {b}");
+            }
+        }
+    }
+
+    /// Two convex rims of a turned part trimmed against each other: a blind bore's mouth, its
+    /// outer rim at (8, 10) rounded 2.4 and then its bore's rim at (3, 10) rounded 2.8; and a
+    /// cylinder of radius 5 capped by a ball of 8, its rim under the cap rounded 2.4 and then its
+    /// foot 4.8. What the second round takes is, turned, `2π ∫ x dA` over its spandrel less the
+    /// first's: across the top, `∫ x (f₂ − f₁)⁺ dx` with each `f = r − √(r² − (x − c)²)` the depth
+    /// a spandrel reaches; up the wall, `∫ ½((5 − g₁)² − (5 − g₂)²) dz` with `g` its depth in from
+    /// the wall. Each integral is taken by quadrature, apart from the profile's own measure.
+    #[test]
+    fn convex_rims_of_a_turned_part_trim_as_their_integrals() {
+        let turned = |lp: &[Seg]| revolved(lp.to_vec()).volume();
+        let bore = plane::sharp(&[
+            [0.0, 0.0],
+            [8.0, 0.0],
+            [8.0, 10.0],
+            [3.0, 10.0],
+            [3.0, 4.0],
+            [0.0, 4.0],
+        ]);
+        let first = plane::round(&bore, plane::ending_at(&bore, [8.0, 10.0]), 2.4).unwrap();
+        let at = plane::ending_at(&first, [3.0, 10.0]);
+        let done = plane::round_past(&first, at, 2.8).unwrap();
+        let f1 = |x: f64| {
+            if x < 5.6 {
+                0.0
+            } else {
+                2.4 - (2.4f64.powi(2) - (x - 5.6).powi(2)).sqrt()
+            }
+        };
+        let f2 = |x: f64| 2.8 - (2.8f64.powi(2) - (5.8 - x).powi(2)).sqrt();
+        let (mut lo, mut hi) = (5.6, 5.8);
+        for _ in 0..200 {
+            let m = 0.5 * (lo + hi);
+            if f2(m) > f1(m) { lo = m } else { hi = m }
+        }
+        let x = 0.5 * (lo + hi);
+        let taken = TAU
+            * (crate::swept::integrate(
+                // x = 5.8 − 2.8 cos t, so the bore's vertical tangent leaves no singularity.
+                |t: f64| {
+                    let u = 5.8 - 2.8 * t.cos();
+                    u * f2(u) * 2.8 * t.sin()
+                },
+                0.0,
+                (0.2f64 / 2.8).acos(),
+            ) + crate::swept::integrate(|u| u * (f2(u) - f1(u)), 5.6, x));
+        let got = turned(&first) - turned(&done);
+        assert!((got - taken).abs() < 1e-10 * taken, "{got} {taken}");
+
+        let (rad, h, cap) = (5.0f64, 6.0f64, 8.0f64);
+        let zc = h - (cap * cap - rad * rad).sqrt();
+        let start = (h - zc).atan2(rad);
+        let capped = vec![
+            Seg::Line {
+                a: [0.0, 0.0],
+                b: [rad, 0.0],
+            },
+            Seg::Line {
+                a: [rad, 0.0],
+                b: [rad, h],
+            },
+            Seg::Arc {
+                center: [0.0, zc],
+                radius: cap,
+                start,
+                sweep: FRAC_PI_2 - start,
+            },
+            Seg::Line {
+                a: [0.0, zc + cap],
+                b: [0.0, 0.0],
+            },
+        ];
+        let first = plane::round(&capped, 1, 2.4).unwrap();
+        let c1 = plane::tests::centre(&first, 2.4);
+        assert!(c1[1] < 4.8, "the foot's round reaches the first");
+        let at = plane::ending_at(&first, [rad, 0.0]);
+        let done = plane::round_past(&first, at, 4.8).unwrap();
+        let g1 = |z: f64| {
+            if z < c1[1] {
+                0.0
+            } else {
+                2.4 - (2.4f64.powi(2) - (z - c1[1]).powi(2)).sqrt()
+            }
+        };
+        let g2 = |z: f64| 4.8 - (4.8f64.powi(2) - (4.8 - z).powi(2)).sqrt();
+        let (mut lo, mut hi) = (c1[1], 4.8);
+        for _ in 0..200 {
+            let m = 0.5 * (lo + hi);
+            if g2(m) > g1(m) { lo = m } else { hi = m }
+        }
+        let z = 0.5 * (lo + hi);
+        let ring = |u: f64| 0.5 * ((rad - g1(u)).powi(2) - (rad - g2(u)).powi(2));
+        let taken = TAU
+            * (crate::swept::integrate(
+                |t: f64| ring(4.8 - 4.8 * t.cos()) * 4.8 * t.sin(),
+                0.0,
+                ((4.8 - c1[1]) / 4.8).acos(),
+            ) + crate::swept::integrate(ring, c1[1], z));
+        let got = turned(&first) - turned(&done);
+        assert!((got - taken).abs() < 1e-10 * taken, "{got} {taken}");
     }
 
     #[test]

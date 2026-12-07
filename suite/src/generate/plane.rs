@@ -1,8 +1,9 @@
 //! Blends worked in a plane: a corner of a prism's profile, or of a turned part's meridian,
 //! rounded by the circle a rolling ball leaves there, or cut by a chamfer's chord. A round finds
 //! its circle against the whole smooth run on each side of the corner, so a second round lands on
-//! an earlier one beside it, or sweeps past it, as the ball does: faces that meet smoothly are one
-//! face to the ball.
+//! an earlier one of the other convexity beside it, as the ball does: faces that meet smoothly are
+//! one face to the ball. Beside an earlier round of the same convexity, [`round_past`] keeps the
+//! face running on past the smooth edge and trims the new round against the earlier one.
 //!
 //! A loop runs counter-clockwise round the material, which lies on its left. A corner where the
 //! loop turns left is convex, and its ball lies in the material; where it turns right it is
@@ -276,46 +277,152 @@ pub(super) fn turns_left(lp: &[Seg], at: usize) -> bool {
 /// smooth run on each side, on the material's side of a convex corner and outside a concave one,
 /// that touches each run within it and crosses no part of the loop. `None` where no circle does.
 pub(super) fn round(lp: &[Seg], at: usize, r: f64) -> Option<Vec<Seg>> {
-    candidates(lp, at, r, true)
+    candidates(lp, at, r)
         .into_iter()
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, _, b)| b)
 }
 
-/// The corner after segment `at` rounded by the contract's own rule: a ball of radius `r` whose
-/// contacts lie on the two smooth runs that meet at the corner, each on its material's side, the
-/// ball free to reach past other sides' lines. `None` where no ball fits, and where more than one
-/// does, since the contract does not choose between them.
-pub(super) fn round_by_contacts(lp: &[Seg], at: usize, r: f64) -> Option<Vec<Seg>> {
-    let scale = lp.iter().map(Seg::length).sum::<f64>();
-    let mut found: Vec<([f64; 2], Vec<Seg>)> = Vec::new();
-    for (_, c, b) in candidates(lp, at, r, false) {
-        if !found
-            .iter()
-            .any(|(d, _)| len2(sub2(*d, c)).sqrt() < 1e-9 * scale)
-        {
-            found.push((c, b));
-        }
+/// The corner after segment `at` rounded by the contract's rule where a contact may reach, from
+/// the side, a smooth edge with an earlier round of the same convexity beyond it. The circle of
+/// radius `r` is tangent to the line or circle of each segment at the corner, as if the face ran
+/// on past its end; where its contact on one side lies past that segment's far end, the segment
+/// there must meet smoothly an arc turning the way the corner does, an earlier round of the same
+/// convexity, and the new round is trimmed against it where the two circles cross, along a
+/// crease. The result is the loop less the region between the circle and the corner, or with it
+/// filled at a concave corner. `None` where no circle, or more than one, touches both sides; where
+/// both contacts run past their segments; where the arc beyond is not of the corner's convexity,
+/// which the ball rolls over instead; and where the trim does not close: the round's arc between
+/// its contacts must cross the loop once, on that earlier arc, and the face's run past its end
+/// must cross the loop nowhere.
+pub(super) fn round_past(lp: &[Seg], at: usize, r: f64) -> Option<Vec<Seg>> {
+    let n = lp.len();
+    let next = (at + 1) % n;
+    let side = if turns_left(lp, at) { 1.0 } else { -1.0 };
+    let tol = 1e-9;
+    let found: Vec<([f64; 2], f64, f64)> =
+        crossings(carrier(&lp[at], side * r), carrier(&lp[next], side * r))
+            .into_iter()
+            .filter_map(|c| {
+                let (fi, fj) = (foot(&lp[at], c), foot(&lp[next], c));
+                let (ti, tj) = (param(&lp[at], fi), param(&lp[next], fj));
+                // Each contact on the corner's side of its segment's far end, the circle on the
+                // material's side of each.
+                let sided = [(at, fi), (next, fj)].iter().all(|&(k, f)| {
+                    let (_, d) = lp[k].eval(param(&lp[k], f).clamp(0.0, 1.0));
+                    side * cross2(d, sub2(c, f)) > 0.0
+                });
+                (ti <= 1.0 + tol && tj >= -tol && sided).then_some((c, ti, tj))
+            })
+            .collect();
+    let [(c, ti, tj)] = found[..] else {
+        return None;
+    };
+    let (fi, fj) = (foot(&lp[at], c), foot(&lp[next], c));
+    let a0 = (fi[1] - c[1]).patan2(fi[0] - c[0]);
+    let a1 = (fj[1] - c[1]).patan2(fj[0] - c[0]);
+    let sweep = side * ((a1 - a0) * side).rem_euclid(TAU);
+    let arc = Seg::Arc {
+        center: c,
+        radius: r,
+        start: a0,
+        sweep,
+    };
+    let circle = Carrier::Circle { c, r };
+    // Where the round's arc crosses segment `k`: the parameters along each.
+    let cuts = |k: usize| -> Vec<(f64, f64)> {
+        crossings(circle, carrier(&lp[k], 0.0))
+            .into_iter()
+            .map(|q| (param(&arc, q), param(&lp[k], q)))
+            .filter(|&(s, t)| (tol..=1.0 - tol).contains(&s) && (0.0..=1.0).contains(&t))
+            .collect()
+    };
+    let past_back = ti < -tol;
+    let past_on = tj > 1.0 + tol;
+    if !past_back && !past_on {
+        // An ordinary round: its arc crosses nothing.
+        let clear = (0..n)
+            .filter(|&k| k != at && k != next)
+            .all(|k| cuts(k).is_empty());
+        return clear.then(|| {
+            rebuilt(
+                lp,
+                at,
+                ti.clamp(0.0, 1.0),
+                vec![arc],
+                next,
+                tj.clamp(0.0, 1.0),
+            )
+        });
     }
-    if found.len() == 1 {
-        found.pop().map(|(_, b)| b)
+    if past_back && past_on {
+        return None;
+    }
+    // The earlier round beyond the face's far end, and the run of the face past it.
+    let (earlier, run) = if past_back {
+        ((at + n - 1) % n, (fi, ends(&lp[at]).0))
     } else {
-        None
+        ((next + 1) % n, (ends(&lp[next]).1, fj))
+    };
+    let joined = if past_back {
+        smooth(&lp[earlier], &lp[at])
+    } else {
+        smooth(&lp[next], &lp[earlier])
+    };
+    let same = matches!(lp[earlier], Seg::Arc { sweep, .. } if sweep.signum() == side);
+    if !joined || !same {
+        return None;
     }
+    let crease = cuts(earlier);
+    let [(_, tc)] = crease[..] else {
+        return None;
+    };
+    let others = (0..n).filter(|&k| k != at && k != next && k != earlier);
+    if others.clone().any(|k| !cuts(k).is_empty()) {
+        return None;
+    }
+    // The face's run past its end, from one contact to the segment's end, crosses nothing.
+    let (p, q) = run;
+    let along = Seg::Line { a: p, b: q };
+    let crossed = others.into_iter().any(|k| {
+        crossings(carrier(&along, 0.0), carrier(&lp[k], 0.0))
+            .into_iter()
+            .any(|x| {
+                (0.0..=1.0).contains(&param(&along, x)) && (0.0..=1.0).contains(&param(&lp[k], x))
+            })
+    });
+    if crossed {
+        return None;
+    }
+    let at_crease = lp[earlier].eval(tc).0;
+    Some(if past_back {
+        let s0 = (at_crease[1] - c[1]).patan2(at_crease[0] - c[0]);
+        let trimmed = Seg::Arc {
+            center: c,
+            radius: r,
+            start: s0,
+            sweep: side * ((a1 - s0) * side).rem_euclid(TAU),
+        };
+        rebuilt(lp, earlier, tc, vec![trimmed], next, tj)
+    } else {
+        let ae = (at_crease[1] - c[1]).patan2(at_crease[0] - c[0]);
+        let trimmed = Seg::Arc {
+            center: c,
+            radius: r,
+            start: a0,
+            sweep: side * ((ae - a0) * side).rem_euclid(TAU),
+        };
+        rebuilt(lp, at, ti, vec![trimmed], earlier, tc)
+    })
 }
 
 /// Every circle of radius `r` tangent to a segment of each run that meets at the corner after
-/// `at`, its feet on those segments and the circle on the material's side of each; where `fits`,
+/// `at`, its feet on those segments and the circle on the material's side of each,
 /// also crossing no segment of the loop. Each with its centre's squared distance from the corner
 /// over the loop's length, its centre and the loop it leaves.
-fn candidates(lp: &[Seg], at: usize, r: f64, fits: bool) -> Vec<(f64, [f64; 2], Vec<Seg>)> {
+fn candidates(lp: &[Seg], at: usize, r: f64) -> Vec<(f64, [f64; 2], Vec<Seg>)> {
     let side = if turns_left(lp, at) { 1.0 } else { -1.0 };
-    // The contract's rule reaches along the whole of each smooth face.
-    let (back, on) = if fits {
-        runs(lp, at)
-    } else {
-        runs_within(lp, at, lp.len())
-    };
+    let (back, on) = runs(lp, at);
     let corner = ends(&lp[at]).1;
     let scale = lp.iter().map(Seg::length).sum::<f64>();
     let mut out = Vec::new();
@@ -329,7 +436,7 @@ fn candidates(lp: &[Seg], at: usize, r: f64, fits: bool) -> Vec<(f64, [f64; 2], 
                     continue;
                 }
                 // The circle must lie on its side of each run it touches, and cross nothing.
-                let clear = !fits || lp.iter().all(|s| distance(s, c) >= r * (1.0 - 1e-9));
+                let clear = lp.iter().all(|s| distance(s, c) >= r * (1.0 - 1e-9));
                 let sided = [(i, fi), (j, fj)].iter().all(|&(k, f)| {
                     let (_, d) = lp[k].eval(param(&lp[k], f).clamp(0.0, 1.0));
                     side * cross2(d, sub2(c, f)) > 0.0
@@ -466,64 +573,202 @@ pub(super) mod tests {
         assert!((d - 2.5).abs() < 1e-12, "{d}");
     }
 
-    /// Where the short side AB survives, the two rounds stay clear; the arc of the first round
-    /// `r1` survives unless the second swept it away.
-    fn outcome(lp: &[Seg], r1: f64) -> (bool, bool) {
-        let ab = lp.iter().any(|s| match *s {
-            Seg::Line { a, b } => a[1].abs() < 1e-12 && b[1].abs() < 1e-12,
-            _ => false,
-        });
-        let first = lp
-            .iter()
-            .any(|s| matches!(*s, Seg::Arc { radius, .. } if radius == r1));
-        (ab, first)
-    }
-
-    fn two(pts: &[[f64; 2]], r1: f64, r2: f64, pocket: bool) -> Option<Vec<Seg>> {
+    /// The two rounds at the ends of a short side AB = [0, `len`] on y = 0, each in either order,
+    /// convex or, reversed, as a pocket.
+    fn two(pts: &[[f64; 2]], r1: f64, r2: f64, pocket: bool, a_first: bool) -> Option<Vec<Seg>> {
         let lp = if pocket {
             let rev: Vec<[f64; 2]> = pts.iter().rev().copied().collect();
             sharp(&rev)
         } else {
             sharp(pts)
         };
-        let (a, b) = (pts[0], pts[1]);
-        let first = round_by_contacts(&lp, ending_at(&lp, a), r1)?;
-        round_by_contacts(&first, ending_at(&first, b), r2)
+        let order = if a_first {
+            [(pts[0], r1), (pts[1], r2)]
+        } else {
+            [(pts[1], r2), (pts[0], r1)]
+        };
+        let first = round_past(&lp, ending_at(&lp, order[0].0), order[0].1)?;
+        round_past(&first, ending_at(&first, order[1].0), order[1].1)
     }
 
-    /// The bounds of two convex rounds at the ends of a short side, by the contract's rule that
-    /// each contact stays on its face: on a rectangle 2 wide after a first round of 1.5, a second
-    /// stays clear below 0.5 and lands up to 1; with sides at 120° to AB and a first round of 3,
-    /// it stays clear below 2√3 − 3, lands up to 1 + 2/√3 and sweeps the first away past that; and
-    /// after a first round of 1 there, two balls fit a second of 2, so the contract leaves it open.
-    /// A pocket, the solid outside the same outline, has the same rounds concave.
+    /// The area of a convex polygon less the spandrels of convex rounds at some of its corners,
+    /// each `(corner, radius)`, by slices: along each line x = const the points held are found
+    /// between the crossings with every side, every round's circle and its kite, the corner, the
+    /// two contacts and the centre, which hold its spandrel less the disc.
+    fn sliced(pts: &[[f64; 2]], rounds: &[(usize, f64)]) -> f64 {
+        let n = pts.len();
+        let inside = |p: [f64; 2], poly: &[[f64; 2]]| {
+            let m = poly.len();
+            (0..m).all(|i| cross2(sub2(poly[(i + 1) % m], poly[i]), sub2(p, poly[i])) >= 0.0)
+        };
+        // Each spandrel as its kite and its circle.
+        let kites: Vec<([[f64; 2]; 4], [f64; 2], f64)> = rounds
+            .iter()
+            .map(|&(i, r)| {
+                let (p, q, o) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+                let (u, v) = (unit(sub2(p, q)), unit(sub2(o, q)));
+                let half = cross2(v, u).atan2(dot2(u, v)) / 2.0;
+                let reach = r / half.tan();
+                let fu = [q[0] + reach * u[0], q[1] + reach * u[1]];
+                let fv = [q[0] + reach * v[0], q[1] + reach * v[1]];
+                let b = unit([u[0] + v[0], u[1] + v[1]]);
+                let d = r / half.sin();
+                let c = [q[0] + d * b[0], q[1] + d * b[1]];
+                ([q, fv, c, fu], c, r)
+            })
+            .collect();
+        let held = |p: [f64; 2]| {
+            inside(p, pts)
+                && kites
+                    .iter()
+                    .all(|(k, c, r)| !inside(p, k) || len2(sub2(p, *c)) <= *r)
+        };
+        let (lo, hi) = pts
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+                (a.min(p[0]), b.max(p[0]))
+            });
+        let m = 40_000;
+        let dx = (hi - lo) / m as f64;
+        (0..m)
+            .map(|k| {
+                let x = lo + (k as f64 + 0.5) * dx;
+                // Where the line x crosses each side, kite edge and circle.
+                let mut ys: Vec<f64> = Vec::new();
+                let mut edges: Vec<([f64; 2], [f64; 2])> =
+                    (0..n).map(|i| (pts[i], pts[(i + 1) % n])).collect();
+                for (kite, c, r) in &kites {
+                    edges.extend((0..4).map(|i| (kite[i], kite[(i + 1) % 4])));
+                    let w = r * r - (x - c[0]).powi(2);
+                    if w > 0.0 {
+                        ys.extend([c[1] - w.sqrt(), c[1] + w.sqrt()]);
+                    }
+                }
+                for (a, b) in edges {
+                    if (a[0] - x) * (b[0] - x) < 0.0 {
+                        ys.push(a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]));
+                    }
+                }
+                ys.sort_by(f64::total_cmp);
+                ys.windows(2)
+                    .filter(|w| held([x, 0.5 * (w[0] + w[1])]))
+                    .map(|w| w[1] - w[0])
+                    .sum::<f64>()
+                    * dx
+            })
+            .sum()
+    }
+
+    /// On a rectangle 2 wide and 10 tall, a first round of 1.5 at A = (0, 0) and a second of 0.75
+    /// at B = (2, 0) overlap on AB, both convex: the second keeps its radius, its centre at
+    /// (1.25, 0.75), and crosses the first where `1.5 − √(1.5² − (1.5 − x)²) = 0.75 − √(0.75² −
+    /// (x − 1.25)²)`. The section taken is the first's spandrel up to the crease and the second's
+    /// after it, each `∫ r − √(r² − (x − c)²) dx` in closed form; the outline loses the sides the
+    /// two contacts leave and gains the two arcs to the crease. In either order, and as a pocket.
     #[test]
-    fn convex_rounds_at_a_short_sides_ends_land_and_sweep_by_their_contacts() {
+    fn rounds_of_one_convexity_on_a_short_side_trim_at_a_crease() {
         let rect = [[0.0, 0.0], [2.0, 0.0], [2.0, 10.0], [0.0, 10.0]];
-        for pocket in [false, true] {
-            let lp = two(&rect, 1.5, 0.4, pocket).unwrap();
-            assert_eq!(outcome(&lp, 1.5), (true, true));
-            let lp = two(&rect, 1.5, 0.75, pocket).unwrap();
-            assert_eq!(outcome(&lp, 1.5), (false, true));
-            let c = centre(&lp, 0.75);
-            assert!((c[0] - 1.25).abs() < 1e-12 && (c[1] - (1.5 - 0.5f64.sqrt())).abs() < 1e-12);
-            assert!(two(&rect, 1.5, 1.2, pocket).is_none());
+        let (r1, r2, c1, c2) = (1.5f64, 0.75f64, 1.5f64, 1.25f64);
+        let f1 = |x: f64| r1 - (r1 * r1 - (r1 - x).powi(2)).sqrt();
+        let f2 = |x: f64| r2 - (r2 * r2 - (x - c2).powi(2)).sqrt();
+        // The crease, where f1 falls to meet f2 rising, by bisection over the overlap.
+        let (mut a, mut b) = (c2, c1);
+        for _ in 0..200 {
+            let m = 0.5 * (a + b);
+            if f1(m) > f2(m) { a = m } else { b = m }
         }
+        let x = 0.5 * (a + b);
+        // ∫ √(r² − u²) du.
+        let g = |u: f64, r: f64| 0.5 * (u * (r * r - u * u).sqrt() + r * r * (u / r).asin());
+        let taken = (r1 * x - (g(x - c1, r1) - g(-c1, r1)))
+            + (r2 * (2.0 - x) - (g(0.75, r2) - g(x - c2, r2)));
+        let want_area = 20.0 - taken;
+        let y = f1(x);
+        let t1 = (y - r1).atan2(x - c1).rem_euclid(TAU) - PI;
+        let t2 = (y - r2).atan2(x - c2);
+        let want_len = (10.0 - r1) + 2.0 + (10.0 - r2) + r1 * t1.abs() + r2 * t2.abs();
+        for pocket in [false, true] {
+            for a_first in [false, true] {
+                let lp = two(&rect, r1, r2, pocket, a_first).unwrap();
+                let p = Profile {
+                    loops: vec![lp.clone()],
+                };
+                assert!(
+                    (p.area().abs() - want_area).abs() < 1e-12,
+                    "{} {want_area}",
+                    p.area()
+                );
+                assert!(
+                    (p.perimeter() - want_len).abs() < 1e-12,
+                    "{} {want_len}",
+                    p.perimeter()
+                );
+                // Five segments: the two sides, the top and the two arcs, which meet at a crease.
+                assert_eq!(lp.len(), 5);
+                assert!(!lp.windows(2).all(|w| smooth(&w[0], &w[1])));
+            }
+        }
+        // And against the slices.
+        let sl = sliced(&rect, &[(0, r1), (1, r2)]);
+        assert!((sl - want_area).abs() < 1e-6, "{sl} {want_area}");
+        // Clear of each other, the rounds take their spandrels whole.
+        let lp = two(&rect, 1.0, 0.5, false, true).unwrap();
+        let k = 1.0 - PI / 4.0;
+        let area = Profile { loops: vec![lp] }.area();
+        assert!((area - (20.0 - k * 1.25)).abs() < 1e-12);
+    }
+
+    /// Where the sides beside AB lean apart at 120°, the trimmed rounds against the slices, in
+    /// either order and as a pocket; and a second round so large that its arc crosses the side
+    /// beyond the first round, where the trim does not close and there is no result.
+    #[test]
+    fn leaning_rounds_of_one_convexity_trim_or_leave_no_result() {
         let (h, w) = (10.0 * 3f64.sqrt() / 2.0, 5.0);
         let lean = [[0.0, 0.0], [2.0, 0.0], [2.0 + w, h], [-w, h]];
-        let meet = 2.0 * 3f64.sqrt() - 3.0;
-        let far = 1.0 + 2.0 / 3f64.sqrt();
-        for pocket in [false, true] {
-            let at = |r2: f64| outcome(&two(&lean, 3.0, r2, pocket).unwrap(), 3.0);
-            assert_eq!(at(0.3), (true, true));
-            assert_eq!(at(meet - 1e-3), (true, true));
-            assert_eq!(at(meet + 1e-3), (false, true));
-            assert_eq!(at(1.0), (false, true));
-            assert_eq!(at(far - 1e-3), (false, true));
-            assert_eq!(at(far + 1e-3), (false, false));
-            assert_eq!(at(2.5), (false, false));
-            assert!(two(&lean, 1.0, 1.0, pocket).is_some());
-            assert!(two(&lean, 1.0, 2.0, pocket).is_none());
+        let base = Profile {
+            loops: vec![sharp(&lean)],
         }
+        .area();
+        for (r1, r2) in [(3.0, 0.3), (3.0, 1.0), (3.0, 2.0), (2.4, 1.8), (3.0, 3.0)] {
+            let sl = sliced(&lean, &[(0, r1), (1, r2)]);
+            for pocket in [false, true] {
+                for a_first in [false, true] {
+                    let lp = two(&lean, r1, r2, pocket, a_first).unwrap();
+                    let area = Profile { loops: vec![lp] }.area().abs();
+                    assert!((area - sl).abs() < 1e-6, "{r1} {r2}: {area} {sl}");
+                    assert!(area < base);
+                }
+            }
+        }
+        // A second round whose contact runs on past where A stood, the face's run past the
+        // first round's edge lying outside the solid: the trim still closes.
+        for (r1, r2) in [(3.0, 5.0), (2.0, 8.0)] {
+            let lp = two(&lean, r1, r2, false, true).unwrap();
+            let area = Profile { loops: vec![lp] }.area();
+            let sl = sliced(&lean, &[(0, r1), (1, r2)]);
+            assert!((area - sl).abs() < 1e-6, "{r1} {r2}: {area} {sl}");
+        }
+        // A round of 0.5 at A, then 8 at B: the second's arc crosses AD past the first round,
+        // so the trim does not close. And a first round of 4 at B has its contact past A.
+        assert!(two(&lean, 0.5, 8.0, false, true).is_none());
+        assert!(two(&lean, 3.0, 4.0, false, false).is_none());
+    }
+
+    /// A convex round beside an earlier concave one is not trimmed: it rolls over, and
+    /// [`round_past`] leaves it to [`round`].
+    #[test]
+    fn a_round_beside_one_of_the_other_convexity_is_not_trimmed() {
+        let l = sharp(&[
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 4.0],
+            [4.0, 4.0],
+            [4.0, 6.0],
+            [0.0, 6.0],
+        ]);
+        let inner = round(&l, 2, 1.5).unwrap();
+        let at = ending_at(&inner, [4.0, 6.0]);
+        assert!(round_past(&inner, at, 1.0).is_none());
+        assert!(round(&inner, at, 1.0).is_some());
     }
 }
