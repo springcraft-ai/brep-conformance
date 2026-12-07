@@ -847,6 +847,288 @@ pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// The crown of [`vane_on_a_crown`]: a sphere of radius 800 about `(0, 0, c)`, `c = 3 − 100√63`,
+/// so a disc of radius 100 under it is 3 high at its rim.
+const CROWN: f64 = 800.0;
+
+fn crown_centre() -> f64 {
+    3.0 - 100.0 * 63f64.sqrt()
+}
+
+/// The height of the sphere of radius `rad` about the crown's centre over `(x, y)`, and its
+/// derivatives in x and y.
+fn crown_height(rad: f64, x: f64, y: f64) -> (f64, f64, f64) {
+    let w = (rad * rad - x * x - y * y).sqrt();
+    (crown_centre() + w, -x / w, -y / w)
+}
+
+/// The obround of half-width `half` about the segment from (22, 0) to (88, 0), counter-clockwise
+/// from `(22, −half)`, at arc length `t` (taken round its length): the point, the unit tangent and
+/// the outward unit normal.
+fn obround(half: f64, t: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
+    let side = 66.0;
+    let arc = PI * half;
+    let t = t.rem_euclid(2.0 * (side + arc));
+    let turn = |c: f64, from: f64, s: f64| {
+        let a = from + s / half;
+        let (sn, co) = a.psin_cos();
+        ([c + half * co, half * sn], [-sn, co], [co, sn])
+    };
+    if t < side {
+        ([22.0 + t, -half], [1.0, 0.0], [0.0, -1.0])
+    } else if t < side + arc {
+        turn(88.0, -FRAC_PI_2, t - side)
+    } else if t < 2.0 * side + arc {
+        ([88.0 - (t - side - arc), half], [-1.0, 0.0], [0.0, 1.0])
+    } else {
+        turn(22.0, FRAC_PI_2, t - 2.0 * side - arc)
+    }
+}
+
+/// `fillets/posts-on-a-ball`, the obround vane: a disc of radius 100 whose top is a spherical
+/// crown of radius 800 rising to its middle, 3 high at its rim, and a vane 4 wide on it, the
+/// obround about the segment from (22, 0) to (88, 0), standing from z = 1 to 31. The vane's foot
+/// on the crown is one tangent chain of two straight runs and two half circles, and crosses the
+/// crown's seam, the half plane y = 0, x > 0, at both ends. Rounded 2, the ball's centre lies 802
+/// from the crown's centre over the obround offset by 4 (the vane's half-width and the radius),
+/// and every point of the round lies 2 from that curve; chamfered 1, in each plane square to the
+/// edge the cut is the chord between the points 1 straight from the edge on the wall and on the
+/// crown, found by Newton's method. Both are known point for point (the truth, Q10), the volume
+/// only within bounds: sound. Outside a box about the foot the solid is unchanged (Q4): the disc
+/// by Pappus, the box's share of it, and the vane's share of the disc, by the suite's quadrature
+/// over the obround; the round meets the wall and the crown tangentially just past its contacts
+/// (Q6), and the ball's inside stays empty (Q9).
+pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
+    let c = crown_centre();
+    let up_from = (3.0 - c).patan2(100.0);
+    let disc = Primitive::Revolve {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![vec![
+                Seg::Line {
+                    a: [0.0, 0.0],
+                    b: [100.0, 0.0],
+                },
+                Seg::Line {
+                    a: [100.0, 0.0],
+                    b: [100.0, 3.0],
+                },
+                Seg::Arc {
+                    center: [0.0, c],
+                    radius: CROWN,
+                    start: up_from,
+                    sweep: FRAC_PI_2 - up_from,
+                },
+                Seg::Line {
+                    a: [0.0, c + CROWN],
+                    b: [0.0, 0.0],
+                },
+            ]],
+        },
+        angle: TAU,
+    };
+    let vane = Primitive::Extrude {
+        frame: Frame::at([0.0, 0.0, 1.0]),
+        profile: Profile {
+            loops: vec![stadium([22.0, 0.0], 66.0, 2.0)],
+        },
+        height: 30.0,
+    };
+    let lift = |rad: f64, p: [f64; 2]| [p[0], p[1], crown_height(rad, p[0], p[1]).0];
+    let over = |x: f64, y: f64| crown_height(CROWN, x, y).0 - 1.0;
+    // The vane's share of the disc: the crown over the obround, above the vane's floor.
+    let ends = |cx: f64, from: f64| {
+        integrate2(
+            |phi, rho| {
+                let (sn, co) = phi.psin_cos();
+                rho * over(cx + rho * co, rho * sn)
+            },
+            [from, from + PI],
+            [0.0, 2.0],
+        )
+    };
+    let shared = integrate2(over, [22.0, 88.0], [-2.0, 2.0])
+        + ends(88.0, -FRAC_PI_2)
+        + ends(22.0, FRAC_PI_2);
+    let obround_area = 66.0 * 4.0 + PI * 4.0;
+    let base_v = disc.volume() + vane.volume() - shared;
+    let base = Shape::bool(Op::Union, Shape::from(disc), Shape::from(vane));
+    // The zone: the obround's box grown by 6, from the vane's floor to 6 over the crown's
+    // highest point in it.
+    let (zx, zy) = ([14.0, 96.0], [-8.0, 8.0]);
+    let top = crown_height(CROWN, zx[0], 0.0).0 + 6.0;
+    let zone = axis_box([zx[0], zy[0], 1.0], [zx[1], zy[1], top]);
+    let in_zone = integrate2(over, zx, zy) + obround_area * (top - 1.0) - shared;
+    let length = |half: f64| 2.0 * (66.0 + PI * half);
+    let round = r.next_u64().is_multiple_of(2);
+    let crown_point = [0.0, 0.0, c];
+    let (sweep, act, size, least, most) = if round {
+        let rad = 2.0;
+        let big = CROWN + rad;
+        let spine = crate::swept::Spine::sample(
+            |t| {
+                let (p, tan, n) = obround(4.0, t);
+                let (z, zx, zy) = crown_height(big, p[0], p[1]);
+                let centre = [p[0], p[1], z];
+                let toward = [0, 1, 2].map(|k| (crown_point[k] - centre[k]) / big);
+                (
+                    centre,
+                    [tan[0], tan[1], zx * tan[0] + zy * tan[1]],
+                    [[-n[0], -n[1], 0.0], toward],
+                )
+            },
+            0.0,
+            length(4.0),
+            8192,
+            true,
+        );
+        // The section between the wall and the crown, which meet at 90° give or take the
+        // crown's slope, atan 0.116 at most within the box: r²(cot(α/2) − (π − α)/2) for α
+        // from π/2 − 0.116 to π/2 + 0.116, along the centre's path or its straight runs.
+        let section = |alpha: f64| rad * rad * (1.0 / (alpha / 2.0).ptan() - (PI - alpha) / 2.0);
+        (
+            crate::swept::Sweep {
+                spine,
+                section: crate::swept::Section::Round {
+                    radius: rad,
+                    reach: 3.3,
+                },
+                fill: true,
+            },
+            Act::Fillet,
+            rad,
+            0.5 * section(FRAC_PI_2 + 0.116) * 132.0,
+            1.2 * section(FRAC_PI_2 - 0.116) * length(4.0),
+        )
+    } else {
+        let d = 1.0;
+        // The edge's point at `t`, its tangent, and the outline's normal there.
+        let edge = |t: f64| {
+            let (p, tan, n) = obround(2.0, t);
+            let (z, zx, zy) = crown_height(CROWN, p[0], p[1]);
+            let dz = zx * tan[0] + zy * tan[1];
+            let l = (1.0 + dz * dz).sqrt();
+            ([p[0], p[1], z], [tan[0] / l, tan[1] / l, dz / l], n)
+        };
+        let spine = crate::swept::Spine::sample(
+            |t| {
+                let (e, tan, n) = edge(t);
+                let in_plane = |q: Vec3| (0..3).map(|k| (q[k] - e[k]) * tan[k]).sum::<f64>();
+                let dist = |q: Vec3| (0..3).map(|k| (q[k] - e[k]).powi(2)).sum::<f64>().sqrt();
+                // On the wall: the outline's point at `u` raised to `h`.
+                let wall = |[u, h]: [f64; 2]| {
+                    let (p, ..) = obround(2.0, u);
+                    [p[0], p[1], h]
+                };
+                let [u, h] = crate::swept::newton(
+                    |x| {
+                        let q = wall(x);
+                        [in_plane(q), dist(q) - d]
+                    },
+                    [t, e[2] + d],
+                    1e-12,
+                )
+                .unwrap_or_else(|| unreachable!("a contact on the wall"));
+                // On the crown: out along the outline's normal by `m`, along it by `v`.
+                let on_crown = |[m, v]: [f64; 2]| {
+                    lift(
+                        CROWN,
+                        [e[0] + m * n[0] + v * tan[0], e[1] + m * n[1] + v * tan[1]],
+                    )
+                };
+                let mv = crate::swept::newton(
+                    |x| {
+                        let q = on_crown(x);
+                        [in_plane(q), dist(q) - d]
+                    },
+                    [d, 0.0],
+                    1e-12,
+                )
+                .unwrap_or_else(|| unreachable!("a contact on the crown"));
+                let (a, q) = (wall([u, h]), on_crown(mv));
+                let (_, dtan, _) = obround(2.0, t);
+                let (_, zx, zy) = crown_height(CROWN, e[0], e[1]);
+                (
+                    e,
+                    [dtan[0], dtan[1], zx * dtan[0] + zy * dtan[1]],
+                    [
+                        [a[0] - e[0], a[1] - e[1], a[2] - e[2]],
+                        [q[0] - e[0], q[1] - e[1], q[2] - e[2]],
+                    ],
+                )
+            },
+            0.0,
+            length(2.0),
+            8192,
+            true,
+        );
+        (
+            crate::swept::Sweep {
+                spine,
+                section: crate::swept::Section::Chord { reach: d * 1.01 },
+                fill: true,
+            },
+            Act::Chamfer,
+            d,
+            0.5 * 0.5 * d * d * 132.0,
+            1.2 * 0.6 * d * d * length(2.0),
+        )
+    };
+    let truth = crate::swept::Truth {
+        base: base.clone(),
+        sweeps: vec![sweep],
+        cut: vec![],
+        join: vec![],
+    };
+    let mut contacts = Vec::new();
+    let mut away = Vec::new();
+    if round {
+        for t in [33.0, 66.0 + PI * 2.0, 99.0 + PI * 4.0] {
+            let (p, _, n) = obround(4.0, t);
+            let centre = lift(CROWN + 2.0, p);
+            // Up the wall past its contact, and out along the crown past its.
+            contacts.push((
+                [p[0] - 2.0 * n[0], p[1] - 2.0 * n[1], centre[2] + 1.0],
+                [n[0], n[1], 0.0],
+            ));
+            let q =
+                [0, 1, 2].map(|k| centre[k] + 2.0 * (crown_point[k] - centre[k]) / (CROWN + 2.0));
+            let past = lift(CROWN, [q[0] + n[0], q[1] + n[1]]);
+            contacts.push((past, [0, 1, 2].map(|k| (past[k] - crown_point[k]) / CROWN)));
+            let inward = [0, 1, 2]
+                .map(|k| -[n[0], n[1], 0.0][k] + (crown_point[k] - centre[k]) / (CROWN + 2.0));
+            let l = inward.iter().map(|v| v * v).sum::<f64>().sqrt();
+            away.push([0, 1, 2].map(|k| centre[k] + 1.8 * inward[k] / l));
+        }
+    }
+    let (p, ..) = obround(2.0, r.range(0.05, 0.95) * length(2.0));
+    let exact = Exact {
+        variant: Some("fillets/posts-on-a-ball"),
+        chain: Some(vec![Step::Act(super::rolling::blend(
+            act,
+            vec![lift(CROWN, p)],
+            size,
+            vec![],
+        ))]),
+        sound: Some(Sound {
+            zone: Some(zone.into()),
+            outside: base_v - in_zone,
+            least: base_v + least,
+            most: base_v + most,
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Swept {
+                inner: Box::new(truth.clone()),
+                outer: Box::new(truth),
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1115,6 +1397,66 @@ mod tests {
                 }
             }
             assert!((got - want).abs() < 0.05 * want, "{got} {want}");
+        }
+    }
+
+    /// The vane's round and chamfer along a straight run, where each is turned about the line
+    /// through the crown's centre along y: the round fills, between the wall and the ball's
+    /// centre, every point more than 2 from the centre's circle of radius 802 in the plane
+    /// y = −4; the chamfer fills what lies on the edge's side of the chord between its contacts,
+    /// 1 up the wall and 1 round the crown's great circle from the edge.
+    #[test]
+    fn a_vanes_blends_along_a_straight_run_are_turned() {
+        let mut rng = Rng::new(4);
+        let mut jitter = Rng::new(6);
+        let c = crown_centre();
+        let (mut rounds, mut chamfers) = (0, 0);
+        while rounds == 0 || chamfers == 0 {
+            let (base, _, exact) = vane_on_a_crown(&mut rng);
+            let Some(Step::Act(f)) = exact.chain.as_ref().and_then(|c| c.first()) else {
+                panic!("one act");
+            };
+            let Some(Limits::Swept { inner, .. }) = exact.sound.unwrap().limits else {
+                panic!("swept limits");
+            };
+            let mut filled = 0;
+            for _ in 0..3000 {
+                let (x, y) = (jitter.range(30.0, 80.0), jitter.range(-4.5, -2.0));
+                // `s` out from the line through the crown's centre along y, in the plane x, z.
+                let s = 799.9 + jitter.range(0.0, 3.0);
+                let z = c + (s * s - x * x).sqrt();
+                let p = [x, y, z];
+                if crate::oracle::contains(&base, p) {
+                    continue;
+                }
+                let want = if f.act == Act::Fillet {
+                    // In the plane square to the run, the ball's centre is at y = −4 and
+                    // √(802² − 16) out from the line through the crown's centre along y.
+                    let sc = (802.0f64 * 802.0 - 16.0).sqrt();
+                    let off = (y + 4.0).hypot(s - sc);
+                    if y < -4.0 || s > sc {
+                        continue;
+                    }
+                    off > 2.0
+                } else {
+                    let turn = 2.0 * (1.0f64 / 1600.0).asin();
+                    let se = (800.0f64 * 800.0 - 4.0).sqrt();
+                    let pe = se.atan2(-2.0);
+                    let (e, a) = ([-2.0, se], [-2.0, se + 1.0]);
+                    let q = [800.0 * (pe + turn).cos(), 800.0 * (pe + turn).sin()];
+                    let side =
+                        |u: [f64; 2]| (q[0] - a[0]) * (u[1] - a[1]) - (q[1] - a[1]) * (u[0] - a[0]);
+                    side([y, s]) * side(e) > 0.0
+                };
+                filled += usize::from(want);
+                assert_eq!(inner.contains(p), want, "{:?} {p:?}", f.act);
+            }
+            assert!(filled > 100, "{filled}");
+            if f.act == Act::Fillet {
+                rounds += 1;
+            } else {
+                chamfers += 1;
+            }
         }
     }
 }

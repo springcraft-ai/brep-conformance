@@ -2518,6 +2518,12 @@ pub const FAMILIES: &[Family] = &[
         draw: posts::post_foot_kinds,
     },
     Family {
+        name: "blend-vane-on-a-crown",
+        version: 1,
+        count: 4,
+        draw: posts::vane_on_a_crown,
+    },
+    Family {
         name: "blend-square-hole-rim-in-a-ball",
         version: 1,
         count: 12,
@@ -9065,13 +9071,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c49c1296c9b52789" {
+        if got != "33b120446424df02" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c49c1296c9b52789");
+        assert_eq!(got, "33b120446424df02");
     }
 
     #[test]
