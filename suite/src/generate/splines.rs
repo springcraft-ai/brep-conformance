@@ -11,7 +11,7 @@
 
 use super::rolling::blend;
 use super::*;
-use crate::swept::{Section, Spine, Sweep, Truth, brent, integrate, newton};
+use crate::swept::{self, Section, Spine, Sweep, Truth, brent, integrate, newton};
 use std::f64::consts::SQRT_2;
 
 type P2 = [f64; 2];
@@ -1038,6 +1038,629 @@ pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+// ---------------------------------------------------------------------------------------------
+// fillets/across-a-repeated-knot
+
+fn sub3(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn mul3(a: Vec3, s: f64) -> Vec3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn dot3(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit3(a: Vec3) -> Vec3 {
+    mul3(a, 1.0 / dot3(a, a).sqrt())
+}
+
+/// The slab's side, 20 mm each way.
+const SIDE: f64 = 20.0;
+
+/// The cubic B-spline basis on the clamped `knots` at `u`, worked as the polynomials of knot span
+/// `span` (so a span's pieces run on smoothly past its ends), and their first two derivatives:
+/// the Cox–de Boor recursion with the derivative formula of L. Piegl and W. Tiller, *The NURBS
+/// Book*, 2nd ed., 1997, §2.3. `(first control point, [values, d/du, d²/du²])`.
+fn span_basis(knots: &[f64], span: usize, u: f64) -> (usize, [[f64; 4]; 3]) {
+    // Degree-k functions N_{span−k+i, k}, i = 0..=k, from the degree below.
+    let ratio = |a: f64, b: f64| if b > a { 1.0 / (b - a) } else { 0.0 };
+    let mut levels: Vec<Vec<f64>> = vec![vec![1.0]];
+    for k in 1..=3 {
+        let prev = &levels[k - 1];
+        let mut next = vec![0.0; k + 1];
+        for i in 0..=k {
+            let j = span + i - k;
+            // N_{j,k} = (u − t_j)/(t_{j+k} − t_j) N_{j,k−1} + (t_{j+k+1} − u)/(t_{j+k+1} − t_{j+1}) N_{j+1,k−1}.
+            let left = if i >= 1 { prev[i - 1] } else { 0.0 };
+            let right = if i < k { prev[i] } else { 0.0 };
+            next[i] = (u - knots[j]) * ratio(knots[j], knots[j + k]) * left
+                + (knots[j + k + 1] - u) * ratio(knots[j + 1], knots[j + k + 1]) * right;
+        }
+        levels.push(next);
+    }
+    // dN_{j,p} = p (N_{j,p−1}/(t_{j+p} − t_j) − N_{j+1,p−1}/(t_{j+p+1} − t_{j+1})), applied to
+    // the degree-2 functions for the first derivative, and to their derivatives for the second.
+    let deriv = |lower: &[f64], p: usize| {
+        let mut out = [0.0; 4];
+        for (i, o) in out.iter_mut().enumerate().take(p + 1) {
+            let j = span + i - p;
+            let left = if i >= 1 { lower[i - 1] } else { 0.0 };
+            let right = if i < p { lower[i] } else { 0.0 };
+            *o = p as f64
+                * (left * ratio(knots[j], knots[j + p])
+                    - right * ratio(knots[j + 1], knots[j + p + 1]));
+        }
+        out
+    };
+    let d1 = deriv(&levels[2], 3);
+    // The second derivative: the first derivative's formula on the degree-2 functions'
+    // derivatives, which are the degree-1 functions' differences.
+    let d_two = deriv(&levels[1], 2);
+    let d2 = deriv(&d_two[..3], 3);
+    let mut n = [0.0; 4];
+    n.copy_from_slice(&levels[3]);
+    (span - 3, [n, d1, d2])
+}
+
+/// A slab whose top curves both ways: clamped cubic along x on `knots`, a single cubic span along
+/// y. Its first two columns of heights are equal, and its last two, so the top is level along x
+/// at the side faces x = 0 and x = 20; and across y it rises from the front face and then curves
+/// down, so the top's section across the front edge is convex.
+#[derive(Clone, Debug)]
+struct KnotSlab {
+    knots: Vec<f64>,
+    heights: Vec<[f64; 4]>,
+}
+
+/// The heights' rise along y, the same in every column.
+const ACROSS: [f64; 4] = [5.0, 6.5, 7.0, 6.5];
+
+impl KnotSlab {
+    /// The slab with the interior knots `inner` along x, and column offsets along x that turn
+    /// both ways.
+    fn new(inner: &[f64]) -> KnotSlab {
+        let mut knots = vec![0.0; 4];
+        knots.extend_from_slice(inner);
+        knots.extend_from_slice(&[1.0; 4]);
+        let m = knots.len() - 4;
+        let wave = [1.0, -0.5, 0.6, -0.2];
+        let heights = (0..m)
+            .map(|i| {
+                // Equal first and last pairs of columns.
+                let w = if i < 2 || i + 2 >= m {
+                    0.0
+                } else {
+                    wave[(i - 2) % wave.len()]
+                };
+                ACROSS.map(|h| h + w)
+            })
+            .collect();
+        KnotSlab { knots, heights }
+    }
+
+    /// The same top with the knot `at` inserted along x: Boehm's insertion, as in L. Piegl and
+    /// W. Tiller, *The NURBS Book*, 2nd ed., 1997, §5.2, which leaves the surface as it was.
+    fn inserted(&self, at: f64) -> KnotSlab {
+        let t = &self.knots;
+        let k = self.span_of(at);
+        let mut heights = Vec::with_capacity(self.heights.len() + 1);
+        for i in 0..=self.heights.len() {
+            heights.push(if i + 3 <= k {
+                self.heights[i]
+            } else if i > k {
+                self.heights[i - 1]
+            } else {
+                let a = (at - t[i]) / (t[i + 3] - t[i]);
+                [0, 1, 2, 3].map(|j| a * self.heights[i][j] + (1.0 - a) * self.heights[i - 1][j])
+            });
+        }
+        let mut knots = t.clone();
+        knots.insert(k + 1, at);
+        KnotSlab { knots, heights }
+    }
+
+    fn primitive(&self) -> Primitive {
+        Primitive::Slab {
+            frame: Frame::at([0.0; 3]),
+            size: [SIDE, SIDE],
+            knots_u: self.knots.clone(),
+            knots_v: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            heights: self.heights.iter().map(|h| h.to_vec()).collect(),
+        }
+    }
+
+    /// The slab's volume: `400 Σ hᵢⱼ ∫Nᵢ ∫Bⱼ`, with `∫Nᵢ = (tᵢ₊₄ − tᵢ)/4` and `∫Bⱼ = 1/4`.
+    fn volume(&self) -> f64 {
+        SIDE * SIDE
+            * self
+                .heights
+                .iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    (self.knots[i + 4] - self.knots[i]) / 4.0 * h.iter().sum::<f64>() / 4.0
+                })
+                .sum::<f64>()
+    }
+
+    /// The knot span holding `u`, the last one for u = 1.
+    fn span_of(&self, u: f64) -> usize {
+        let m = self.knots.len() - 4;
+        (3..m).rev().find(|&k| self.knots[k] <= u).unwrap_or(3)
+    }
+
+    /// The top's height and its derivatives in x and y (`[f, fx, fy, fxx, fxy, fyy]`) at
+    /// `(x, y)`, on the polynomials of knot span `span`.
+    fn top_in(&self, span: usize, x: f64, y: f64) -> [f64; 6] {
+        let (u, v) = (x / SIDE, y / SIDE);
+        let (first, [n, nu, nuu]) = span_basis(&self.knots, span, u);
+        let w = 1.0 - v;
+        let b = [w * w * w, 3.0 * v * w * w, 3.0 * v * v * w, v * v * v];
+        let bv = [
+            -3.0 * w * w,
+            3.0 * w * w - 6.0 * v * w,
+            6.0 * v * w - 3.0 * v * v,
+            3.0 * v * v,
+        ];
+        let bvv = [6.0 * w, 18.0 * v - 12.0, 6.0 - 18.0 * v, 6.0 * v];
+        let mut out = [0.0; 6];
+        for a in 0..4 {
+            for (c, h) in self.heights[first + a].iter().enumerate() {
+                out[0] += n[a] * b[c] * h;
+                out[1] += nu[a] * b[c] * h;
+                out[2] += n[a] * bv[c] * h;
+                out[3] += nuu[a] * b[c] * h;
+                out[4] += nu[a] * bv[c] * h;
+                out[5] += n[a] * bvv[c] * h;
+            }
+        }
+        let (s, s2) = (1.0 / SIDE, 1.0 / (SIDE * SIDE));
+        [
+            out[0],
+            out[1] * s,
+            out[2] * s,
+            out[3] * s2,
+            out[4] * s2,
+            out[5] * s2,
+        ]
+    }
+
+    /// The top at `(x, y)` on the span that holds it.
+    fn top(&self, x: f64, y: f64) -> [f64; 6] {
+        self.top_in(self.span_of((x / SIDE).clamp(0.0, 1.0)), x, y)
+    }
+
+    /// The top's upward unit normal at `(x, y)` on span `span`.
+    fn normal_in(&self, span: usize, x: f64, y: f64) -> Vec3 {
+        let f = self.top_in(span, x, y);
+        unit3([-f[1], -f[2], 1.0])
+    }
+
+    /// The distinct interior knots' x, and the spans between them: `(x0, x1, span)`.
+    fn pieces(&self) -> Vec<(f64, f64, usize)> {
+        let m = self.knots.len() - 4;
+        (3..m)
+            .filter(|&k| self.knots[k + 1] > self.knots[k])
+            .map(|k| (self.knots[k] * SIDE, self.knots[k + 1] * SIDE, k))
+            .collect()
+    }
+
+    /// The front top edge's point at `x`, on span `span`.
+    fn edge_in(&self, span: usize, x: f64) -> Vec3 {
+        [x, 0.0, self.top_in(span, x, 0.0)[0]]
+    }
+
+    /// The centre of the ball of radius `r` touching the front face y = 0 and the top at the
+    /// contact over `x`, on span `span`: `(centre, contact)`. The contact's y solves
+    /// `y + r f_y / √(1 + f_x² + f_y²) = r`, by Brent's method.
+    fn ball_in(&self, span: usize, x: f64, r: f64) -> (Vec3, Vec3) {
+        let at = |y: f64| {
+            let n = self.normal_in(span, x, y);
+            let s = [x, y, self.top_in(span, x, y)[0]];
+            (sub3(s, mul3(n, r)), s)
+        };
+        let y = brent(|y| at(y).0[1] - r, 0.0, 3.0 * r, 1e-15).expect("the ball touches the top");
+        at(y)
+    }
+
+    /// The point where a ray from `p` along unit `e` leaves the solid through the top, between
+    /// `lo` and `hi` along it, by Brent's method on the height over the top divided by the
+    /// distance (so that a ray from a point of the top finds the far crossing).
+    fn exit(&self, p: Vec3, e: Vec3, lo: f64, hi: f64) -> f64 {
+        let h = |t: f64| {
+            let q = add3(p, mul3(e, t));
+            (q[2] - self.top(q[0], q[1])[0]) / t
+        };
+        if h(lo) >= 0.0 {
+            // A ray from the edge along the top's tangent, within rounding: it leaves at once.
+            return lo;
+        }
+        brent(h, lo, hi, 1e-15).unwrap_or_else(|| panic!("the ray from {p:?} along {e:?} stays in"))
+    }
+
+    /// The x of the front top edge's point in the plane through `c` square to unit `t`, within
+    /// `2r` of `c` along x.
+    fn edge_in_plane(&self, c: Vec3, t: Vec3, r: f64) -> f64 {
+        brent(
+            |q| dot3(sub3(self.edge_in(self.span_of(q / SIDE), q), c), t),
+            c[0] - 2.0 * r,
+            c[0] + 2.0 * r,
+            1e-15,
+        )
+        .expect("the section plane meets the edge")
+    }
+
+    /// The round's section at the contact over `x` on `span`: the spine's point, the section's
+    /// area and its first moment about the centre, over the wedge from the front face's contact
+    /// to the top's, past the ball and inside the solid. In polar coordinates about the centre,
+    /// split where the ray passes the edge: before it the ray leaves through the front face, in
+    /// closed form; after it, through the top, by root-finding.
+    fn round_section(
+        &self,
+        span: usize,
+        x: f64,
+        r: f64,
+        tangent: Vec3,
+        panels: usize,
+    ) -> (f64, Vec3) {
+        let (c, s) = self.ball_in(span, x, r);
+        let t = unit3(tangent);
+        let a = [0.0, -1.0, 0.0];
+        let mut b = cross3(t, a);
+        let m = unit3(sub3(s, c));
+        if dot3(b, m) < 0.0 {
+            b = mul3(b, -1.0);
+        }
+        let angle = |v: Vec3| dot3(v, b).patan2(dot3(v, a));
+        let xe = self.edge_in_plane(c, t, r);
+        let e = sub3([xe, 0.0, self.top(xe, 0.0)[0]], c);
+        let (ae, am) = (angle(e), angle(m));
+        let dir = |al: f64| {
+            let (sn, cs) = al.psin_cos();
+            add3(mul3(a, cs), mul3(b, sn))
+        };
+        let reach = 2.0 * dot3(e, e).sqrt();
+        let terms = |al: f64, rho: f64| {
+            let d = dir(al);
+            let w = [0.5 * (rho * rho - r * r), (rho.powi(3) - r.powi(3)) / 3.0];
+            [w[0], w[1] * d[0], w[1] * d[1], w[1] * d[2]]
+        };
+        let front = |al: f64| terms(al, -r / dir(al)[1]);
+        let hit = |al: f64| self.exit(c, dir(al), 0.5 * r, reach);
+        let top = |al: f64| terms(al, hit(al));
+        let mut sum = gauss4(&front, 0.0, ae, panels);
+        let x_at = |al: f64| c[0] + hit(al) * dir(al)[0];
+        for (lo, hi) in self.knot_splits(x_at, ae, am) {
+            let part = gauss4(&top, lo, hi, panels);
+            for k in 0..4 {
+                sum[k] += part[k];
+            }
+        }
+        (sum[0], [sum[1], sum[2], sum[3]])
+    }
+
+    /// [lo, hi] cut where `x_at`, the x of the point a ray leaves through the top, crosses an
+    /// interior knot line, across which the top is less smooth: Brent's method on each sign
+    /// change, the ends taken a hair inside.
+    fn knot_splits(&self, x_at: impl Fn(f64) -> f64, lo: f64, hi: f64) -> Vec<(f64, f64)> {
+        let hair = 1e-6 * (hi - lo);
+        let (xl, xh) = (x_at(lo + hair), x_at(hi - hair));
+        let mut cuts: Vec<f64> = self
+            .pieces()
+            .iter()
+            .skip(1)
+            .map(|&(x0, _, _)| x0)
+            .filter(|&k| (xl - k) * (xh - k) < 0.0)
+            .filter_map(|k| brent(|a| x_at(a) - k, lo + hair, hi - hair, 1e-15))
+            .collect();
+        cuts.sort_by(f64::total_cmp);
+        let mut ends = vec![lo];
+        ends.extend(cuts);
+        ends.push(hi);
+        ends.windows(2).map(|w| (w[0], w[1])).collect()
+    }
+
+    /// The chamfer's contacts at the edge's point over `x` on span `span`, each `d` straight from
+    /// the edge in the plane square to it: down the front face, and on the top, by Newton's
+    /// method. `(edge, on the front, on the top)`.
+    fn chamfer_contacts(&self, span: usize, x: f64, d: [f64; 2]) -> (Vec3, Vec3, Vec3) {
+        let e = self.edge_in(span, x);
+        let fx = self.top_in(span, x, 0.0)[1];
+        let t = unit3([1.0, 0.0, fx]);
+        let p = add3(e, mul3(unit3([fx, 0.0, -1.0]), d[0]));
+        let on_top = |w: [f64; 2]| [w[0], w[1], self.top(w[0], w[1])[0]];
+        let q = newton(
+            |w| {
+                let v = sub3(on_top(w), e);
+                [dot3(v, t), dot3(v, v).sqrt() - d[1]]
+            },
+            [x, 0.95 * d[1]],
+            1e-13,
+        )
+        .expect("the chamfer's top contact is found");
+        (e, p, on_top(q))
+    }
+
+    /// The chamfer's section at the edge's point over `x`: its area and first moment about the
+    /// edge, in polar coordinates about the edge from the front face's contact. Up to the top's
+    /// contact the ray meets the chord; past it, to the top's tangent at the edge, it leaves
+    /// through the top, which bulges past the chord.
+    fn chamfer_section(&self, span: usize, x: f64, d: [f64; 2], panels: usize) -> (f64, Vec3) {
+        let (e, p, q) = self.chamfer_contacts(span, x, d);
+        let f = self.top_in(span, x, 0.0);
+        let t = unit3([1.0, 0.0, f[1]]);
+        let a = unit3(sub3(p, e));
+        let b = cross3(t, a);
+        let b = if dot3(b, sub3(q, e)) < 0.0 {
+            mul3(b, -1.0)
+        } else {
+            b
+        };
+        let angle = |v: Vec3| dot3(v, b).patan2(dot3(v, a));
+        // The top's tangent at the edge, in the section plane, pointing into the top.
+        let n = unit3([-f[1], -f[2], 1.0]);
+        let mut tau = cross3(t, n);
+        if tau[1] < 0.0 {
+            tau = mul3(tau, -1.0);
+        }
+        let (aq, at) = (angle(sub3(q, e)), angle(tau));
+        assert!(aq < at, "the top bulges past the chord");
+        let dir = |al: f64| {
+            let (sn, cs) = al.psin_cos();
+            add3(mul3(a, cs), mul3(b, sn))
+        };
+        let (pp, qq) = (sub3(p, e), sub3(q, e));
+        let terms = |al: f64, rho: f64| {
+            let dd = dir(al);
+            let w = rho.powi(3) / 3.0;
+            [0.5 * rho * rho, w * dd[0], w * dd[1], w * dd[2]]
+        };
+        // The ray meets the chord p + s(q − p) where its cross product with the chord vanishes.
+        let chord = |al: f64| {
+            let dd = dir(al);
+            let k = sub3(qq, pp);
+            let along = |v: Vec3| [dot3(v, a), dot3(v, b)];
+            let (dd2, k2, p2) = (along(dd), along(k), along(pp));
+            terms(al, cross2(p2, k2) / cross2(dd2, k2))
+        };
+        let far = 2.0 * d[0].max(d[1]);
+        let hit = |al: f64| self.exit(e, dir(al), 1e-7, far);
+        let top = |al: f64| terms(al, hit(al));
+        let mut sum = gauss4(&chord, 0.0, aq, panels);
+        let x_at = |al: f64| e[0] + hit(al) * dir(al)[0];
+        for (lo, hi) in self.knot_splits(x_at, aq, at) {
+            let part = gauss4(&top, lo, hi, panels);
+            for k in 0..4 {
+                sum[k] += part[k];
+            }
+        }
+        (sum[0], [sum[1], sum[2], sum[3]])
+    }
+
+    /// The round's spine at the contact over `x` on `span`, and its first two derivatives in x,
+    /// by five-point central differences on the span's own polynomials (which run on smoothly
+    /// past the span's ends).
+    fn round_spine(&self, span: usize, x: f64, r: f64) -> [Vec3; 3] {
+        let h = 1e-3;
+        let c = |k: f64| self.ball_in(span, x + k * h, r).0;
+        let (m2, m1, z, p1, p2) = (c(-2.0), c(-1.0), c(0.0), c(1.0), c(2.0));
+        let d1 = mul3(
+            add3(sub3(mul3(p1, 8.0), mul3(m1, 8.0)), sub3(m2, p2)),
+            1.0 / (12.0 * h),
+        );
+        let d2 = mul3(
+            add3(
+                add3(mul3(add3(p1, m1), 16.0), mul3(z, -30.0)),
+                mul3(add3(p2, m2), -1.0),
+            ),
+            1.0 / (12.0 * h * h),
+        );
+        [z, d1, d2]
+    }
+
+    /// The volume `cut` takes along the whole front top edge, by the tube formula along the
+    /// ball's centre curve (or, for a chamfer, the edge), each knot span by itself: there the top
+    /// is C¹ only, and the curve's curvature jumps where the contact crosses the knot line.
+    /// Eight-point Gauss–Legendre on `panels` panels along each span and round each section.
+    fn blend_volume(&self, cut: Cut, panels: usize) -> f64 {
+        self.pieces()
+            .into_iter()
+            .map(|(x0, x1, span)| {
+                let g = |x: f64| {
+                    let (d1, d2, (area, moment)) = match cut {
+                        Cut::Round(r) => {
+                            let [_, d1, d2] = self.round_spine(span, x, r);
+                            (d1, d2, self.round_section(span, x, r, d1, panels))
+                        }
+                        Cut::Chamfer(a, b) => {
+                            let f = self.top_in(span, x, 0.0);
+                            (
+                                [1.0, 0.0, f[1]],
+                                [0.0, 0.0, f[3]],
+                                self.chamfer_section(span, x, [a, b], panels),
+                            )
+                        }
+                    };
+                    let speed = dot3(d1, d1).sqrt();
+                    area * speed - dot3(moment, d2) / speed
+                };
+                // Where the section's far end crosses a knot line its area bends: split there.
+                let far = |x: f64| match cut {
+                    Cut::Round(r) => {
+                        let [c, d1, _] = self.round_spine(span, x, r);
+                        self.edge_in_plane(c, unit3(d1), r)
+                    }
+                    Cut::Chamfer(a, b) => self.chamfer_contacts(span, x, [a, b]).2[0],
+                };
+                let (f0, f1) = (far(x0), far(x1));
+                let mut ends = vec![x0];
+                for k in self.pieces().iter().skip(1).map(|p| p.0) {
+                    if (f0 - k) * (f1 - k) < 0.0
+                        && let Some(x) = brent(|x| far(x) - k, x0, x1, 1e-15)
+                    {
+                        ends.push(x);
+                    }
+                }
+                ends.push(x1);
+                ends.sort_by(f64::total_cmp);
+                ends.windows(2)
+                    .map(|w| swept::gauss(&g, w[0], w[1], panels))
+                    .sum::<f64>()
+            })
+            .sum()
+    }
+
+    /// The blend as sweeps, one a knot span.
+    fn sweeps(&self, cut: Cut) -> Vec<Sweep> {
+        self.pieces()
+            .into_iter()
+            .map(|(x0, x1, span)| match cut {
+                Cut::Round(r) => {
+                    let far = 1.05
+                        * (0..=16)
+                            .map(|k| {
+                                let x = x0 + (x1 - x0) * k as f64 / 16.0;
+                                let c = self.ball_in(span, x, r).0;
+                                let e = self.edge_in(span, c[0]);
+                                dot3(sub3(e, c), sub3(e, c)).sqrt()
+                            })
+                            .fold(r, f64::max);
+                    Sweep {
+                        spine: Spine::sample(
+                            |x| {
+                                let [c, d1, _] = self.round_spine(span, x, r);
+                                let s = self.ball_in(span, x, r).1;
+                                (c, d1, [[0.0, -1.0, 0.0], unit3(sub3(s, c))])
+                            },
+                            x0,
+                            x1,
+                            128,
+                            false,
+                        ),
+                        section: Section::Round {
+                            radius: r,
+                            reach: far,
+                        },
+                        fill: false,
+                    }
+                }
+                Cut::Chamfer(d1, d2) => Sweep {
+                    spine: Spine::sample(
+                        |x| {
+                            let (e, p, q) = self.chamfer_contacts(span, x, [d1, d2]);
+                            let f = self.top_in(span, x, 0.0);
+                            (e, [1.0, 0.0, f[1]], [sub3(p, e), sub3(q, e)])
+                        },
+                        x0,
+                        x1,
+                        128,
+                        false,
+                    ),
+                    section: Section::Chord {
+                        reach: 1.05 * d1.max(d2),
+                    },
+                    fill: false,
+                },
+            })
+            .collect()
+    }
+}
+
+/// `∫ f` over [a, b] for a four-valued `f`, by eight-point Gauss–Legendre on `panels` equal
+/// panels.
+fn gauss4(f: &dyn Fn(f64) -> [f64; 4], a: f64, b: f64, panels: usize) -> [f64; 4] {
+    let mut sum = [0.0; 4];
+    let h = (b - a) / panels as f64;
+    for i in 0..panels {
+        let m = a + h * (i as f64 + 0.5);
+        for (x, w) in GAUSS8 {
+            for t in [m - 0.5 * h * x, m + 0.5 * h * x] {
+                let v = f(t);
+                for k in 0..4 {
+                    sum[k] += 0.5 * h * w * v[k];
+                }
+            }
+        }
+    }
+    sum
+}
+
+/// Eight-point Gauss–Legendre nodes on [−1, 1] about the middle, and their weights; the other
+/// four are their mirror images.
+const GAUSS8: [(f64, f64); 4] = [
+    (0.183_434_642_495_649_8, 0.362_683_783_378_362),
+    (0.525_532_409_916_329, 0.313_706_645_877_887_3),
+    (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+    (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
+];
+
+/// The slab of `across-a-repeated-knot`: knots along x at 0.5 twice (0), at 0.25, 0.5 and 0.75
+/// (1), or at 0.5 with knots inserted a hair (10⁻⁴) in from each end (2).
+fn knot_slab(kind: u64) -> KnotSlab {
+    match kind {
+        0 => KnotSlab::new(&[0.5, 0.5]),
+        1 => KnotSlab::new(&[0.25, 0.5, 0.75]),
+        _ => KnotSlab::new(&[0.5]).inserted(1e-4).inserted(1.0 - 1e-4),
+    }
+}
+
+/// A slab 20 × 20 whose top curves both ways, its knots along x at 0.5 twice (so the top is only
+/// C¹ across x = 10), or at 0.25, 0.5 and 0.75 once each, or at 0.5 with knots inserted a hair
+/// (10⁻⁴) in from each end. Its front top edge rounded 1 or chamfered 1 along its whole length, named across the
+/// knot line or anywhere. The top is level along x at the side faces, so the blend's section
+/// there lies in the side face and the blend runs the edge's length exactly. The volume by the
+/// tube formula along the ball's centre curve (or the edge), its section in polar coordinates
+/// about the centre (or the edge), each knot span by itself. Judged by the truth.
+pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
+    let slab = knot_slab(r.next_u64() % 3);
+    let fillet = r.next_u64().is_multiple_of(2);
+    let cut = if fillet {
+        Cut::Round(1.0)
+    } else {
+        Cut::Chamfer(1.0, 1.0)
+    };
+    let taken = slab.blend_volume(cut, 4);
+    let x = if r.next_u64().is_multiple_of(2) {
+        10.0
+    } else {
+        r.range(2.0, 18.0)
+    };
+    let base: Shape = slab.primitive().into();
+    let act = if fillet { Act::Fillet } else { Act::Chamfer };
+    let exact = Exact {
+        result_volume: Some(slab.volume() - taken),
+        chain: Some(vec![Step::Act(blend(
+            act,
+            vec![[x, 0.0, slab.top(x, 0.0)[0]]],
+            1.0,
+            vec![],
+        ))]),
+        truth: Some(Truth {
+            base: base.clone(),
+            sweeps: slab.sweeps(cut),
+            cut: vec![],
+            join: vec![],
+        }),
+        variant: Some("fillets/across-a-repeated-knot"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1281,5 +1904,139 @@ mod tests {
         let want = beans.lens_perimeter() * r * r * (1.0 - FRAC_PI_4)
             + TAU * r.powi(3) * (5.0 / 6.0 - FRAC_PI_4);
         assert!((sum - want).abs() < 0.03 * want, "{want} against {sum}");
+    }
+    #[test]
+    fn the_knot_slabs_top_is_the_protocols() {
+        for inner in [
+            &[0.5, 0.5][..],
+            &[0.25, 0.5, 0.75],
+            &[1e-4, 0.5, 1.0 - 1e-4],
+        ] {
+            let slab = KnotSlab::new(inner);
+            let prim = slab.primitive();
+            let field = prim.height_field().unwrap();
+            for k in 0..53 {
+                let (x, y) = (
+                    20.0 * (k as f64 + 0.4) / 53.0,
+                    20.0 * ((k * 7) % 53) as f64 / 53.0,
+                );
+                let (f, fu, fv) = field.eval(x / SIDE, y / SIDE);
+                let ours = slab.top(x, y);
+                assert!((ours[0] - f).abs() < 1e-12, "{x} {y}");
+                assert!((ours[1] - fu / SIDE).abs() < 1e-12);
+                assert!((ours[2] - fv / SIDE).abs() < 1e-12);
+                // Second derivatives against differences of the first, on one span.
+                let span = slab.span_of(x / SIDE);
+                let h = 1e-5;
+                let (up, down) = (slab.top_in(span, x + h, y), slab.top_in(span, x - h, y));
+                assert!((ours[3] - (up[1] - down[1]) / (2.0 * h)).abs() < 1e-7);
+                assert!((ours[4] - (up[2] - down[2]) / (2.0 * h)).abs() < 1e-7);
+                let (up, down) = (slab.top_in(span, x, y + h), slab.top_in(span, x, y - h));
+                assert!((ours[5] - (up[2] - down[2]) / (2.0 * h)).abs() < 1e-7);
+            }
+            // The volume against the protocol's own quadrature of the height field.
+            let v = SIDE * SIDE * field.integrate(|f, _, _, _, _| f);
+            assert!(
+                (slab.volume() - v).abs() < 1e-9,
+                "{} against {v}",
+                slab.volume()
+            );
+            // Level along x at the side faces.
+            for y in [0.0, 1.0, 2.0] {
+                assert!(slab.top(0.0, y)[1].abs() < 1e-12 && slab.top(20.0, y)[1].abs() < 1e-12);
+            }
+        }
+        // C¹ only across a doubled knot: the second derivative jumps there.
+        let slab = KnotSlab::new(&[0.5, 0.5]);
+        let (l, r) = (slab.top_in(3, 10.0, 0.0), slab.top_in(5, 10.0, 0.0));
+        assert!((l[1] - r[1]).abs() < 1e-12 && (l[3] - r[3]).abs() > 1e-3);
+    }
+
+    #[test]
+    fn the_knot_slabs_truth_takes_its_sections() {
+        // The truth's slice x = const on a fine grid, against the section square to the spine,
+        // where the spine runs nearly along x.
+        let slab = knot_slab(0);
+        let base: Shape = slab.primitive().into();
+        for cut in [
+            Cut::Round(1.0),
+            Cut::Chamfer(1.0, 1.0),
+            Cut::Chamfer(1.0, 0.5),
+        ] {
+            let sweeps = slab.sweeps(cut);
+            for x in [0.3, 5.3, 15.0] {
+                let top = slab.top(x, 0.0)[0];
+                let n = 200;
+                let (dy, dz) = (1.6 / n as f64, 2.0 / n as f64);
+                let mut sum = 0.0;
+                for j in 0..n {
+                    for k in 0..n {
+                        let p = [x, dy * (j as f64 + 0.5), top - 1.6 + dz * (k as f64 + 0.5)];
+                        if crate::oracle::contains(&base, p) && sweeps.iter().any(|w| w.holds(p)) {
+                            sum += dy * dz;
+                        }
+                    }
+                }
+                let span = slab.span_of(x / SIDE);
+                let area = match cut {
+                    Cut::Round(r) => {
+                        let [_, d1, _] = slab.round_spine(span, x, r);
+                        slab.round_section(span, x, r, d1, 4).0
+                    }
+                    Cut::Chamfer(a, b) => slab.chamfer_section(span, x, [a, b], 4).0,
+                };
+                assert!(
+                    (sum - area).abs() < 0.01 * area,
+                    "{cut:?} {x}: {area} against {sum}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_knot_slabs_volumes_have_converged() {
+        // Four times the panels along the edge and round each section move a chamfer's volume
+        // by no more than rounding, and a round's by no more than its spine's differences
+        // (five-point, step 10⁻³) leave in its curvature.
+        for kind in 0..3 {
+            let slab = knot_slab(kind);
+            for (cut, tol) in [(Cut::Round(1.0), 1e-8), (Cut::Chamfer(1.0, 1.0), 1e-11)] {
+                let coarse = slab.blend_volume(cut, 4);
+                let fine = slab.blend_volume(cut, 16);
+                assert!(
+                    (coarse - fine).abs() < tol,
+                    "{cut:?}: {coarse} against {fine}"
+                );
+            }
+        }
+        // Inserting knots leaves the top, and so the blend, as it was.
+        let (plain, hair) = (KnotSlab::new(&[0.5]), knot_slab(2));
+        for x in [0.0, 1e-3, 3.0, 19.9999] {
+            assert!((plain.top(x, 0.7)[0] - hair.top(x, 0.7)[0]).abs() < 1e-12);
+        }
+        let (a, b) = (
+            plain.blend_volume(Cut::Round(1.0), 4),
+            hair.blend_volume(Cut::Round(1.0), 4),
+        );
+        assert!((a - b).abs() < 1e-8, "{a} against {b}");
+    }
+
+    #[test]
+    fn the_knot_slabs_ball_touches_both_faces() {
+        let slab = KnotSlab::new(&[0.25, 0.5, 0.75]);
+        for k in 0..11 {
+            let x = 2.0 * k as f64;
+            let span = slab.span_of((x / SIDE).min(0.999_999));
+            let (c, s) = slab.ball_in(span, x, 1.0);
+            assert!((c[1] - 1.0).abs() < 1e-12);
+            let v = sub3(c, s);
+            assert!((dot3(v, v).sqrt() - 1.0).abs() < 1e-12);
+            let n = slab.normal_in(span, s[0], s[1]);
+            assert!((dot3(v, n) + 1.0).abs() < 1e-12);
+            // The section's integrals have converged: a finer rule agrees.
+            let [_, d1, _] = slab.round_spine(span, x, 1.0);
+            let (a, m) = slab.round_section(span, x, 1.0, d1, 4);
+            assert!(a > 0.0 && dot3(m, m) > 0.0);
+        }
     }
 }
