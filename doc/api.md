@@ -705,15 +705,16 @@ point of `s` less a box of `2·radius` about each convex edge near the vertex, a
 and a box of `2·radius` about each concave one.
 
 Where a face the ball touches ends within the ball's reach, as at the rim of a hole through a wall,
-the ball rides the edge where the face ends, touching that edge, whichever side of the solid the
-ball is on, if the ball can touch it from that side: a ball outside `s` rides a convex edge, and a
-ball inside `s` a concave one. Where it cannot, as where a convex rim meets the convex edge of a
-narrowing face, the face just ends under the ball, and the fillet ends there as at a vertex with one
-named edge. Where a chain turns from convex to concave, the fillet narrows to nothing where the
-faces meet flush and carries on as the other kind. Where the convexity changes at a vertex instead,
-the chain stops there, and each fillet ends as at a vertex with one named edge. That rule decides
-only where a fillet ends: along its run, wherever a face the ball touches ends within the ball's
-reach, the ball rides the edge where it ends, as at a rim, if it can touch that edge. Where a chain
+the ball rides the edge where the face ends, touching that edge, on either side of the solid,
+provided it can touch the edge from that side: a ball outside `s` rides a convex edge, and a ball
+inside `s` a concave one. Where it cannot, as where a convex rim meets the convex edge of a
+narrowing face, the ball does not ride: the fillet runs straight on along its edge to the edge's
+end, and is cut there by the faces it meets, as at a vertex with one named edge. Where a chain turns
+from convex to concave, the fillet narrows to nothing where the faces meet flush and carries on as
+the other kind. Where the convexity changes at a vertex instead, the chain stops there, and each
+fillet ends as at a vertex with one named edge. That rule decides only where a fillet ends: along
+its run, wherever a face the ball touches ends within the ball's reach, the ball rides the edge
+where it ends, as at a rim, if it can touch that edge, and otherwise runs straight on. Where a chain
 turns more tightly than the ball can follow, the fillet is the envelope of the balls whose centres
 follow the path of centres with its self-crossing cut away; the ball pivots where that path turns
 sharply, leaving part of a sphere.
