@@ -3518,6 +3518,237 @@ pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// The signed distance from a loop's curve, positive inside it: the nearest of 640 samples
+/// refined by Newton's method.
+struct SignedDistance<'a> {
+    lp: &'a Loop,
+    samples: Vec<(f64, P2)>,
+}
+
+impl<'a> SignedDistance<'a> {
+    fn new(lp: &'a Loop) -> SignedDistance<'a> {
+        let n = 640;
+        let samples = (0..n)
+            .map(|i| {
+                let t = lp.n() * i as f64 / n as f64;
+                (t, lp.point(t))
+            })
+            .collect();
+        SignedDistance { lp, samples }
+    }
+
+    fn at(&self, p: P2) -> f64 {
+        let seed = self
+            .samples
+            .iter()
+            .min_by(|a, b| len2(sub2(a.1, p)).total_cmp(&len2(sub2(b.1, p))))
+            .expect("samples")
+            .0;
+        let mut u = seed;
+        for _ in 0..50 {
+            let [w, d, dd] = self.lp.at(u);
+            let v = sub2(p, w);
+            let step = dot2(v, d) / (dot2(v, dd) - dot2(d, d));
+            u -= step;
+            if step.abs() < 1e-15 {
+                break;
+            }
+        }
+        let v = sub2(p, self.lp.point(u));
+        len2(v) * dot2(v, self.lp.inward(u)).signum()
+    }
+}
+
+impl Beans {
+    /// One wall's top edge round the lens chamfered unevenly, `d[0]` down the wall and `d[1]`
+    /// across the top, on the pocket's rim (`pocket`) or the boss's. The cut runs on along the
+    /// wall's spline past each tip and is cut there by the other wall: in plan it takes the strip
+    /// `d[1]` wide beside the wall (out of the lens for the pocket, into it for the boss) where it
+    /// lies inside the other bean, the depth there `d[0](1 − δ/d[1])` at `δ` from the wall. The
+    /// wall's parameter range the strip covers, run on past each tip as far as the strip meets
+    /// the other bean, and along each ray square to the wall the part inside the other bean:
+    /// `(t0, t1, side, lp, other)`.
+    fn uneven(&self, along_a: bool, pocket: bool) -> (f64, f64, f64, &Loop, &Loop) {
+        let [(a0, a1), (b0, b1)] = self.lens_arcs();
+        let (lp, other, t0, t1) = if along_a {
+            (&self.a, &self.b, a0, a1)
+        } else {
+            (&self.b, &self.a, b0, b1)
+        };
+        (
+            t0 - 0.3,
+            t1 + 0.3,
+            if pocket { -1.0 } else { 1.0 },
+            lp,
+            other,
+        )
+    }
+
+    /// Along the ray from the wall at `t` into the strip, the part of [0, `width`] inside the
+    /// other bean, as `(lo, hi)`, empty where `lo ≥ hi`: at most one crossing within it, found by
+    /// Brent's method.
+    fn inside_other(lp: &Loop, sd: &SignedDistance, side: f64, t: f64, width: f64) -> (f64, f64) {
+        let (p, n) = (lp.point(t), lp.inward(t));
+        let f = |d: f64| sd.at([p[0] + side * d * n[0], p[1] + side * d * n[1]]);
+        let (f0, f1) = (f(0.0), f(width));
+        match (f0 >= 0.0, f1 >= 0.0) {
+            (true, true) => (0.0, width),
+            (false, false) => (width, width),
+            (true, false) => (0.0, brent(f, 0.0, width, 1e-15).expect("a crossing")),
+            (false, true) => (brent(f, 0.0, width, 1e-15).expect("a crossing"), width),
+        }
+    }
+
+    /// The volume the uneven chamfer takes: `∫ |W′| ∫ h(δ)(1 − σκδ) dδ dt` over the strip's
+    /// part inside the other bean, the inner integral in closed form ([`run_depth`]), the outer
+    /// by Gauss–Legendre on `panels` panels between the knots and the places where the strip's
+    /// far side crosses the other wall, where its part inside bends.
+    fn uneven_volume(&self, along_a: bool, pocket: bool, d: [f64; 2], panels: usize) -> f64 {
+        let (t0, t1, side, lp, other) = self.uneven(along_a, pocket);
+        let sd = SignedDistance::new(other);
+        let scale = d[0] / d[1];
+        let g = |t: f64| {
+            let (lo, hi) = Beans::inside_other(lp, &sd, side, t, d[1]);
+            if lo >= hi {
+                return 0.0;
+            }
+            let kappa = side * lp.curvature(t);
+            let cut = Cut::Chamfer(d[1], d[1]);
+            len2(lp.at(t)[1]) * scale * (run_depth(cut, kappa, hi) - run_depth(cut, kappa, lo))
+        };
+        let far = |t: f64| {
+            let (p, n) = (lp.point(t), lp.inward(t));
+            sd.at([p[0] + side * d[1] * n[0], p[1] + side * d[1] * n[1]])
+        };
+        let near = |t: f64| sd.at(lp.point(t));
+        let mut ends = vec![t0, t1];
+        let steps = 512;
+        let h = (t1 - t0) / steps as f64;
+        for i in 0..steps {
+            let (x, y) = (t0 + h * i as f64, t0 + h * (i + 1) as f64);
+            for f in [&far as &dyn Fn(f64) -> f64, &near] {
+                if (f(x) >= 0.0) != (f(y) >= 0.0) {
+                    ends.push(brent(f, x, y, 1e-15).expect("a crossing"));
+                }
+            }
+        }
+        let mut k = t0.floor() + 1.0;
+        while k < t1 {
+            ends.push(k);
+            k += 1.0;
+        }
+        ends.sort_by(f64::total_cmp);
+        ends.windows(2)
+            .map(|w| swept::gauss(&g, w[0], w[1], panels))
+            .sum()
+    }
+
+    /// The uneven chamfer as a sweep along the wall's top edge, its section the triangle down
+    /// the wall and across the top, run on past the tips; for the pocket, the points outside
+    /// both beans, which it does not take, are joined back.
+    fn uneven_sweep(&self, along_a: bool, pocket: bool, d: [f64; 2]) -> Sweep {
+        let (t0, t1, side, lp, _) = self.uneven(along_a, pocket);
+        let top = if pocket { 0.0 } else { BOSS_TOP };
+        Sweep {
+            spine: Spine::sample(
+                |t| {
+                    let [p, dp, _] = lp.at(t);
+                    let n = lp.inward(t);
+                    (
+                        [p[0], p[1], top],
+                        [dp[0], dp[1], 0.0],
+                        [
+                            [0.0, 0.0, -d[0]],
+                            [side * d[1] * n[0], side * d[1] * n[1], 0.0],
+                        ],
+                    )
+                },
+                t0,
+                t1,
+                512,
+                false,
+            ),
+            section: Section::Ruled,
+            fill: false,
+        }
+    }
+}
+
+/// `spline-walls-at-a-sharp-corner` with `chamfer_two`: one wall's top edge round the lens, on
+/// the pocket's rim or the boss's, chamfered 1 along the named face and 0.5 along the other. The
+/// edge ends at the tips, where the cut runs on and is cut by the other wall.
+pub(super) fn spline_walls_chamfer_two(r: &mut Rng) -> Drawn {
+    let beans = Beans::new();
+    let pocket = r.next_u64().is_multiple_of(2);
+    let along_a = r.next_u64().is_multiple_of(2);
+    let wall_first = r.next_u64().is_multiple_of(2);
+    let d = if wall_first { [1.0, 0.5] } else { [0.5, 1.0] };
+    let [(a0, a1), (b0, b1)] = beans.lens_arcs();
+    let (lp, t0, t1) = if along_a {
+        (&beans.a, a0, a1)
+    } else {
+        (&beans.b, b0, b1)
+    };
+    let top = if pocket { 0.0 } else { BOSS_TOP };
+    let block = 26.0 * 20.0 * 8.0;
+    let (base, volume, join) = if pocket {
+        let lens = Shape::bool(
+            Op::Intersection,
+            Beans::prism(&beans.a, -4.0, 5.0),
+            Beans::prism(&beans.b, -4.0, 5.0),
+        );
+        let either = Shape::bool(
+            Op::Union,
+            Beans::prism(&beans.a, -9.0, 10.0),
+            Beans::prism(&beans.b, -9.0, 10.0),
+        );
+        (
+            Shape::bool(Op::Difference, pocket_block(), lens),
+            block - 4.0 * beans.lens_area(),
+            vec![Shape::bool(Op::Difference, pocket_block(), either)],
+        )
+    } else {
+        let lens = Shape::bool(
+            Op::Intersection,
+            Beans::prism(&beans.a, -1.0, BOSS_TOP + 1.0),
+            Beans::prism(&beans.b, -1.0, BOSS_TOP + 1.0),
+        );
+        (
+            Shape::bool(Op::Union, pocket_block(), lens),
+            block + BOSS_TOP * beans.lens_area(),
+            vec![],
+        )
+    };
+    let volume = volume - beans.uneven_volume(along_a, pocket, d, 4);
+    let edge = lp.point(t0 + (t1 - t0) * r.range(0.3, 0.7));
+    let face = if wall_first {
+        let q = lp.point(t0 + (t1 - t0) * r.range(0.3, 0.7));
+        [q[0], q[1], top - 2.0]
+    } else if pocket {
+        [-6.0, -8.0, 0.0]
+    } else {
+        [5.0, 0.0, BOSS_TOP]
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(
+            Act::ChamferTwo,
+            vec![[edge[0], edge[1], top], face],
+            1.0,
+            vec![0.5],
+        ))]),
+        truth: Some(Truth {
+            base: base.clone(),
+            sweeps: vec![beans.uneven_sweep(along_a, pocket, d)],
+            cut: vec![],
+            join,
+        }),
+        variant: Some("fillets/spline-walls-at-a-sharp-corner"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4387,6 +4618,110 @@ mod tests {
                     (sum - want).abs() < 0.03 * want,
                     "{cap:?} {cut:?}: {want} against {sum}"
                 );
+            }
+        }
+    }
+    #[test]
+    fn the_uneven_lens_chamfers_strip_crosses_the_other_wall_once() {
+        // Along every ray across the strip, the other bean's signed distance changes sign at most
+        // once, as the volume assumes.
+        let beans = Beans::new();
+        for along_a in [true, false] {
+            for pocket in [true, false] {
+                let (t0, t1, side, lp, other) = beans.uneven(along_a, pocket);
+                let sd = SignedDistance::new(other);
+                for i in 0..=200 {
+                    let t = t0 + (t1 - t0) * i as f64 / 200.0;
+                    let (p, n) = (lp.point(t), lp.inward(t));
+                    let signs: Vec<bool> = (0..=32)
+                        .map(|k| {
+                            let d = k as f64 / 32.0;
+                            sd.at([p[0] + side * d * n[0], p[1] + side * d * n[1]]) >= 0.0
+                        })
+                        .collect();
+                    let changes = signs.windows(2).filter(|w| w[0] != w[1]).count();
+                    assert!(changes <= 1, "{t}: {signs:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_uneven_lens_chamfers_truth_takes_what_its_volume_says() {
+        let beans = Beans::new();
+        for pocket in [true, false] {
+            for d in [[1.0, 0.5], [0.5, 1.0]] {
+                let along_a = d[0] > d[1];
+                let block = pocket_block();
+                let lens_low = Shape::bool(
+                    Op::Intersection,
+                    Beans::prism(&beans.a, -4.0, 5.0),
+                    Beans::prism(&beans.b, -4.0, 5.0),
+                );
+                let lens_high = Shape::bool(
+                    Op::Intersection,
+                    Beans::prism(&beans.a, -1.0, BOSS_TOP + 1.0),
+                    Beans::prism(&beans.b, -1.0, BOSS_TOP + 1.0),
+                );
+                let either = Shape::bool(
+                    Op::Union,
+                    Beans::prism(&beans.a, -9.0, 10.0),
+                    Beans::prism(&beans.b, -9.0, 10.0),
+                );
+                let (base, join, top) = if pocket {
+                    (
+                        Shape::bool(Op::Difference, block.clone(), lens_low),
+                        vec![Shape::bool(Op::Difference, block.clone(), either)],
+                        0.0,
+                    )
+                } else {
+                    (
+                        Shape::bool(Op::Union, block.clone(), lens_high),
+                        vec![],
+                        BOSS_TOP,
+                    )
+                };
+                let truth = Truth {
+                    base: base.clone(),
+                    sweeps: vec![beans.uneven_sweep(along_a, pocket, d)],
+                    cut: vec![],
+                    join,
+                };
+                let want = beans.uneven_volume(along_a, pocket, d, 4);
+                // Midpoints over the strip in its own coordinates, along the wall, across it
+                // and down, each weighted by the area the offset sweeps. (A grid over the whole
+                // lens, 380 × 280 × 20, agrees as well, but takes minutes.)
+                let (t0, t1, side, lp, _) = beans.uneven(along_a, pocket);
+                // Counts across and down that put no midpoint on the cut itself.
+                let n = [600, 13, 11];
+                let h = [
+                    (t1 - t0) / n[0] as f64,
+                    d[1] / n[1] as f64,
+                    d[0] / n[2] as f64,
+                ];
+                let mut sum = 0.0;
+                for i in 0..n[0] {
+                    let t = t0 + h[0] * (i as f64 + 0.5);
+                    let (w, nn) = (lp.point(t), lp.inward(t));
+                    let (speed, kappa) = (len2(lp.at(t)[1]), lp.curvature(t));
+                    for j in 0..n[1] {
+                        let dd = h[1] * (j as f64 + 0.5);
+                        for k in 0..n[2] {
+                            let z = top - h[2] * (k as f64 + 0.5);
+                            let p = [w[0] + side * dd * nn[0], w[1] + side * dd * nn[1], z];
+                            if crate::oracle::contains(&base, p) && !truth.contains(p) {
+                                sum += speed * (1.0 - side * kappa * dd) * h[0] * h[1] * h[2];
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    (sum - want).abs() < 0.03 * want,
+                    "{pocket} {d:?}: {want} against {sum}"
+                );
+                // Converged: four times the panels agree to rounding.
+                let fine = beans.uneven_volume(along_a, pocket, d, 16);
+                assert!((fine - want).abs() < 1e-11 * want, "{want} against {fine}");
             }
         }
     }
