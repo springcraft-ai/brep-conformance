@@ -8,6 +8,7 @@ use crate::model::{Frame, Op, PathSeg, Primitive, Rigid, Shape, Side, Spline, Ve
 use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
+mod asked;
 mod blends;
 mod chains;
 mod conics;
@@ -2416,6 +2417,36 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 12,
         draw: conics::tangent_to_axis,
+    },
+    Family {
+        name: "sections-in-a-face",
+        version: 1,
+        count: 9,
+        draw: asked::section_in_face,
+    },
+    Family {
+        name: "sections-near-a-crest",
+        version: 1,
+        count: 4,
+        draw: asked::section_near_crest,
+    },
+    Family {
+        name: "closest-past-apex",
+        version: 1,
+        count: 4,
+        draw: asked::closest_past_apex,
+    },
+    Family {
+        name: "clearances",
+        version: 1,
+        count: 12,
+        draw: asked::clearances,
+    },
+    Family {
+        name: "clear-inside-the-box",
+        version: 1,
+        count: 10,
+        draw: asked::clear_inside_the_box,
     },
 ];
 
@@ -8150,13 +8181,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c9456a13eb3f273d" {
+        if got != "c2f2c13db89ef45d" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c9456a13eb3f273d");
+        assert_eq!(got, "c2f2c13db89ef45d");
     }
 
     #[test]
