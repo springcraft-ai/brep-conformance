@@ -498,6 +498,21 @@ pub(super) fn elliptic_chamfer_past_the_curvature(r: &mut Rng) -> FeatureDraw {
     )
 }
 
+/// How a plate's area changes when the edge where it meets a wall on a closed outline of length
+/// `len` is blended by `size`, the material outside the outline (a hole's rim, a boss's foot):
+/// the plate's face loses the strip outside the outline, `s·L + π·s²` (Steiner), and the wall
+/// `s·L`; a round adds its quarter arc `πs/2` times the length of the curve its centroid runs
+/// on, `s(1 − 2/π)` outside the outline, and a chamfer its slant `√2·s` times its middle line's,
+/// `s/2` outside (Pappus, with the whole turn 2π).
+fn outside_change(fillet: bool, size: f64, len: f64) -> f64 {
+    let strip = -(size * len + PI * size * size) - size * len;
+    if fillet {
+        strip + FRAC_PI_2 * size * (len + TAU * size * (1.0 - 2.0 / PI))
+    } else {
+        strip + SQRT_2 * size * (len + PI * size)
+    }
+}
+
 /// The concave and the hole versions: an elliptic boss on a plate, its foot rounded or chamfered
 /// (the blend fills, `A·L + 2π·M`), and an elliptic hole through a plate, its top rim rounded or
 /// chamfered, a countersink (the blend takes `A·L + 2π·M`). Seen from the material the outline
@@ -514,6 +529,8 @@ pub(super) fn elliptic_foot_and_hole(r: &mut Rng) -> Drawn {
     let act = if fillet { Act::Fillet } else { Act::Chamfer };
     let t = r.range(0.0, TAU);
     let (p, ..) = e.at(t);
+    let change = outside_change(fillet, size, len);
+    let plate_a = 8.0 * span * span + 16.0 * span * -low;
     let (base, volume, truth, at) = if hole {
         let well = elliptic_prism(e, low - 1.0, 1.0 - low + 1.0);
         let base = Shape::bool(Op::Difference, plate, well);
@@ -528,7 +545,8 @@ pub(super) fn elliptic_foot_and_hole(r: &mut Rng) -> Drawn {
             -1.0,
             base.clone(),
         );
-        (base, v, truth, [p[0], p[1], 0.0])
+        let area = plate_a - TAU * e.a * e.b + len * -low + change;
+        (base, (v, area), truth, [p[0], p[1], 0.0])
     } else {
         let h = 6.0;
         let boss = elliptic_prism(e, 0.0, h);
@@ -544,10 +562,12 @@ pub(super) fn elliptic_foot_and_hole(r: &mut Rng) -> Drawn {
             -1.0,
             base.clone(),
         );
-        (base, v, truth, [p[0], p[1], 0.0])
+        let area = plate_a + len * h + change;
+        (base, (v, area), truth, [p[0], p[1], 0.0])
     };
     let exact = Exact {
-        result_volume: Some(volume),
+        result_volume: Some(volume.0),
+        result_area: Some(volume.1),
         chain: Some(vec![Step::Act(blend(act, vec![at], size, vec![]))]),
         truth: Some(truth),
         variant: Some("fillets/elliptic-and-spline-rims"),
@@ -1065,5 +1085,20 @@ mod tests {
                 "{changed} {bound}"
             );
         }
+    }
+
+    /// A round hole's rim rounded: the annulus and the wall lost, the quarter torus
+    /// `2πs((R + s)π/2 − s)` gained; chamfered, the cone's band `π(2R + s)·√2·s` gained.
+    #[test]
+    fn a_round_holes_rim_changes_its_area_as_the_torus_and_cone_do() {
+        let (rad, s) = (5.0, 1.2);
+        let lost = PI * ((rad + s).ppowi(2) - rad * rad) + TAU * rad * s;
+        let torus = TAU * s * ((rad + s) * FRAC_PI_2 - s);
+        let got = outside_change(true, s, TAU * rad);
+        assert!((got - (torus - lost)).abs() < 1e-12, "{got}");
+        // The cone from radius R at depth s to R + s on the face: π(r₁ + r₂)·slant.
+        let cone = PI * (2.0 * rad + s) * SQRT_2 * s;
+        let got = outside_change(false, s, TAU * rad);
+        assert!((got - (cone - lost)).abs() < 1e-12, "{got}");
     }
 }
