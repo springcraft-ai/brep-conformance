@@ -776,10 +776,18 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
                "a": c.a.to_json(), "b": c.b.to_json(), "feature": f.to_json(),
                "checks": checks, "ops": ops})
     };
-    let Shape::Prim(base) = &c.a else {
-        return header(Outcome::Crash, ops, vec![]);
+    // A chain's steps before its last, the sound act, make the solid it acts on.
+    let before = match &c.exact.chain {
+        Some(steps) => &steps[..steps.len().saturating_sub(1)],
+        None => &[],
     };
-    if lacks(k).iter().any(|u| u == f.act.word()) {
+    let unsupported = lacks(k);
+    if unsupported.iter().any(|u| u == f.act.word())
+        || step_words(before)
+            .iter()
+            .any(|w| unsupported.iter().any(|u| u == w))
+        || (c.exact.chain.is_some() && !makes_all(&unsupported, &c.a))
+    {
         return header(Outcome::Unsupported, ops, vec![]);
     }
     let mut checks: Vec<Value> = Vec::new();
@@ -788,7 +796,10 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
     };
     let t = Instant::now();
     let made = attempt(|| {
-        let a = construct(k, base)?;
+        let mut a = build(k, &c.a)?;
+        for st in before {
+            a = apply_step(k, &a, st)?;
+        }
         act(k, &a, f)
     });
     let ms = t.elapsed().as_secs_f64() * 1e3;
@@ -811,7 +822,11 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
                     "area": m.area}),
     );
     check("Q1", true, String::new());
-    let vb = volume_bound(base.area() + m.area, base.volume());
+    // A base that is no primitive has no closed-form area: the result's stands in for it.
+    let vb = match &c.a {
+        Shape::Prim(base) => volume_bound(base.area() + m.area, base.volume()),
+        _ => volume_bound(2.0 * m.area, sound.most),
+    };
     // Q2: its own checker finds the result valid.
     check("Q2", valid(&m.issues), m.issues.join("; "));
     // Q3: the result has the pieces, tunnels and voids it must.
@@ -2132,6 +2147,9 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
     c: &Case,
     steps: &[crate::generate::Step],
 ) -> Value {
+    if let (Some(sound), Some(crate::generate::Step::Act(f))) = (&c.exact.sound, steps.last()) {
+        return run_sound(k, c, f, sound);
+    }
     let unsupported = lacks(k);
     if step_words(steps)
         .iter()
