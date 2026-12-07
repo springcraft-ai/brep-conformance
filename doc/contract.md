@@ -315,10 +315,16 @@ as its row in the table above says:
   passes only when it refuses the input. The fault is in the shape itself (such as a profile that
   crosses itself), in one number (such as a radius below zero), or in a point that names no edge or
   face. Every such input lies clear of its limit: an input within `10·ε` of a limit is scored as
-  [api.md](api.md#refusals) says, and either answer passes.
+  [api.md](api.md#refusals) says, and either answer passes. The suite draws an input it must refuse
+  `100·ε` or more past its limit. An input it draws nearer than that, on either side, is a case at
+  the limit. There a refusal as `invalid` or `failed` passes, and B18 notes it. A solid is judged as
+  built: by the case's closed forms, where the definition says what it gives at the limit, and
+  otherwise by B1 alone.
 - **B19, Betti numbers.** The suite asks for the Betti numbers where the case knows them. It knows
   them from a primitive's kind, a drilled plate's holes, a solid inside a box, two solids apart, the
-  union of two solids that touch (one piece), and a bore flush to a face (a tunnel).
+  union of two solids that touch (one piece), and a bore flush to a face (a tunnel). Where a solid
+  pinches to a point or touches itself along a line, the numbers of its closed set and of its
+  interior both pass: a horn torus has no tunnel or one.
 - **B20, repeatability.** `a ∩ b` is asked for twice in one worker, and the volumes and areas are
   compared bit for bit.
 - **B21, section area.** `a ∩ b` is cut by the plane through the middle of its sample box that is

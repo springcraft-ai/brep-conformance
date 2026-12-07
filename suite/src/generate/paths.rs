@@ -233,16 +233,18 @@ pub fn test_path(c: &Case) -> &'static str {
         // Refusals of the blends and edits they belong to.
         "invalid-acts" => match act(c) {
             Some(Act::Fillet) => "fillets/rejects-radius-too-big-for-its-faces",
-            Some(Act::Chamfer) => "chamfers/rejects-distance-too-big-for-its-faces",
-            _ => "modify/rejects-shell-as-thick-as-the-part",
+            Some(Act::Chamfer) => "chamfers/distance-running-off-its-faces",
+            _ => "modify/rejects-shell-thicker-than-the-part",
         },
         "invalid-new-acts" => match (act(c), kind(&c.a)) {
-            (Some(Act::ChamferTwo), _) => "chamfers/rejects-two-distance-cut-deeper-than-a-face",
+            (Some(Act::ChamferTwo), _) => "chamfers/two-distance-cut-running-off-a-face",
             (Some(Act::FilletVariable), _) => {
                 "fillets/rejects-variable-radius-ball-that-cannot-fit"
             }
             (Some(Act::FilletRadii), _) => "fillets/rejects-one-of-several-radii-too-big",
-            (Some(Act::ChamferDistances), _) => "chamfers/rejects-one-of-several-distances-too-big",
+            (Some(Act::ChamferDistances), _) => {
+                "chamfers/one-of-several-distances-running-off-its-faces"
+            }
             (_, "box") => "modify/rejects-face-pushed-through-the-part",
             _ => "modify/rejects-step-raised-past-the-one-above",
         },

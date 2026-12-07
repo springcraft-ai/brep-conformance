@@ -92,6 +92,21 @@ pub struct Exact {
     /// A feature case's named edges share no vertex and their blends do not reach each other, so
     /// blending them one call at a time, or in another order, gives the one call's solid.
     pub separate: bool,
+    /// The input lies within `10·ε` of a limit, where the kernel may build or refuse: a refusal
+    /// passes, and a build is judged as this says. It is no part of the case's id.
+    pub at_limit: Option<AtLimit>,
+    /// `a` pinches to a point or touches itself along a line: the Betti numbers of its interior,
+    /// which B19 accepts as well as `betti_a`, those of the closed set.
+    pub betti_a_interior: Option<[u64; 3]>,
+}
+
+/// How a case at a limit judges a kernel that builds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtLimit {
+    /// By the case's closed forms, which say what the definition gives at the limit.
+    Formed,
+    /// As a valid solid only (B1): the definition says nothing of the result there.
+    Valid,
 }
 
 /// One step of a chain, applied to the solid so far.
@@ -771,7 +786,7 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
     },
     Family {
         name: "invalid-calls",
-        version: 2,
+        version: 3,
         count: 8,
         draw: invalid_call,
     },
@@ -876,31 +891,31 @@ pub const STEP_FAMILIES: &[Family] = &[
 pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     FeatureFamily {
         name: "invalid-acts",
-        version: 3,
+        version: 4,
         count: 18,
         draw: invalid_act,
     },
     FeatureFamily {
         name: "invalid-new-acts",
-        version: 2,
+        version: 3,
         count: 30,
         draw: invalid_new_act,
     },
     FeatureFamily {
         name: "fillet-over-limit",
-        version: 1,
+        version: 2,
         count: 16,
         draw: hard::fillet_over_limit,
     },
     FeatureFamily {
         name: "invalid-blend-sizes",
-        version: 1,
+        version: 2,
         count: 12,
         draw: invalid_blend_size,
     },
     FeatureFamily {
         name: "shell-past-its-limit",
-        version: 1,
+        version: 2,
         count: 8,
         draw: limits::shell_past,
     },
@@ -912,19 +927,19 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "draft-past-its-limit",
-        version: 1,
+        version: 2,
         count: 8,
         draw: limits::draft_past,
     },
     FeatureFamily {
         name: "blend-on-a-self-touching-edge",
-        version: 1,
+        version: 2,
         count: 8,
         draw: limits::touching_past,
     },
     FeatureFamily {
         name: "variable-fillet-on-a-closed-chain",
-        version: 1,
+        version: 2,
         count: 6,
         draw: limits::variable_on_a_closed_chain,
     },
@@ -954,6 +969,12 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 1,
         count: 8,
         draw: limits::draft_inside,
+    },
+    FeatureFamily {
+        name: "equal-variable-fillet-on-a-closed-chain",
+        version: 1,
+        count: 6,
+        draw: limits::equal_on_a_closed_chain,
     },
     FeatureFamily {
         name: "blend-beside-a-self-touching-edge",
@@ -1287,7 +1308,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-limits",
-        version: 1,
+        version: 2,
         count: 20,
         draw: hard::fillet_limit,
     },
@@ -1839,13 +1860,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "horn-tori",
-        version: 1,
+        version: 2,
         count: 8,
         draw: |r| pair(limits::horn_torus(r)),
     },
     Family {
         name: "touching-curved-profiles",
-        version: 1,
+        version: 2,
         count: 12,
         draw: |r| pair(limits::touching_curved(r)),
     },
@@ -2508,30 +2529,34 @@ pub fn cases(seed: u64) -> Vec<Case> {
         }
     }
     {
-        // A matrix a hair off a similarity, alternately within what `transform` allows and past
-        // it: built, or refused.
+        // A matrix a hair off a similarity, alternately within what `transform` takes for one,
+        // built as a similarity, and further off, where a kernel may refuse it or map it as
+        // `affine` does.
         let name = "transform-limits";
         let mut rng = Rng::new(seed ^ fnv(name));
         for i in 0..limits::TRANSFORM_LIMITS {
             let a = any_primitive(&mut rng);
             let motion = rng.motion();
-            let (matrix, refuse) = limits::transform_limit(&mut rng, &motion, i);
+            let (matrix, past) = limits::transform_limit(&mut rng, &motion, i);
             let nums: Vec<String> = matrix
                 .iter()
                 .flatten()
                 .map(|v| format!("{v:.15e}"))
                 .collect();
-            let key = format!("{name}@1|{}|{}|{refuse}", a.key(), nums.join(","));
+            let key = format!("{name}@2|{}|{}|{past}", a.key(), nums.join(","));
             out.push(Case {
                 id: format!("{name}-{:016x}", fnv(&rounded_floats(&key))),
                 family: name,
                 test: "",
                 a: a.into(),
                 b: axis_box([0.0; 3], [1.0; 3]).into(),
-                exact: Exact::default(),
+                exact: Exact {
+                    at_limit: past.then_some(AtLimit::Formed),
+                    ..Default::default()
+                },
                 motion,
                 feature: None,
-                refuse,
+                refuse: false,
                 step: false,
                 matrix: Some(matrix),
                 nist: None,
@@ -2575,6 +2600,8 @@ pub fn cases(seed: u64) -> Vec<Case> {
         let mut rng = Rng::new(seed ^ fnv(f.name));
         for _ in 0..f.count {
             let (base, feature, want, exact) = (f.draw)(&mut rng);
+            // A case at a limit may be refused or built, whichever list it is drawn from.
+            let refuse = refuse && exact.at_limit.is_none();
             let motion = rng.motion();
             let nums: Vec<String> = feature
                 .points
@@ -7843,8 +7870,9 @@ fn invalid_construction(r: &mut Rng) -> Drawn {
     )
 }
 
-/// An act the solid does not allow: a fillet or chamfer too big for the faces it must fit on, a
-/// shell as thick as the part.
+/// An act the solid does not allow: a fillet too big for the faces it must fit on, or a shell
+/// thicker than the part. Or a chamfer too big for its faces, which a kernel may refuse, or cut as
+/// if the faces ran on: the box less the half-space past the plane through its two lines.
 fn invalid_act(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let base = axis_box([0.0; 3], w);
@@ -7869,12 +7897,52 @@ fn invalid_act(r: &mut Rng) -> FeatureDraw {
         radii: Vec::new(),
         matrix: None,
     };
+    if act == Act::Chamfer {
+        // A cut that runs off its faces may be refused, or cut as if the faces ran on.
+        let d = size;
+        let want = cut_corner(w, [w[0], w[1] - d], [w[0] - d, w[1]]);
+        let exact = Exact {
+            at_limit: Some(AtLimit::Formed),
+            ..Default::default()
+        };
+        return (base, feature, want.into(), exact);
+    }
     (base.clone(), feature, base.into(), Exact::default())
 }
 
-/// An act of the newer functions the solid does not allow: a two-distance chamfer deeper than its
-/// face, a variable fillet whose ball cannot fit, one radius or distance of several too big, a face
-/// pushed in through the whole part, or a step's lower top pushed up past the upper.
+/// The box `[0, w]` with its upright edge at `(w₀, w₁)` cut off by the upright plane through the
+/// points `p` and `q` of the floor's plane, as a prism: the floor clipped to the side of the line
+/// away from that corner, wherever the line meets the floor's outline. That is a chamfer of the
+/// edge run on past its faces, whose lines lie on the planes of the two faces at `p` and `q`.
+fn cut_corner(w: Vec3, p: [f64; 2], q: [f64; 2]) -> Primitive {
+    let side = |x: [f64; 2]| (q[1] - p[1]) * (x[0] - p[0]) - (q[0] - p[0]) * (x[1] - p[1]);
+    let corner = side([w[0], w[1]]).signum();
+    // Positive on the side kept.
+    let keep = |x: [f64; 2]| -corner * side(x);
+    let floor = [[0.0, 0.0], [w[0], 0.0], [w[0], w[1]], [0.0, w[1]]];
+    let mut pts = Vec::new();
+    for i in 0..4 {
+        let (a, b) = (floor[i], floor[(i + 1) % 4]);
+        let (fa, fb) = (keep(a), keep(b));
+        if fa >= 0.0 {
+            pts.push(a);
+        }
+        if (fa > 0.0 && fb < 0.0) || (fa < 0.0 && fb > 0.0) {
+            let t = fa / (fa - fb);
+            pts.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+        }
+    }
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: polygon(&pts),
+        height: w[2],
+    }
+}
+
+/// An act of the newer functions the solid does not allow: a variable fillet whose ball cannot
+/// fit, one radius of several too big, a face pushed in through the whole part, or a step's lower
+/// top pushed up past the upper. Or a chamfer that runs off its face, a two-distance one or one of
+/// several distances, which a kernel may refuse or cut as if the face ran on.
 fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let small = w.iter().copied().fold(f64::INFINITY, f64::min);
@@ -7893,15 +7961,17 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
         radii,
         matrix: None,
     };
+    let mut exact = Exact::default();
+    let mut want: Option<Shape> = None;
     let (base, feature) = match r.next_u64() % 6 {
         0 => {
+            // `d1` runs along the face x = w₀, which is w₁ wide: off it by a tenth to four fifths
+            // of that. The cut may be refused, or cut as if the face ran on.
             let face = [w[0], w[1] / 2.0, w[2] / 2.0];
-            let f = feature(
-                Act::ChamferTwo,
-                vec![edge, face],
-                small * r.range(1.1, 1.8),
-                vec![small * 0.3],
-            );
+            let (d1, d2) = (w[1] * r.range(1.1, 1.8), small * 0.3);
+            let f = feature(Act::ChamferTwo, vec![edge, face], d1, vec![d2]);
+            want = Some(cut_corner(w, [w[0], w[1] - d1], [w[0] - d2, w[1]]).into());
+            exact.at_limit = Some(AtLimit::Formed);
             (base, f)
         }
         1 => {
@@ -7937,6 +8007,10 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
                 small * 0.2,
                 sizes,
             );
+            // A cut off its faces may be refused, or cut as if they ran on; where it then meets
+            // the other two at the corner the definitions say nothing, so a build is held to
+            // being a valid solid only.
+            exact.at_limit = Some(AtLimit::Valid);
             (base, f)
         }
         4 => {
@@ -7979,17 +8053,18 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
             (step, f)
         }
     };
-    (base.clone(), feature, base.into(), Exact::default())
+    let want = want.unwrap_or_else(|| base.clone().into());
+    (base, feature, want, exact)
 }
 
 /// A call to a newer function with an input it does not allow: a loft whose heights do not rise,
-/// so its sections reach the kernel out of order. A placement that is not rigid is left out: the
+/// one falling by 0.1 to 1 below the one before it, so its sections reach the kernel out of order. A placement that is not rigid is left out: the
 /// adapter, not the kernel, turns the suite's matrix into a motion.
 fn invalid_call(r: &mut Rng) -> Drawn {
     let (drawn_a, drawn_b, mut exact) = smooth_loft(r);
     if let Some(l) = exact.loft.as_mut() {
         let k = 1 + (r.next_u64() % (l.heights.len() as u64 - 1)) as usize;
-        l.heights[k] = l.heights[k - 1] - r.range(0.0, 1.0);
+        l.heights[k] = l.heights[k - 1] - r.range(0.1, 1.0);
         l.outline.clear();
     }
     (drawn_a, drawn_b, exact)
@@ -8062,26 +8137,33 @@ fn invalid_size(r: &mut Rng) -> Drawn {
     (a.into(), axis_box([0.0; 3], [1.0; 3]).into(), exact)
 }
 
-/// A fillet or a chamfer of a box's edge by a size that is not positive: a ball of no radius
-/// rounds nothing, and a cut of no distance cuts nothing.
+/// A fillet or a chamfer of a box's edge by a size below zero, refused, or of zero, the limit: a
+/// ball of no radius rounds nothing, and a cut of no distance cuts nothing, so a kernel may refuse
+/// it, or build the box with the edge left sharp.
 fn invalid_blend_size(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let base = axis_box([0.0; 3], w);
-    let (act, test) = if r.next_u64().is_multiple_of(2) {
-        (Act::Fillet, "fillets/rejects-radius-of-zero-or-less")
-    } else {
-        (Act::Chamfer, "chamfers/rejects-distance-of-zero-or-less")
+    let fillet = r.next_u64().is_multiple_of(2);
+    let size = no_size(r);
+    // Zero is the limit: a blend of no size may be refused, or leave the edge sharp.
+    let zero = size == 0.0;
+    let test = match (fillet, zero) {
+        (true, true) => "fillets/radius-of-zero",
+        (true, false) => "fillets/rejects-radius-below-zero",
+        (false, true) => "chamfers/distance-of-zero",
+        (false, false) => "chamfers/rejects-distance-below-zero",
     };
     let feature = Feature {
-        act,
+        act: if fillet { Act::Fillet } else { Act::Chamfer },
         points: vec![[w[0], w[1], w[2] / 2.0]],
-        size: no_size(r),
+        size,
         pull: None,
         radii: Vec::new(),
         matrix: None,
     };
     let exact = Exact {
         variant: Some(test),
+        at_limit: zero.then_some(AtLimit::Formed),
         ..Default::default()
     };
     (base.clone(), feature, base.into(), exact)
@@ -8184,13 +8266,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "b32846141ea7e89e" {
+        if got != "be93db156005188c" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "b32846141ea7e89e");
+        assert_eq!(got, "be93db156005188c");
     }
 
     #[test]
@@ -8254,6 +8336,48 @@ mod tests {
                 assert_eq!(p.contains(x), q.contains(x), "seed {seed} at {x:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_chamfer_run_off_its_faces_is_the_box_cut_by_the_plane_through_its_two_lines() {
+        let mut rng = Rng::new(23);
+        let mut seen = [0usize; 2];
+        for _ in 0..200 {
+            for (_, f, want, e) in [invalid_act(&mut rng), invalid_new_act(&mut rng)] {
+                let (d1, d2) = match f.act {
+                    Act::Chamfer => (f.size, f.size),
+                    Act::ChamferTwo => (f.size, f.radii[0]),
+                    _ => continue,
+                };
+                assert_eq!(e.at_limit, Some(AtLimit::Formed));
+                // The edge's point is (w₀, w₁, w₂/2). A two-distance cut runs off the face
+                // x = w₀, w₁ wide; an even one off the narrower face.
+                let w = [f.points[0][0], f.points[0][1], 2.0 * f.points[0][2]];
+                let face = if f.act == Act::Chamfer {
+                    w[0].min(w[1])
+                } else {
+                    w[1]
+                };
+                assert!(
+                    d1 > 1.1 * face * (1.0 - 1e-12),
+                    "{d1} along a face {face} wide"
+                );
+                seen[usize::from(f.act == Act::ChamferTwo)] += 1;
+                // Kept: the points whose distances back from the two faces' planes, over the
+                // distances along the other face, add to one or more.
+                let kept = |p: Vec3| (w[0] - p[0]) / d2 + (w[1] - p[1]) / d1;
+                for i in 0..2000 {
+                    let t = [i % 13, (i / 13) % 13, i / 169].map(|n| (n as f64 + 0.5) / 13.0);
+                    let p = [0, 1, 2].map(|k| t[k] * w[k]);
+                    let k = kept(p);
+                    if (k - 1.0).abs() < 1e-9 {
+                        continue;
+                    }
+                    assert_eq!(crate::oracle::contains(&want, p), k > 1.0, "{p:?}");
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
     }
 
     #[test]

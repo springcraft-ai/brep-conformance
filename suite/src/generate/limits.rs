@@ -1,6 +1,8 @@
 //! Refusal pairs: at each limit the functions set, a case just inside it, which must be built and
-//! is judged exactly, and one past it, which must be refused. Each pair shares a test, so a
-//! kernel that builds both, or refuses both, is seen to in one place.
+//! is judged exactly, and one past it by `100·ε` or more in the geometry, which must be refused.
+//! Each pair shares a test, so a kernel that builds both, or refuses both, is seen to in one
+//! place. An input within `100·ε` of its limit is drawn only as a case at the limit, where either
+//! answer passes and a build is judged as built.
 
 use super::*;
 use crate::portable::Portable;
@@ -51,12 +53,12 @@ pub(super) fn shell_inside(r: &mut Rng) -> FeatureDraw {
     (base, shell_at(w, t), want, exact)
 }
 
-/// The same box shelled past its limit by a millionth to a tenth: refused. A shell exactly at the
-/// limit, where the walls meet and leave no cavity, is not drawn: there a kernel may defend
-/// either answer.
+/// The same box shelled past its limit by a hundred-thousandth to a tenth of it, 2e-5 mm or more
+/// since the limit is 2 or more: refused. A shell exactly at the limit, where the walls meet and
+/// leave no cavity, is not drawn: there a kernel may defend either answer.
 pub(super) fn shell_past(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(4.0, 20.0), r.range(4.0, 20.0), r.range(2.0, 10.0)];
-    let past = decade(r, -6.0, -1.0);
+    let past = decade(r, -5.0, -1.0);
     let t = shell_limit(w) * (1.0 + past);
     let base = axis_box([0.0; 3], w);
     let exact = Exact {
@@ -155,12 +157,13 @@ pub(super) fn draft_inside(r: &mut Rng) -> FeatureDraw {
     (base, side_drafted(w, angle), want, exact)
 }
 
-/// The same side drafted past π/2 by a millionth to a tenth of it: refused. π/2 itself is not
-/// drawn: no float is π/2, and the nearest lies below it, so a kernel that builds there is
-/// within the limit as given.
+/// The same side drafted past π/2 by a hundred-thousandth to a tenth of it: refused. The side's
+/// top, 2 or more above the pivot, then leans past upright by 3e-5 mm or more. π/2 itself is not
+/// drawn: no float is π/2, and the nearest lies below it, so a kernel that builds there is within
+/// the limit as given.
 pub(super) fn draft_past(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 10.0), r.range(3.0, 10.0), r.range(2.0, 8.0)];
-    let past = decade(r, -6.0, -1.0);
+    let past = decade(r, -5.0, -1.0);
     let base = axis_box([0.0; 3], w);
     let exact = Exact {
         variant: Some(DRAFT),
@@ -238,7 +241,8 @@ pub(super) fn touching_inside(r: &mut Rng) -> FeatureDraw {
 }
 
 /// The same solid filleted or chamfered on the edge it touches itself along: four faces meet
-/// there, and no blend has an answer. Refused.
+/// there, and the definitions do not say which two a blend sits between. A kernel may refuse it,
+/// or build a valid solid, which is all a build is judged by.
 pub(super) fn touching_past(r: &mut Rng) -> FeatureDraw {
     let s = r.range(6.0, 10.0);
     let d = s * r.range(0.1, 0.25);
@@ -256,15 +260,18 @@ pub(super) fn touching_past(r: &mut Rng) -> FeatureDraw {
     };
     let exact = Exact {
         variant: Some(touching_test(act)),
+        at_limit: Some(AtLimit::Valid),
         ..Default::default()
     };
     let at = [s, s, s * r.range(0.3, 0.7)];
     (base.clone(), blend_of(act, at, d), base.into(), exact)
 }
 
-/// A variable fillet on a cylinder's rim, a closed chain with no end for `from` to name: the
-/// starting point named is another point of the rim. Refused.
-pub(super) fn variable_on_a_closed_chain(r: &mut Rng) -> FeatureDraw {
+const CLOSED_CHAIN: &str = "fillets/variable-radius-on-a-closed-chain";
+
+/// A cylinder of radius 3 to 8 and height 3 to 8, and two points of its top rim, a closed chain:
+/// the edge, and the point named as its start.
+fn rim_and_start(r: &mut Rng) -> (Primitive, f64, f64, [Vec3; 2]) {
     let (rad, h) = (r.range(3.0, 8.0), r.range(3.0, 8.0));
     let base = Primitive::Cylinder {
         frame: Frame::at([0.0; 3]),
@@ -273,19 +280,66 @@ pub(super) fn variable_on_a_closed_chain(r: &mut Rng) -> FeatureDraw {
     };
     let (a, b) = (r.range(0.0, TAU), r.range(0.0, TAU));
     let on_rim = |t: f64| [rad * t.pcos(), rad * t.psin(), h];
-    let f = Feature {
+    (base, rad, h, [on_rim(a), on_rim(b)])
+}
+
+fn variable_fillet(points: [Vec3; 2], r_from: f64, r_to: f64) -> Feature {
+    Feature {
         act: Act::FilletVariable,
-        points: vec![on_rim(a), on_rim(b)],
-        size: rad * r.range(0.05, 0.15),
+        points: points.to_vec(),
+        size: r_from,
         pull: None,
-        radii: vec![rad * r.range(0.15, 0.25)],
+        radii: vec![r_to],
         matrix: None,
+    }
+}
+
+/// A variable fillet on a cylinder's rim, a closed chain with no end for `from` to name, its radii
+/// unequal: `r_from` a twentieth to a sixth of the cylinder's radius, `r_to` 1.1 to 1.6 times it
+/// or that much less. A closed edge has no end for the radius to change between. Refused.
+pub(super) fn variable_on_a_closed_chain(r: &mut Rng) -> FeatureDraw {
+    let (base, rad, _, points) = rim_and_start(r);
+    let r_from = rad * r.range(0.05, 0.16);
+    let ratio = r.range(1.1, 1.6);
+    let r_to = if r.next_u64().is_multiple_of(2) {
+        r_from * ratio
+    } else {
+        r_from / ratio
     };
     let exact = Exact {
-        variant: Some("fillets/rejects-variable-radius-on-a-closed-chain"),
+        variant: Some(CLOSED_CHAIN),
         ..Default::default()
     };
-    (base.clone(), f, base.into(), exact)
+    (
+        base.clone(),
+        variable_fillet(points, r_from, r_to),
+        base.into(),
+        exact,
+    )
+}
+
+/// The same with both radii equal, a twentieth to a quarter of the cylinder's radius: `fillet`'s
+/// round of the rim at that radius, the cylinder's meridian with its top corner rounded and turned
+/// about the axis.
+pub(super) fn equal_on_a_closed_chain(r: &mut Rng) -> FeatureDraw {
+    let (base, rad, h, points) = rim_and_start(r);
+    let round = rad * r.range(0.05, 0.25);
+    let pts = [[0.0, 0.0], [rad, 0.0], [rad, h], [0.0, h]];
+    let want = Primitive::Revolve {
+        frame: Frame::at([0.0; 3]),
+        profile: blended(Act::Fillet, &pts, &[0.0, 0.0, round, 0.0]),
+        angle: TAU,
+    };
+    let exact = Exact {
+        variant: Some(CLOSED_CHAIN),
+        ..Default::default()
+    };
+    (
+        base,
+        variable_fillet(points, round, round),
+        want.into(),
+        exact,
+    )
 }
 
 const SLAB: &str = "constructions/slab-height-at-its-limit";
@@ -358,8 +412,10 @@ pub(super) fn slab_past(r: &mut Rng) -> Drawn {
 }
 
 /// A horn torus: a circle of radius `ρ` touching the axis, turned about it. `torus` asks for a
-/// ring wider than its tube, so this solid is made by `revolve`; it touches itself at the centre,
-/// and must be built. Pappus: 2π·ρ·πρ².
+/// ring wider than its tube, so this solid is made by `revolve`. It pinches to a point at its
+/// centre, where its profile meets the axis: a limit, where a kernel may refuse it, or build it
+/// and be held to Pappus, 2π·ρ·πρ². The closed set has no tunnel, and its interior, an open solid
+/// torus, has one; B19 takes either.
 pub(super) fn horn_torus(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let rho = r.range(1.5, 5.0);
     let a = Primitive::Revolve {
@@ -371,10 +427,16 @@ pub(super) fn horn_torus(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     };
     let centre = a.frame().origin;
     let b = crossing(r, [0, 1, 2].map(|k| centre[k] + rho * 0.5), 2.0 * rho);
-    (a, b, Exact::default())
+    let exact = Exact {
+        at_limit: Some(AtLimit::Formed),
+        betti_a_interior: Some([1, 1, 0]),
+        ..Default::default()
+    };
+    (a, b, exact)
 }
 
 const CROSSING: &str = "constructions/rejects-self-crossing-curved-profile";
+const TOUCHING_PROFILE: &str = "constructions/curved-profile-touching-itself";
 
 /// A loop of lines and arcs, or of conic arcs or a spline, that crosses itself or another loop,
 /// scaled by 1 to 4 and extruded or turned about an axis it stays clear of. Each crossing is set
@@ -542,12 +604,15 @@ fn shifted(p: &Profile, d: [f64; 2]) -> Profile {
 /// - a 10 × 2 slot, lines running on into the tangent half circles at its ends, area 20 + π,
 ///   turned by 0.37 rad.
 ///
-/// Each scaled by a quarter to one, extruded, or turned about an axis it stays clear of: one solid
-/// touching itself along a line or round a circle. `B0` holds it to the closed forms by area and
-/// Pappus.
+/// Each scaled by a quarter to one, extruded, or turned about an axis it stays clear of. `B0` holds
+/// it to the closed forms by area and Pappus. The square's hole touches its outline, the limit
+/// between loops apart and loops that cross: that solid touches itself along a line or round a
+/// circle, and a kernel may refuse it or build it. Built and extruded, it has the tunnel of its
+/// closed set, or none, as its interior has; B19 takes either.
 pub(super) fn touching_curved(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let k = r.range(0.25, 1.0);
-    let profile = if r.next_u64().is_multiple_of(2) {
+    let touches = r.next_u64().is_multiple_of(2);
+    let profile = if touches {
         let mut p = polygon(&[
             [0.0, 0.0],
             [24.0 * k, 0.0],
@@ -602,8 +667,11 @@ pub(super) fn touching_curved(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     };
     let size = 6.0 * k;
     let b = crossing(r, centre, size);
+    let extruded = matches!(a, Primitive::Extrude { .. });
     let exact = Exact {
-        variant: Some(CROSSING),
+        variant: Some(TOUCHING_PROFILE),
+        at_limit: touches.then_some(AtLimit::Formed),
+        betti_a_interior: (touches && extruded).then_some([1, 0, 0]),
         ..Default::default()
     };
     (a, b, exact)
@@ -621,13 +689,14 @@ fn near_similarity(m: &Rigid, factor: f64, e: f64) -> [[f64; 4]; 3] {
 /// How many transform cases sit at the limit `transform` sets.
 pub const TRANSFORM_LIMITS: usize = 16;
 
-/// A matrix off a similarity by 5e-10 to 2e-9 in one row, within the 1e-8 that `transform` allows
-/// (built: the volume within its bound of factor³ times the solid's), or off it by 1e-7 to 1e-5,
-/// further than it allows (refused). Alternately, from the first.
+/// A matrix off a similarity by 5e-10 to 2e-9 in one row, within the 1e-8 that `transform` takes
+/// for one (built: the volume within its bound of factor³ times the solid's), or off it by 1e-7 to
+/// 1e-5, further than that, where a kernel may refuse it or map the solid by it as `affine` does
+/// (`true`). Alternately, from the first.
 pub(super) fn transform_limit(r: &mut Rng, motion: &Rigid, i: usize) -> ([[f64; 4]; 3], bool) {
     let factor = r.range(0.5, 2.0);
-    let refuse = i % 2 == 1;
-    let e = if refuse {
+    let past = i % 2 == 1;
+    let e = if past {
         decade(r, -7.0, -5.0)
     } else {
         r.range(5e-10, 2e-9)
@@ -637,7 +706,7 @@ pub(super) fn transform_limit(r: &mut Rng, motion: &Rigid, i: usize) -> ([[f64; 
     } else {
         -e
     };
-    (near_similarity(motion, factor, e), refuse)
+    (near_similarity(motion, factor, e), past)
 }
 
 #[cfg(test)]
@@ -660,8 +729,13 @@ mod tests {
     #[test]
     fn each_built_case_at_a_limit_meets_its_closed_form_by_the_suites_own_sample() {
         let mut rng = Rng::new(7);
-        let draws: [fn(&mut Rng) -> FeatureDraw; 4] =
-            [shell_inside, move_inside, draft_inside, touching_inside];
+        let draws: [fn(&mut Rng) -> FeatureDraw; 5] = [
+            shell_inside,
+            move_inside,
+            draft_inside,
+            touching_inside,
+            equal_on_a_closed_chain,
+        ];
         for draw in draws {
             for _ in 0..6 {
                 let (_, _, want, exact) = draw(&mut rng);
@@ -872,5 +946,54 @@ mod tests {
         };
         let rho = profile.bounds().1[0] / 2.0;
         assert!((a.volume() - 2.0 * PI * PI * rho.powi(3)).abs() < 1e-9 * a.volume());
+    }
+
+    #[test]
+    fn every_refused_draw_lies_a_hundred_epsilon_or_more_past_its_limit() {
+        let margin = 100.0 * crate::run::TOLERANCE;
+        let mut rng = Rng::new(13);
+        for _ in 0..400 {
+            // The shell's thickness past where its walls, or its floor and opening, meet.
+            let (_, f, _, e) = shell_past(&mut rng);
+            let w = [2.0 * f.points[0][0], 2.0 * f.points[0][1], f.points[0][2]];
+            assert!(f.size - shell_limit(w) >= margin, "{f:?}");
+            assert!(e.at_limit.is_none());
+            // The drafted side's top, leaning past upright about the floor.
+            let (_, f, _, _) = draft_past(&mut rng);
+            let height = 2.0 * f.points[0][2];
+            assert!((f.size - FRAC_PI_2) * height >= margin, "{f:?}");
+            // The variable fillet's radii, a tenth or more apart.
+            let (_, f, _, _) = variable_on_a_closed_chain(&mut rng);
+            let (a, b) = (f.size, f.radii[0]);
+            assert!(a.max(b) >= 1.1 * a.min(b) * (1.0 - 1e-12), "{a} and {b}");
+        }
+    }
+
+    #[test]
+    fn the_cases_at_a_limit_are_those_drawn_within_its_margin() {
+        let mut rng = Rng::new(17);
+        let mut seen = [0usize; 2];
+        for _ in 0..100 {
+            let (_, _, _, e) = touching_past(&mut rng);
+            assert_eq!(e.at_limit, Some(AtLimit::Valid));
+            let (_, _, e) = horn_torus(&mut rng);
+            assert_eq!(e.at_limit, Some(AtLimit::Formed));
+            assert_eq!(e.betti_a_interior, Some([1, 1, 0]));
+            let (a, _, e) = touching_curved(&mut rng);
+            let (Primitive::Extrude { profile, .. } | Primitive::Revolve { profile, .. }) = &a
+            else {
+                panic!("an extrusion or a revolution");
+            };
+            let touches = profile.loops.len() == 2;
+            assert_eq!(e.at_limit.is_some(), touches);
+            seen[usize::from(touches)] += 1;
+        }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+        // Past the limit `transform` sets, the matrix is at a limit, never refused outright.
+        for i in 0..8 {
+            let motion = rng.motion();
+            let (_, past) = transform_limit(&mut rng, &motion, i);
+            assert_eq!(past, i % 2 == 1);
+        }
     }
 }

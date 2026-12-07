@@ -12,7 +12,7 @@ pub use brep_protocol::{Kernel, Kind, Measure, Op, Refusal, Remote, TimedOut};
 use std::collections::BTreeMap;
 
 use crate::generate::{
-    Act, Assembly, Case, Clash, Feature, LoftThrough, Many, Mirror, Normals, Sound,
+    Act, Assembly, AtLimit, Case, Clash, Feature, LoftThrough, Many, Mirror, Normals, Sound,
 };
 use crate::model::{Primitive, Shape, Vec3};
 use crate::{mass, oracle};
@@ -694,6 +694,19 @@ fn betti_same(got: [u64; 3], want: [u64; 3]) -> bool {
     ok
 }
 
+/// Whether Betti numbers `got` are the closed set's, `want`, or, for a solid that pinches, its
+/// interior's; and a note of which were met.
+fn betti_either(got: [u64; 3], want: [u64; 3], interior: Option<[u64; 3]>) -> (bool, String) {
+    match interior {
+        Some(i) if got == i => (true, ", its interior's".to_string()),
+        Some(i) => (
+            betti_same(got, want),
+            format!(", the closed set's; its interior's are {i:?}"),
+        ),
+        None => (betti_same(got, want), String::new()),
+    }
+}
+
 /// Whether the kernel's checker found nothing wrong, the number of its issues recorded.
 fn valid(issues: &[String]) -> bool {
     tally("checker issues", issues.len(), 0)
@@ -1272,6 +1285,36 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             return v;
         }
     };
+    // At a limit the kernel may refuse the act, and a build is judged as the case says.
+    if let Some(limit) = c.exact.at_limit {
+        let t = Instant::now();
+        let r = attempt(|| act(k, &a, f).map(|s| got(k, &s)));
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        if let Err(e) = &r
+            && let Some(note) = refused_at_limit(c, e)
+        {
+            let op = json!({"op": f.act.word(), "outcome": "refused", "ms": ms});
+            return header(Outcome::Pass, vec![op], vec![note]);
+        }
+        if limit == AtLimit::Valid {
+            // B1 alone: the definition says nothing more of the solid there.
+            return match r {
+                Ok(g) => {
+                    let op = json!({"op": f.act.word(), "outcome": "done", "ms": ms,
+                                    "volume": g.volume, "area": g.area});
+                    let ok = valid(&g.issues);
+                    let outcome = if ok { Outcome::Pass } else { Outcome::Fail };
+                    let note = format!("built at a limit: ; {}", g.issues.join("; "));
+                    header(outcome, vec![op], vec![record("B1", ok, note)])
+                }
+                Err(e) => {
+                    let op = json!({"op": f.act.word(), "outcome": e.outcome().word(),
+                                    "ms": ms, "error": e.message()});
+                    header(e.outcome(), vec![op], vec![])
+                }
+            };
+        }
+    }
     if c.refuse {
         // B18: an act the input does not allow must be refused.
         let r = attempt(|| act(k, &a, f).map(|_| ()));
@@ -1768,20 +1811,6 @@ fn run_transform<K: Kernel<Solid: Clone + 'static>>(
     if lacks(k).iter().any(|u| u == "transform") {
         return header(Outcome::Unsupported, vec![], vec![]);
     }
-    if c.refuse {
-        // B18: a matrix further off a similarity than `transform` allows must be refused. The
-        // solid is made first, so that a kernel refusing it is not taken to refuse the matrix.
-        let a = match attempt(|| construct(k, p)) {
-            Ok(a) => a,
-            Err(e) => {
-                let mut v = header(e.outcome(), vec![], vec![]);
-                v["error"] = json!(format!("making the solid: {}", e.message()));
-                return v;
-            }
-        };
-        let r = attempt(|| k.transform(&a, m).map(|_| ()));
-        return refusal(c, "transform", r);
-    }
     let factor = (m[0][0] * m[0][0] + m[1][0] * m[1][0] + m[2][0] * m[2][0]).sqrt();
     let pts = oracle::bounds(&c.a).map(|bx| oracle::samples(bx, 1024));
     let t = Instant::now();
@@ -1895,8 +1924,16 @@ fn singular_values(m: &[[f64; 4]; 3]) -> [f64; 3] {
 
 /// Runs one affine case (B32): `c.a` mapped by a stretch or shear `m` holds the mapped sample
 /// points, with its volume and moments mapped exactly and its area between σ₂σ₃ and σ₁σ₂ times the
-/// solid's, the least and most any surface element can grow by.
-fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 4]; 3]) -> Value {
+/// solid's, the least and most any surface element can grow by. `call` names the function asked,
+/// `affine`, or `transform` for a matrix past what it takes for a similarity, which it may map as
+/// `affine` does or refuse; `clause` is the clause the checks are scored under.
+fn run_affine<K: Kernel<Solid: Clone + 'static>>(
+    k: &mut K,
+    c: &Case,
+    m: [[f64; 4]; 3],
+    call: &'static str,
+    clause: &'static str,
+) -> Value {
     let header = |outcome: Outcome, ops: Vec<Value>, checks: Vec<Value>| {
         json!({"id": c.id, "family": c.family, "outcome": outcome.word(), "a": c.a.to_json(),
                "matrix": m, "checks": checks, "ops": ops})
@@ -1904,7 +1941,7 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
     let Shape::Prim(p) = &c.a else {
         return header(Outcome::Crash, vec![], vec![]);
     };
-    if lacks(k).iter().any(|u| u == "affine") {
+    if lacks(k).iter().any(|u| u == call) {
         return header(Outcome::Unsupported, vec![], vec![]);
     }
     let [s1, s2, s3] = singular_values(&m);
@@ -1914,7 +1951,11 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
     let t = Instant::now();
     let r = attempt(|| {
         let a = construct(k, p)?;
-        let s = k.affine(&a, m)?;
+        let s = if call == "affine" {
+            k.affine(&a, m)?
+        } else {
+            k.transform(&a, m)?
+        };
         export::keep("moved", "main", &s);
         let placed = pts.as_ref().map(|pts| {
             let qs: Vec<Vec3> = pts.iter().map(|&q| apply(&m, q)).collect();
@@ -1926,13 +1967,17 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
     let (g, placed) = match r {
         Ok(x) => x,
         Err(e) => {
-            let op = json!({"op": "affine", "outcome": e.outcome().word(), "ms": ms,
+            if let Some(note) = refused_at_limit(c, &e) {
+                let op = json!({"op": call, "outcome": "refused", "ms": ms});
+                return header(Outcome::Pass, vec![op], vec![note]);
+            }
+            let op = json!({"op": call, "outcome": e.outcome().word(), "ms": ms,
                             "error": e.message()});
             return header(e.outcome(), vec![op], vec![]);
         }
     };
     let ops = vec![
-        json!({"op": "affine", "outcome": "done", "ms": ms, "volume": g.volume,
+        json!({"op": call, "outcome": "done", "ms": ms, "volume": g.volume,
                           "area": g.area}),
     ];
     let (area, volume) = (p.area(), p.volume());
@@ -1941,7 +1986,7 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
     let (lo, hi) = (s2 * s3 * area, s1 * s2 * area);
     let slack = area_bound(hi);
     let mut checks = vec![record(
-        "B32",
+        clause,
         tiers(|| valid(&g.issues) && within(VOLUME, dv, vb))
             && g.area >= lo - slack
             && g.area <= hi + slack,
@@ -1963,13 +2008,13 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
             .fold(0.0, f64::max);
         let (d1, d2) = got_m.gap(&mass::of(p).mapped(&m));
         checks.push(record(
-            "B32",
+            clause,
             tiers(|| within(FIRST, d1, vb * reach) && within(SECOND, d2, vb * reach * reach)),
             "moments".to_string(),
         ));
     } else if g.mass_refused {
         checks.push(record(
-            "B32",
+            clause,
             false,
             "offers centroid and inertia but gave none",
         ));
@@ -1983,7 +2028,7 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
             let holds = |x: Vec3| unapply(&m, x).is_some_and(|q| oracle::contains(&c.a, q));
             let (off, excused) = misplaced(&qs, &placed, &truth, holds);
             checks.push(record(
-                "B32",
+                clause,
                 tally("sample points placed wrongly", off, 1),
                 format!(
                     "{off} of {} mapped points placed differently{}",
@@ -1993,7 +2038,7 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
             ));
         }
         (Some(Err(e)), _) if e.kind != Kind::Unsupported => {
-            checks.push(record("B32", false, unplaced(&e.to_string())));
+            checks.push(record(clause, false, unplaced(&e.to_string())));
         }
         _ => {}
     }
@@ -2851,6 +2896,21 @@ fn run_sew<K: Kernel<Solid: Clone + 'static>>(
 }
 
 /// B18 for a call that must be refused: a refusal passes, an answer fails.
+/// For a case at a limit, a refusal as `invalid` or `failed`: a pass, B18 noting it. Any other
+/// end, as a refusal that does not judge the input, is for the caller to score.
+fn refused_at_limit(c: &Case, r: &Ran) -> Option<Value> {
+    match r {
+        Ran::Refused(e) if c.exact.at_limit.is_some() && e.kind != Kind::Unsupported => {
+            Some(record(
+                "B18",
+                true,
+                format!("refused at a limit, where either answer passes: {e}"),
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn refusal(c: &Case, name: &str, r: Result<(), Ran>) -> Value {
     let (outcome, detail) = match &r {
         Ok(()) => (
@@ -3408,7 +3468,12 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
     }
     if let Some(m) = c.matrix {
         if c.family == "stretches" {
-            return run_affine(k, c, m);
+            return run_affine(k, c, m, "affine", "B32");
+        }
+        // A matrix further off a similarity than `transform` allows, which a kernel may refuse
+        // or map as `affine` does.
+        if c.exact.at_limit.is_some() {
+            return run_affine(k, c, m, "transform", "B25");
         }
         return run_transform(k, c, m);
     }
@@ -3486,6 +3551,10 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
     let (a, b) = match (attempt(|| build(k, &c.a)), attempt(|| build(k, &c.b))) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => {
+            // An operand at a limit, as a horn torus, may be refused.
+            if let Some(note) = refused_at_limit(c, &e) {
+                return short(Outcome::Pass, vec![note]);
+            }
             let (outcome, msg) = (e.outcome(), e.message().to_string());
             return json!({"id": c.id, "family": c.family, "outcome": outcome.word(),
                           "a": c.a.to_json(), "b": c.b.to_json(),
@@ -3934,7 +4003,10 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             ("a ∖ b", c.exact.betti_difference, betti_d),
         ] {
             if let (Some(w), Some(g)) = (want, gotten) {
-                check("B19", betti_same(g, w), name.to_string());
+                // Where `a` pinches, its interior's numbers are as right as the closed set's.
+                let inner = c.exact.betti_a_interior.filter(|_| name == "a");
+                let (ok, note) = betti_either(g, w, inner);
+                check("B19", ok, format!("{name}{note}"));
             }
         }
         // B20: the intersection asked for twice is the same to the last bit.
@@ -4996,6 +5068,12 @@ mod tests {
         fn transform(&mut self, _s: &(), _m: [[f64; 4]; 3]) -> Result<(), Refusal> {
             Ok(())
         }
+        fn fillet(&mut self, _s: &(), _edges: &[Vec3], _radius: f64) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn chamfer(&mut self, _s: &(), _edges: &[Vec3], _distance: f64) -> Result<(), Refusal> {
+            Ok(())
+        }
         fn classify(
             &mut self,
             _s: &(),
@@ -5087,6 +5165,7 @@ mod tests {
             .find(|c| {
                 matches!(&c.feature, Some(f) if f.act == Act::Fillet)
                     && c.exact.chain.is_none()
+                    && c.exact.at_limit.is_none()
                     && matches!(&c.b, Shape::Prim(p) if !oracle::joints(p).is_empty())
             })
             .unwrap();
@@ -5099,6 +5178,67 @@ mod tests {
                 .any(|ch| ch["clause"] == "B31" || ch["clause"] == "B39"),
             "{v}"
         );
+    }
+
+    #[test]
+    fn a_fillet_at_a_limit_refused_passes_whichever_way_a_build_would_be_judged() {
+        let all = cases(1);
+        let mut seen = Vec::new();
+        for c in all.iter().filter(|c| {
+            matches!(&c.feature, Some(f) if f.act == Act::Fillet) && c.exact.at_limit.is_some()
+        }) {
+            assert!(!c.refuse, "{}", c.id);
+            let v = run_feature(&mut RefusesBlends, c, c.feature.as_ref().unwrap());
+            assert_eq!(v["outcome"], "pass", "{v}");
+            assert_eq!(v["checks"][0]["clause"], "B18", "{v}");
+            assert_eq!(v["checks"][0]["ok"], true, "{v}");
+            seen.push(c.exact.at_limit.unwrap());
+        }
+        assert!(seen.contains(&AtLimit::Formed) && seen.contains(&AtLimit::Valid));
+    }
+
+    #[test]
+    fn a_blend_at_a_limit_judged_as_valid_only_is_scored_on_b1_alone() {
+        let all = cases(1);
+        let c = all
+            .iter()
+            .find(|c| c.exact.at_limit == Some(AtLimit::Valid) && c.family.contains("touching"))
+            .unwrap();
+        // The test kernel builds every fillet and chamfer as a solid of no volume, nothing wrong
+        // found in it: far from any closed form, and judged on B1 alone.
+        let v = run_feature(
+            &mut Declines(Kind::Unsupported),
+            c,
+            c.feature.as_ref().unwrap(),
+        );
+        assert_eq!(v["ops"][0]["outcome"], "done", "{v}");
+        let checks = v["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), 1, "{v}");
+        assert_eq!(checks[0]["clause"], "B1", "{v}");
+        assert_eq!(v["outcome"], "pass", "{v}");
+        // A case at a limit judged by its closed forms is held to them.
+        let formed = all
+            .iter()
+            .find(|c| {
+                c.exact.at_limit == Some(AtLimit::Formed)
+                    && matches!(&c.feature, Some(f) if f.act == Act::Fillet)
+            })
+            .unwrap();
+        let v = run_feature(
+            &mut Declines(Kind::Unsupported),
+            formed,
+            formed.feature.as_ref().unwrap(),
+        );
+        assert_eq!(v["outcome"], "fail", "{v}");
+    }
+
+    #[test]
+    fn a_horn_torus_may_have_the_tunnel_of_its_interior_or_none_as_its_closed_set() {
+        let (closed, open) = ([1, 0, 0], [1, 1, 0]);
+        assert!(betti_either(closed, closed, Some(open)).0);
+        assert!(betti_either(open, closed, Some(open)).0);
+        assert!(!betti_either([1, 2, 0], closed, Some(open)).0);
+        assert!(!betti_either(open, closed, None).0);
     }
 
     #[test]
@@ -5235,25 +5375,45 @@ mod tests {
     /// A matrix past what `transform` allows must be refused: a kernel that moves the solid by it
     /// fails B18, and one inside the limit is judged as any other transform.
     #[test]
-    fn a_matrix_past_the_limit_accepted_fails_and_one_inside_it_is_judged_as_a_transform() {
+    fn a_matrix_past_the_limit_is_judged_as_affine_maps_it_and_one_inside_it_as_a_transform() {
         let all = cases(1);
         let past = all
             .iter()
-            .find(|c| c.family == "transform-limits" && c.refuse)
+            .find(|c| c.family == "transform-limits" && c.exact.at_limit.is_some())
             .unwrap();
-        let v = run_transform(&mut Declines(Kind::Unsupported), past, past.matrix.unwrap());
-        assert_eq!(v["outcome"], "fail", "{v}");
-        assert_eq!(v["checks"][0]["clause"], "B18");
+        assert!(!past.refuse);
+        // Built, it is held to what `affine` gives: B25, with the map's singular values.
+        let v = run_case(&mut Declines(Kind::Unsupported), past, None);
+        assert_eq!(v["checks"][0]["clause"], "B25", "{v}");
+        assert!(
+            v["checks"][0]["detail"].as_str().unwrap().contains('σ'),
+            "{v}"
+        );
+        // Refused as invalid or failed, it passes; refused as unsupported, it was not judged.
+        for (kind, passes) in [
+            (Kind::Invalid, true),
+            (Kind::Failed, true),
+            (Kind::Unsupported, false),
+        ] {
+            let r = Ran::Refused(Refusal::new(kind, "off a similarity"));
+            assert_eq!(refused_at_limit(past, &r).is_some(), passes, "{kind:?}");
+        }
         let inside = all
             .iter()
-            .find(|c| c.family == "transform-limits" && !c.refuse)
+            .find(|c| c.family == "transform-limits" && c.exact.at_limit.is_none())
             .unwrap();
+        let r = Ran::Refused(Refusal::new(Kind::Invalid, "off a similarity"));
+        assert!(refused_at_limit(inside, &r).is_none());
         let v = run_transform(
             &mut Declines(Kind::Unsupported),
             inside,
             inside.matrix.unwrap(),
         );
         assert_eq!(v["checks"][0]["clause"], "B25", "{v}");
+        assert!(
+            !v["checks"][0]["detail"].as_str().unwrap().contains('σ'),
+            "{v}"
+        );
     }
 
     #[test]
