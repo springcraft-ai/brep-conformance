@@ -416,9 +416,10 @@ as its row in the table above says:
 - **B43, the seam spin.** A feature case whose base is round about its own axis (a cylinder, a cone,
   a ball, a ring, or a whole revolution) is run again on its base turned about that axis: by the
   golden angle, π(3 − √5), and by the angle that brings the frame's x axis, where a kernel is likely
-  to put its seam, round to the first named point. The solid is the same, and so are the points, so
-  the result's volume and area must meet the first result's within B14's bounds, and it must place
-  the sample points as B15 does.
+  to put its seam, round to within 0.001 of the first named point, and not onto it, where a kernel
+  that splits a closed face would find the point on an edge. The solid is the same, and so are the
+  points, so the result's volume and area must meet the first result's within B14's bounds, and it
+  must place the sample points as B15 does.
 - **B44, repeatability.** Every feature that is built is built again: its base made afresh, after
   the calls on the first, and the same act applied. The volume and area must be the same to the last
   bit, as B20 asks of an intersection. Where the kernel writes STEP, the two files must hold as many

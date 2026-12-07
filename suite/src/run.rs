@@ -1192,8 +1192,13 @@ fn want_holds(c: &Case, p: Vec3) -> bool {
     }
 }
 
+/// How far from the first named point B43 brings the seam: 10⁴·ε, well clear of where a point
+/// names an edge, and near enough that the seam runs under the act.
+const SEAM_CLEAR: f64 = 1e-3;
+
 /// The turns B43 gives a round base about its own axis: the golden angle, and the angle that
-/// brings the seam, where the frame's x axis meets the side, round to the first named point.
+/// brings the seam, where the frame's x axis meets the side, round to within
+/// [`SEAM_CLEAR`] of the first named point.
 /// None for a base that is not round about its axis.
 fn seam_spins(base: &Primitive, f: &Feature) -> Vec<(&'static str, f64)> {
     let round = match base {
@@ -1211,12 +1216,19 @@ fn seam_spins(base: &Primitive, f: &Feature) -> Vec<(&'static str, f64)> {
     let d = [0, 1, 2].map(|i| p[i] - fr.origin[i]);
     let along = |a: Vec3| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
     let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    // The seam is brought to within SEAM_CLEAR of the point, along its circle about the axis, and
+    // not onto it: a point on a seam lies on an edge where a kernel that splits a closed face has
+    // two faces, and naming there is a question the point does not settle.
+    let (x, y) = (along(fr.x), along(fr.y));
+    let reach = x.hypot(y);
+    let clear = if reach > 0.0 {
+        (SEAM_CLEAR / reach).min(0.05)
+    } else {
+        0.0
+    };
     vec![
         ("by the golden angle", golden),
-        (
-            "to bring the seam to the edge",
-            along(fr.y).atan2(along(fr.x)),
-        ),
+        ("to bring the seam beside the edge", y.atan2(x) + clear),
     ]
 }
 
@@ -5681,7 +5693,7 @@ mod tests {
     }
 
     #[test]
-    fn a_round_base_is_turned_to_bring_its_seam_to_the_named_point_and_a_box_is_not_turned() {
+    fn a_round_base_is_turned_to_bring_its_seam_beside_the_named_point_and_a_box_is_not_turned() {
         let frame = crate::model::Frame::along([1.0, -2.0, 0.5], [0.6, 0.0, 0.8]);
         let cyl = Primitive::Cylinder {
             frame,
@@ -5704,8 +5716,12 @@ mod tests {
         };
         let spins = seam_spins(&cyl, &f);
         assert_eq!(spins.len(), 2);
-        assert!((spins[1].1 - theta).abs() < 1e-12, "{spins:?}");
-        // Turned by it, the frame's x axis points at the named point.
+        // The seam lands SEAM_CLEAR along the rim from the point, of radius 3.
+        assert!(
+            (spins[1].1 - theta - SEAM_CLEAR / 3.0).abs() < 1e-12,
+            "{spins:?}"
+        );
+        // Turned by it, the frame's x axis points just past the named point.
         let turned = cyl.moved(&crate::model::Rigid::about(
             frame.origin,
             frame.z,
@@ -5714,7 +5730,7 @@ mod tests {
         let x = turned.frame().x;
         let d = [0, 1, 2].map(|i| p[i] - frame.origin[i] - 4.0 * frame.z[i]);
         let cos = (0..3).map(|i| x[i] * d[i]).sum::<f64>() / 3.0;
-        assert!((cos - 1.0).abs() < 1e-12, "{cos}");
+        assert!((cos - (SEAM_CLEAR / 3.0).cos()).abs() < 1e-12, "{cos}");
         let block = Primitive::Box {
             frame,
             size: [1.0; 3],
