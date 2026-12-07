@@ -924,13 +924,13 @@ faces. Where the faces are planes, the cut is the plane through those two lines.
 edge of a solid of revolution, the cut is the cone through the two circles. Elsewhere the cut is
 ruled: in each plane square to the edge, it is the straight line between the two points where that
 plane meets the two lines. Where the edge ends, the cut runs on and is cut by the face at its end,
-as a fillet is at one named edge. So that the cut does not fold back on itself, each contact,
-measured from the edge toward the edge's centre of curvature, must lie no farther than the edge's
-radius of curvature. Where a contact lies at exactly that distance, the cut's lines meet there in
-the centre of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full
-radius. Where three or more chamfers meet at a corner in one call, their planes run on to the point
-where they meet or are cut flat across the corner short of it; either is a result. Chamfered one
-call after another, they run to the point. `s` is left as it was.
+as a fillet is at one named edge. So that the cut does not fold back on itself, each contact's
+component along the edge's principal normal, toward its centre of curvature, must be no greater than
+the edge's radius of curvature. Where a contact lies at exactly that distance, the cut's lines meet
+there in the centre of curvature, as a cone's meet at its apex when a turned circle is chamfered at
+its full radius. Where three or more chamfers meet at a corner in one call, their planes run on to
+the point where they meet or are cut flat across the corner short of it; either is a result.
+Chamfered one call after another, they run to the point. `s` is left as it was.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
