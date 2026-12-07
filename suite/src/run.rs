@@ -3533,10 +3533,21 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         .flatten();
     // In the families whose operands touch, a ∖ b goes through STEP too: there a void or a notch
     // meets the skin at points or along lines, which a writer must keep apart as it does a union's.
+    // Where `a` lies wholly in `b`, as one sphere touching another from inside, `a ∖ b` is empty;
+    // `b ∖ a`, a void touching the skin, is the solid to send. The case's closed forms say which.
+    let a_in_b = match (&c.a, c.exact.intersection_volume) {
+        (Shape::Prim(p), Some(i)) => p.volume() - i <= 1e-9 * p.volume(),
+        _ => false,
+    };
+    let (first, second, through) = if a_in_b {
+        (&b, &a, "b ∖ a through STEP")
+    } else {
+        (&a, &b, "a ∖ b through STEP")
+    };
     let rt_difference = (step && TOUCHING.contains(&c.family))
         .then(|| {
-            ran("a ∖ b through STEP", &mut || {
-                let d = k.difference(&a, &b)?;
+            ran(through, &mut || {
+                let d = k.difference(first, second)?;
                 let text = k.write_step(&d)?;
                 let read = k.read_step(&text)?;
                 Ok(got(k, &read))
@@ -4031,7 +4042,8 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             }
             check("B17", ok, format!("a ∪ b through STEP: {how}"));
         }
-        if let (Some(d), Some(r)) = (&dab, &rt_difference)
+        let sent = if a_in_b { &dba } else { &dab };
+        if let (Some(d), Some(r)) = (sent, &rt_difference)
             && d.issues.is_empty()
         {
             let (dv, da) = (r.volume - d.volume, r.area - d.area);
@@ -4040,11 +4052,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
                     && within(VOLUME, dv, vb)
                     && within(AREA, da, area_bound_of(d.area, d.volume))
             });
-            check(
-                "B17",
-                ok,
-                format!("a ∖ b through STEP: ; {}", r.issues.join("; ")),
-            );
+            check("B17", ok, format!("{through}: {}", r.issues.join("; ")));
         }
         // B13: the distance meets its exact value, is the same both ways, survives a motion, and is
         // zero where the sample found a shared point.
