@@ -921,10 +921,14 @@ plane square to the edge, not the length along a curved face.
 
 `edges` must name one edge or more, `distance` must be positive, and each cut must stay on its
 faces. Where the faces are planes, the cut is the plane through those two lines. About a circular
-edge of a solid of revolution, the cut is the cone through the two circles. Where three or more
-chamfers meet at a corner in one call, their planes run on to the point where they meet or are cut
-flat across the corner short of it; either is a result. Chamfered one call after another, they run
-to the point. `s` is left as it was.
+edge of a solid of revolution, the cut is the cone through the two circles. Elsewhere the cut is
+ruled: in each plane square to the edge, it is the straight line between the two points where that
+plane meets the two lines. Where the edge ends, the cut runs on and is cut by the face at its end,
+as a fillet is at one named edge. The cut must not fold back on itself: on the side toward the
+edge's centre of curvature, `distance` must be less than the edge's radius of curvature. Where three
+or more chamfers meet at a corner in one call, their planes run on to the point where they meet or
+are cut flat across the corner short of it; either is a result. Chamfered one call after another,
+they run to the point. `s` is left as it was.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -940,8 +944,9 @@ to the point. `s` is left as it was.
 Bevels one edge unevenly. The cut runs through two lines: the line `d1` back from the edge along the
 face that `face` names, and the line `d2` back from the edge along the other face that meets there.
 Each distance is the straight distance from the edge, as for `chamfer`. Between planes, the section
-the cut takes off is the triangle on those two lines. A chamfer given by a distance and an angle
-from the named face is a `chamfer_two` with `d2 = d1·tan(angle)`.
+the cut takes off is the triangle on those two lines. The cut is ruled and ends as `chamfer`'s does,
+and must not fold back on itself in the same way. A chamfer given by a distance and an angle from
+the named face is a `chamfer_two` with `d2 = d1·tan(angle)`.
 
 Both distances must be positive, each cut must be on its face, and `face` must name one of the two
 faces that meet at the edge.
@@ -1203,6 +1208,7 @@ The inputs every kernel must refuse:
 | A blend on an edge where the solid touches itself                                 | Every fillet and chamfer                               | No     |
 | A similarity matrix further off than `transform` allows                           | `transform`                                            | No     |
 | A radius or distance too large for the faces it must fit on                       | Every fillet and chamfer                               | Yes    |
+| A chamfer reaching past its curved edge's centre of curvature                     | `chamfer`, `chamfer_two`, `chamfer_distances`          | No     |
 | One radius or distance of several, or a variable fillet's ball, that is too large | `fillet_radii`, `chamfer_distances`, `fillet_variable` | Yes    |
 | A shell as thick as the part                                                      | `shell`                                                | Yes    |
 | A face pushed through the part, or past the face it meets                         | `offset_faces`                                         | Yes    |
