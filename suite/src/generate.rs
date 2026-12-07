@@ -1345,6 +1345,12 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: curved::edge_of_a_slab_top,
     },
     FeatureFamily {
+        name: "fillet-knife-edge-at-zero-degrees",
+        version: 1,
+        count: 8,
+        draw: curved::knife_edge_at_zero_degrees,
+    },
+    FeatureFamily {
         name: "full-rounds",
         version: 1,
         count: 20,
@@ -8156,13 +8162,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "b73f363f6a826c58" {
+        if got != "1821a92bdd66c107" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "b73f363f6a826c58");
+        assert_eq!(got, "1821a92bdd66c107");
     }
 
     #[test]

@@ -783,6 +783,38 @@ mod tests {
         }
     }
 
+    /// The 0° edge's closed forms: against a groove of radius R a ball of r has its centre at
+    /// (r, H − 2√(Rr)) and takes the trapezoid less two sectors, (R + r)√(Rr) − ½R²α − ½r²(π − α)
+    /// with α = acos((R − r)/(R + r)); between planes at θ it takes r²(cot(θ/2) − (π − θ)/2).
+    #[test]
+    fn knife_edges_round_as_their_closed_forms() {
+        let area = |lp: &[Seg]| {
+            Profile {
+                loops: vec![lp.to_vec()],
+            }
+            .area()
+        };
+        let (big, h, r) = (10.0, 14.0, 1.0);
+        let lp = grooved_block(big, h);
+        let done = plane::round(&lp, plane::ending_at(&lp, [0.0, h]), r).unwrap();
+        let c = plane::tests::centre(&done, r);
+        assert!((c[0] - r).abs() < 1e-12 && (c[1] - (h - 2.0 * (big * r).sqrt())).abs() < 1e-12);
+        let alpha = ((big - r) / (big + r)).acos();
+        let want =
+            (big + r) * (big * r).sqrt() - 0.5 * big * big * alpha - 0.5 * r * r * (PI - alpha);
+        let got = area(&lp) - area(&done);
+        assert!((got - want).abs() < 1e-11, "{got} {want}");
+        for deg in [0.1f64, 0.5, 1.0] {
+            let theta = deg.to_radians();
+            let lp = thin_wedge(theta, 60.0);
+            let r = 0.02;
+            let done = plane::round(&lp, plane::ending_at(&lp, [0.0, 0.0]), r).unwrap();
+            let want = r * r * (1.0 / (theta / 2.0).tan() - (PI - theta) / 2.0);
+            let got = area(&lp) - area(&done);
+            assert!((got / want - 1.0).abs() < 1e-8, "{deg} {got} {want}");
+        }
+    }
+
     /// The draft's worked key: the round's centre at (√345, 4).
     #[test]
     fn a_keys_round_in_a_bore_has_its_worked_centre() {
@@ -1371,4 +1403,86 @@ pub(super) fn edge_turning_convex_to_concave(r: &mut Rng) -> Drawn {
         ..Default::default()
     };
     (base, want, exact)
+}
+
+/// A block `2R` wide and `h` tall grooved along its top by a cylinder of radius `R` about the top's
+/// centre line, in profile: each side wall meets the groove tangentially at its top, an edge at
+/// 0°. Counter-clockwise; the left wall's top is the corner after segment 2.
+pub(super) fn grooved_block(big: f64, h: f64) -> Vec<Seg> {
+    vec![
+        Seg::Line {
+            a: [0.0, 0.0],
+            b: [2.0 * big, 0.0],
+        },
+        Seg::Line {
+            a: [2.0 * big, 0.0],
+            b: [2.0 * big, h],
+        },
+        Seg::Arc {
+            center: [big, h],
+            radius: big,
+            start: 0.0,
+            sweep: -PI,
+        },
+        Seg::Line {
+            a: [0.0, h],
+            b: [0.0, 0.0],
+        },
+    ]
+}
+
+/// A wedge `len` long whose two faces meet at `angle` at the origin, in profile; the apex is the
+/// corner after segment 2.
+pub(super) fn thin_wedge(angle: f64, len: f64) -> Vec<Seg> {
+    let w = len * (angle / 2.0).ptan();
+    plane::sharp(&[[0.0, 0.0], [len, -w], [len, w]])
+}
+
+/// An edge whose faces meet at 0°: a side wall tangent to a groove along its top, and the planar
+/// limit, two planes at 0.1° to 1°. Rounded or chamfered; the ball still fits by the contract's
+/// definition, touching the wall far down it and the groove. The result is the prism on the
+/// profile the round or chord leaves.
+pub(super) fn knife_edge_at_zero_degrees(r: &mut Rng) -> FeatureDraw {
+    loop {
+        let grooved = r.next_u64().is_multiple_of(2);
+        let (lp, corner, size) = if grooved {
+            let big = r.range(6.0, 12.0);
+            let h = big + r.range(3.0, 6.0);
+            let size = big * r.range(0.03, 0.15);
+            (grooved_block(big, h), [0.0, h], size)
+        } else {
+            let angle = r.range(0.1, 1.0).to_radians();
+            let len = r.range(40.0, 80.0);
+            let size = 0.6 * len * (angle / 2.0).ptan() * r.range(0.3, 1.0);
+            (thin_wedge(angle, len), [0.0, 0.0], size)
+        };
+        let at = plane::ending_at(&lp, corner);
+        let fillet = r.next_u64().is_multiple_of(2);
+        let done = if fillet {
+            plane::round(&lp, at, size)
+        } else {
+            plane::chamfer(&lp, at, size, size)
+        };
+        let Some(done) = done else {
+            continue;
+        };
+        let depth = r.range(5.0, 15.0);
+        let prism = |lp: Vec<Seg>| Primitive::Extrude {
+            frame: Frame::at([0.0; 3]),
+            profile: Profile { loops: vec![lp] },
+            height: depth,
+        };
+        let act = if fillet { Act::Fillet } else { Act::Chamfer };
+        let edge = [corner[0], corner[1], depth * r.range(0.2, 0.8)];
+        let exact = Exact {
+            variant: Some("fillets/knife-edge-at-zero-degrees"),
+            ..Default::default()
+        };
+        return (
+            prism(lp),
+            blend(act, vec![edge], size, vec![]),
+            prism(done).into(),
+            exact,
+        );
+    }
 }
