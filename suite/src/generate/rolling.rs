@@ -1274,6 +1274,418 @@ pub(super) fn every_edge_of_a_convex_polyhedron(r: &mut Rng) -> Drawn {
     (halfspaces(&planes), want, exact)
 }
 
+/// The space a round of radius `r` sweeps along a rim or a foot, by pieces: for each straight run
+/// the strip `r` wide beside its wall less the rod about the ball's centre line; for each arc the
+/// ring `r` wide beside it less the torus its ball's centre runs round; and at each sharp corner
+/// where the strips part, the wedge of the cylinder of radius `r` about the corner less the horn
+/// torus of the ball rolling round it. Where strips cross at a corner they overlap, and each runs
+/// to its end, so the rounds are trimmed against each other. The pieces lie in the band from
+/// `z0` to `z0 + r`, the ball's centre at `zc`, on the `side` of the loop's direction (+1 left).
+/// For a rim the result is the solid less this; for a foot, the solid with it.
+struct Band {
+    r: f64,
+    z0: f64,
+    zc: f64,
+    side: f64,
+}
+
+fn cross2(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+/// The region `{p : n·(p − o) ≥ 0}`, `n` horizontal.
+fn upright_halfspace(o: [f64; 2], n: [f64; 2]) -> Primitive {
+    halfspace([o[0], o[1], 0.0], [n[0], n[1], 0.0], [0.0, 0.0, 1.0])
+}
+
+impl Band {
+    fn left(&self, u: [f64; 2]) -> [f64; 2] {
+        [-u[1] * self.side, u[0] * self.side]
+    }
+
+    /// The pieces along `segs`, a chain closed when `closed`.
+    fn pieces(&self, segs: &[Seg], closed: bool) -> Shape {
+        let r = self.r;
+        let mut out: Vec<Shape> = Vec::new();
+        for s in segs {
+            match *s {
+                Seg::Line { a, b } => {
+                    let len = (b[0] - a[0]).phypot(b[1] - a[1]);
+                    let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+                    let n = self.left(u);
+                    let frame = Frame {
+                        origin: [a[0], a[1], self.z0],
+                        x: [u[0], u[1], 0.0],
+                        y: [n[0], n[1], 0.0],
+                        z: [0.0, 0.0, 1.0],
+                    };
+                    // A left-handed frame where the band lies right: flip its z.
+                    let frame = if self.side > 0.0 {
+                        frame
+                    } else {
+                        Frame {
+                            origin: [a[0], a[1], self.z0 + r],
+                            z: [0.0, 0.0, -1.0],
+                            ..frame
+                        }
+                    };
+                    let strip = Primitive::Box {
+                        frame,
+                        size: [len, r, r],
+                    };
+                    let c = [n[0] * r, n[1] * r];
+                    let line = rod(
+                        [a[0] + c[0], a[1] + c[1], self.zc],
+                        [b[0] + c[0], b[1] + c[1], self.zc],
+                        r,
+                    );
+                    out.push(Shape::bool(Op::Difference, strip, line));
+                }
+                Seg::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => {
+                    // The band lies away from the centre: the arc turns against the band's side.
+                    assert!(sweep * self.side < 0.0, "a band inside an arc is not drawn");
+                    let wedge = self.wedge(center, start, start + sweep);
+                    let ring = Primitive::Cylinder {
+                        frame: Frame::at([center[0], center[1], self.z0]),
+                        radius: radius + r,
+                        height: r,
+                    };
+                    let tube = Primitive::Torus {
+                        frame: Frame::at([center[0], center[1], self.zc]),
+                        major: radius + r,
+                        minor: r,
+                    };
+                    let piece = Shape::bool(Op::Intersection, ring, wedge);
+                    out.push(Shape::bool(Op::Difference, piece, tube));
+                }
+                _ => unreachable!("a rim of lines and arcs"),
+            }
+        }
+        let n = segs.len();
+        let joins = if closed { n } else { n - 1 };
+        for k in 0..joins {
+            let (s, t) = (&segs[k], &segs[(k + 1) % n]);
+            let u = {
+                let d = s.eval(1.0).1;
+                let l = d[0].phypot(d[1]);
+                [d[0] / l, d[1] / l]
+            };
+            let v = {
+                let d = t.eval(0.0).1;
+                let l = d[0].phypot(d[1]);
+                [d[0] / l, d[1] / l]
+            };
+            let turn = cross2(u, v);
+            // Strips part where the chain turns away from the band's side.
+            if turn.abs() < 1e-9 || turn * self.side > 0.0 {
+                continue;
+            }
+            let o = s.eval(1.0).0;
+            let (nu, nv) = (self.left(u), self.left(v));
+            let a0 = nu[1].patan2(nu[0]);
+            let a1 = nv[1].patan2(nv[0]);
+            let wedge = self.wedge(o, a0, a1);
+            let can = Primitive::Cylinder {
+                frame: Frame::at([o[0], o[1], self.z0]),
+                radius: r,
+                height: r,
+            };
+            let horn = Primitive::Revolve {
+                frame: Frame::at([o[0], o[1], self.zc]),
+                profile: one_loop(circle([r, 0.0], r, true)),
+                angle: TAU,
+            };
+            let piece = Shape::bool(Op::Intersection, can, wedge);
+            out.push(Shape::bool(Op::Difference, piece, horn));
+        }
+        let mut it = out.into_iter();
+        let first = it
+            .next()
+            .unwrap_or_else(|| unreachable!("a band has pieces"));
+        it.fold(first, |acc, p| Shape::bool(Op::Union, acc, p))
+    }
+
+    /// The upright wedge about `o` between the directions at angles `a0` and `a1`, the short way
+    /// round: two half-spaces through the axis.
+    fn wedge(&self, o: [f64; 2], a0: f64, a1: f64) -> Shape {
+        let (s0, c0) = a0.psin_cos();
+        let (s1, c1) = a1.psin_cos();
+        let (u0, u1) = ([c0, s0], [c1, s1]);
+        let ccw = cross2(u0, u1) > 0.0;
+        let (lo, hi) = if ccw { (u0, u1) } else { (u1, u0) };
+        // Inside: left of `lo` and right of `hi`.
+        Shape::bool(
+            Op::Intersection,
+            upright_halfspace(o, [-lo[1], lo[0]]),
+            upright_halfspace(o, [hi[1], -hi[0]]),
+        )
+    }
+}
+
+/// `x̄` of [`spandrel`] times the section: the moment `r³(5/6 − π/4)` of the section about each
+/// face, so that a quarter turn about the corner's axis takes `(π/4)·r³(5/3 − π/2)`.
+fn corner_term(r: f64) -> f64 {
+    r.ppowi(3) * (5.0 / 3.0 - FRAC_PI_2)
+}
+
+/// A block with a square pocket, its upright corners rounded ρ in a first call (ρ = 0 leaves them
+/// sharp), then its top rim rounded `r`. The rim's ball rolls round each concave corner, about a
+/// torus of major radius `ρ + r`, a horn torus at ρ = 0 where it swings round the sharp edge:
+/// removed `= (4a − (8 − 2π)ρ)·r²(1 − π/4) + π·r³(5/3 − π/2)` for every ρ.
+pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
+    let (w, a, depth) = (20.0, r.range(9.0, 11.0), r.range(3.5, 5.0));
+    let h = 10.0;
+    let rad = r.range(1.0, 2.0);
+    let rho = [0.0, 0.5, 1.5, 3.0][(r.next_u64() % 4) as usize] * a / 10.0;
+    let lo = [(w - a) / 2.0; 2];
+    let hi = [(w + a) / 2.0; 2];
+    let pocket_pts = rect(lo, hi);
+    let block = axis_box([0.0; 3], [w, w, h]);
+    let base = Shape::bool(
+        Op::Difference,
+        block.clone(),
+        axis_box([lo[0], lo[1], h - depth], [hi[0], hi[1], h + 1.0]),
+    );
+    let pocket_loop = rounded(&pocket_pts, &[rho; 4]);
+    let rounded_pocket = Primitive::Extrude {
+        frame: Frame::at([0.0, 0.0, h - depth]),
+        profile: one_loop(pocket_loop.clone()),
+        height: depth + 1.0,
+    };
+    let band = Band {
+        r: rad,
+        z0: h - rad,
+        zc: h - rad,
+        side: -1.0,
+    };
+    let want = Shape::bool(
+        Op::Difference,
+        Shape::bool(Op::Difference, block, rounded_pocket),
+        band.pieces(&pocket_loop, true),
+    );
+    let (q, _) = spandrel(rad);
+    let removed = (4.0 * a - (8.0 - TAU) * rho) * q + PI * corner_term(rad);
+    let volume = w * w * h - (a * a - (4.0 - PI) * rho * rho) * depth - removed;
+    let z = h - depth * r.range(0.3, 0.7);
+    let mut steps = Vec::new();
+    if rho > 0.0 {
+        let corners = pocket_pts.iter().map(|p| [p[0], p[1], z]).collect();
+        steps.push(Step::Act(blend(Act::Fillet, corners, rho, vec![])));
+    }
+    let rim = [r.range(lo[0] + a * 0.4, hi[0] - a * 0.4), lo[1], h];
+    steps.push(Step::Act(blend(Act::Fillet, vec![rim], rad, vec![])));
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(steps),
+        variant: Some("fillets/pocket-rim-over-corner-rounds"),
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
+/// An L prism, `w` square less a quarter, `h` tall, its concave upright edge rounded ρ, then its
+/// top rim, now one tangent chain round that round's arc, rounded `r`: in two calls, or with
+/// `ρ = r` in one, where by the odd-edge rule the concave upright is made first. The rim runs to
+/// the inner legs' ends at the convex corners, where it is cut by their end faces.
+/// `V = h(A + ρ²(1 − π/4)) − S·(2(l − ρ) + (π/2)(ρ + x̄))`, the legs `l` long, `S` and `x̄` the
+/// rim section's area and centroid.
+fn after_a_concave_round(r: &mut Rng) -> (Primitive, Vec<Step>, Feature, Shape, f64) {
+    let w = r.range(18.0, 22.0);
+    let t = w * r.range(0.45, 0.55);
+    let h = r.range(8.0, 12.0);
+    let rad = r.range(1.0, 2.0);
+    let rho = if r.next_u64().is_multiple_of(2) {
+        rad
+    } else {
+        r.range(0.8, 2.5)
+    };
+    let pts = [[0.0, 0.0], [w, 0.0], [w, t], [t, t], [t, w], [0.0, w]];
+    let lp = rounded(&pts, &[0.0, 0.0, 0.0, rho, 0.0, 0.0]);
+    let base = extruded(plane::sharp(&pts), h);
+    let chain: Vec<Seg> = lp
+        .iter()
+        .skip_while(|s| !matches!(s, Seg::Line { a, .. } if *a == [w, t]))
+        .take(3)
+        .cloned()
+        .collect();
+    let band = Band {
+        r: rad,
+        z0: h - rad,
+        zc: h - rad,
+        side: 1.0,
+    };
+    let want = Shape::bool(
+        Op::Difference,
+        extruded(lp.clone(), h),
+        band.pieces(&chain, false),
+    );
+    let (q, bar) = spandrel(rad);
+    let l = w - t;
+    let area = w * w - l * l + (1.0 - FRAC_PI_4) * rho * rho;
+    let volume = h * area - q * (2.0 * (l - rho) + FRAC_PI_2 * (rho + bar));
+    let z = h * r.range(0.3, 0.7);
+    let upright = blend(Act::Fillet, vec![[t, t, z]], rho, vec![]);
+    let rims = [
+        [r.range(t + 3.0, w - 1.0), t, h],
+        [t, r.range(t + 3.0, w - 1.0), h],
+    ];
+    let steps = vec![
+        Step::Act(upright),
+        Step::Act(blend(Act::Fillet, vec![rims[0]], rad, vec![])),
+    ];
+    let one = blend(Act::Fillet, vec![[t, t, z], rims[0], rims[1]], rad, vec![]);
+    (base, steps, one, want, volume)
+}
+
+/// [`after_a_concave_round`] in two calls.
+pub(super) fn rim_after_a_concave_round(r: &mut Rng) -> Drawn {
+    let (base, steps, _, want, volume) = after_a_concave_round(r);
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(steps),
+        variant: Some("fillets/rim-after-a-concave-round"),
+        ..Default::default()
+    };
+    (base.into(), want, exact)
+}
+
+/// [`after_a_concave_round`] in one call, its upright and both rim edges named at one radius.
+pub(super) fn rim_after_a_concave_round_at_once(r: &mut Rng) -> FeatureDraw {
+    loop {
+        let (base, steps, one, want, volume) = after_a_concave_round(r);
+        let Some(Step::Act(first)) = steps.first() else {
+            unreachable!()
+        };
+        if first.size != one.size {
+            continue;
+        }
+        let exact = Exact {
+            result_volume: Some(volume),
+            variant: Some("fillets/rim-after-a-concave-round"),
+            ..Default::default()
+        };
+        return (base, one, want, exact);
+    }
+}
+
+/// Rim and foot chains of sharp corners: a box's top loop, where the rounds cross at every convex
+/// corner; an L's top rim, where at its concave corner the ball swings round the sharp upright;
+/// a square pocket's rim, swinging at all four; and a boss's two foot edges at one corner, filled,
+/// the ball swinging round the boss's convex upright and each run cut flush at its far end. With
+/// `L` the edges' length and `S = r²(1 − π/4)`, removed `= S·L − n_crossed·r³(5/3 − π/2) +
+/// n_swung·(π/4)·r³(5/3 − π/2)`, and a foot adds what a rim removes.
+pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
+    let rad = r.range(1.0, 2.0);
+    let (q, _) = spandrel(rad);
+    let c = corner_term(rad);
+    let variant = Some("fillets/sharp-chain-mixed-corners");
+    let (base, want, volume, point): (Shape, Shape, f64, Vec<Vec3>) = match r.next_u64() % 4 {
+        0 => {
+            let size = [r.range(8.0, 14.0), r.range(8.0, 14.0), r.range(5.0, 8.0)];
+            let pts = rect([0.0, 0.0], [size[0], size[1]]);
+            let band = Band {
+                r: rad,
+                z0: size[2] - rad,
+                zc: size[2] - rad,
+                side: 1.0,
+            };
+            let b = axis_box([0.0; 3], size);
+            let want = Shape::bool(
+                Op::Difference,
+                b.clone(),
+                band.pieces(&plane::sharp(&pts), true),
+            );
+            let len = 2.0 * (size[0] + size[1]);
+            let v = size[0] * size[1] * size[2] - q * len + 4.0 * c;
+            (b.into(), want, v, vec![[size[0] / 2.0, 0.0, size[2]]])
+        }
+        1 => {
+            let (w, t, h) = (r.range(14.0, 20.0), r.range(5.0, 8.0), r.range(5.0, 8.0));
+            let pts = [[0.0, 0.0], [w, 0.0], [w, t], [t, t], [t, w], [0.0, w]];
+            let band = Band {
+                r: rad,
+                z0: h - rad,
+                zc: h - rad,
+                side: 1.0,
+            };
+            let b = extruded(plane::sharp(&pts), h);
+            let want = Shape::bool(
+                Op::Difference,
+                b.clone(),
+                band.pieces(&plane::sharp(&pts), true),
+            );
+            let v = (w * w - (w - t) * (w - t)) * h - q * 4.0 * w + 5.0 * c - FRAC_PI_4 * c;
+            (b.into(), want, v, vec![[w / 2.0, 0.0, h]])
+        }
+        2 => {
+            let (w, a, h, depth) = (40.0, r.range(10.0, 14.0), 12.0, r.range(5.0, 7.0));
+            let (lo, hi) = ([(w - a) / 2.0; 2], [(w + a) / 2.0; 2]);
+            let block = axis_box([0.0; 3], [w, w, h]);
+            let b = Shape::bool(
+                Op::Difference,
+                block,
+                axis_box([lo[0], lo[1], h - depth], [hi[0], hi[1], h + 1.0]),
+            );
+            let band = Band {
+                r: rad,
+                z0: h - rad,
+                zc: h - rad,
+                side: -1.0,
+            };
+            let want = Shape::bool(
+                Op::Difference,
+                b.clone(),
+                band.pieces(&plane::sharp(&rect(lo, hi)), true),
+            );
+            let v = w * w * h - a * a * depth - q * 4.0 * a - PI * c;
+            (b, want, v, vec![[w / 2.0, lo[1], h]])
+        }
+        _ => {
+            let (w, s, h, tall) = (20.0, r.range(8.0, 12.0), 10.0, r.range(3.0, 5.0));
+            let (lo, hi) = ([(w - s) / 2.0; 2], [(w + s) / 2.0; 2]);
+            let b = Shape::bool(
+                Op::Union,
+                axis_box([0.0; 3], [w, w, h]),
+                axis_box([lo[0], lo[1], h], [hi[0], hi[1], h + tall]),
+            );
+            // The boss's foot along y = lo from its far corner to (hi, lo), then up x = hi; the
+            // fill lies outside the boss, to the right going round it counter-clockwise.
+            let chain = vec![
+                Seg::Line {
+                    a: [lo[0], lo[1]],
+                    b: [hi[0], lo[1]],
+                },
+                Seg::Line {
+                    a: [hi[0], lo[1]],
+                    b: [hi[0], hi[1]],
+                },
+            ];
+            let band = Band {
+                r: rad,
+                z0: h,
+                zc: h + rad,
+                side: -1.0,
+            };
+            let want = Shape::bool(Op::Union, b.clone(), band.pieces(&chain, false));
+            let v = w * w * h + s * s * tall + q * 2.0 * s + FRAC_PI_4 * c;
+            let pts = vec![[w / 2.0, lo[1], h], [hi[0], w / 2.0, h]];
+            (b, want, v, pts)
+        }
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(Act::Fillet, point, rad, vec![]))]),
+        variant,
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1473,5 +1885,56 @@ mod tests {
         assert!((bend - want).abs() < 1e-12, "{bend} {want}");
         let (v, _) = core.measure(&planes);
         assert!((v - 4.0 / 3.0 * s.ppowi(3)).abs() < 1e-11, "{v}");
+    }
+
+    /// A pocket's rim round holds just what its definition does: a point of the block outside
+    /// the pocket is taken where it lies above the ball's centre, within `r` of the pocket in plan
+    /// at `d`, and farther than `r` from the ball's centre curve, `(r − d)² + (z − z_c)² > r²`;
+    /// whether the pocket's corners are rounded or sharp, round which the ball swings.
+    #[test]
+    fn a_pocket_rim_round_takes_what_its_definition_does() {
+        let mut rng = Rng::new(5);
+        let mut checked = 0;
+        for _ in 0..12 {
+            let (_, want, e) = pocket_rim_over_corner_rounds(&mut rng);
+            let Some(steps) = &e.chain else {
+                unreachable!()
+            };
+            let Some(Step::Act(rim)) = steps.last() else {
+                unreachable!()
+            };
+            let rad = rim.size;
+            let rho = match steps.first() {
+                Some(Step::Act(f)) if steps.len() == 2 => f.size,
+                _ => 0.0,
+            };
+            // The pocket's rounded square, from its rim edge's point.
+            let lo = rim.points[0][1];
+            let hi = 20.0 - lo;
+            let pocket = rounded(&rect([lo, lo], [hi, hi]), &[rho; 4]);
+            let bx = ([lo - 3.0, lo - 3.0, 10.0 - 3.0], [hi + 3.0, hi + 3.0, 10.0]);
+            for p in oracle::samples(bx, 4000) {
+                let q = [p[0], p[1]];
+                let d = pocket
+                    .iter()
+                    .map(|s| plane::distance(s, q))
+                    .fold(f64::INFINITY, f64::min);
+                if one_loop(pocket.clone()).contains(q) {
+                    continue;
+                }
+                let zc = 10.0 - rad;
+                let reach = ((rad - d).powi(2) + (p[2] - zc).powi(2)).sqrt();
+                let taken = p[2] > zc && d < rad && reach > rad;
+                let margin = (reach - rad)
+                    .abs()
+                    .min((d - rad).abs())
+                    .min((p[2] - zc).abs());
+                if margin > 1e-6 {
+                    assert_eq!(oracle::contains(&want, p), !taken, "{p:?} {rho} {rad}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 20000, "{checked}");
     }
 }

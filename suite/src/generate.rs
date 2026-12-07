@@ -1326,6 +1326,12 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: rolling::chamfered_top_loop,
     },
     FeatureFamily {
+        name: "fillet-rim-after-a-concave-round-at-once",
+        version: 1,
+        count: 4,
+        draw: rolling::rim_after_a_concave_round_at_once,
+    },
+    FeatureFamily {
         name: "full-rounds",
         version: 1,
         count: 20,
@@ -1930,6 +1936,24 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 9,
         draw: rolling::every_edge_of_a_convex_polyhedron,
+    },
+    Family {
+        name: "fillet-pocket-rim-over-corner-rounds",
+        version: 1,
+        count: 8,
+        draw: rolling::pocket_rim_over_corner_rounds,
+    },
+    Family {
+        name: "fillet-rim-after-a-concave-round",
+        version: 1,
+        count: 6,
+        draw: rolling::rim_after_a_concave_round,
+    },
+    Family {
+        name: "fillet-sharp-chain-mixed-corners",
+        version: 1,
+        count: 12,
+        draw: rolling::sharp_chain_mixed_corners,
     },
     Family {
         name: "chain-after-union-l",
@@ -8083,13 +8107,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "f187879fc2e9ee0e" {
+        if got != "40ad904a6c80cc04" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "f187879fc2e9ee0e");
+        assert_eq!(got, "40ad904a6c80cc04");
     }
 
     #[test]
