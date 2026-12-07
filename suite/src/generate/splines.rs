@@ -1821,6 +1821,34 @@ impl KnotSlab {
             .sum()
     }
 
+    /// Points just either side (`KNOT_SIDE` along x) of each interior knot line, with their
+    /// outward unit normals from the top's own derivatives. On the top, beside the blend at
+    /// y = 5: the top's normal. On a round, the middle of the ball's arc between its contacts at
+    /// the contact over x: that arc lies square to the centre curve, and its normal there is
+    /// the unit sum of the front face's and the top's normals at the contacts. Across a knot
+    /// line the top is C¹ at least, so either side's normals agree to within the step; a
+    /// chamfer's face is cut square to the edge, whose turning jumps at a doubled knot, so it has
+    /// no points here.
+    fn knot_normals(&self, cut: Cut) -> Vec<(Vec3, Option<Vec3>)> {
+        let mut out = Vec::new();
+        for k in self.pieces().iter().skip(1).map(|p| p.0) {
+            for x in [k - KNOT_SIDE, k + KNOT_SIDE] {
+                let span = self.span_of(x / SIDE);
+                let y = 5.0;
+                out.push((
+                    [x, y, self.top_in(span, x, y)[0]],
+                    Some(self.normal_in(span, x, y)),
+                ));
+                if let Cut::Round(r) = cut {
+                    let (c, s) = self.ball_in(span, x, r);
+                    let n = unit3(add3(unit3(sub3(s, c)), [0.0, -1.0, 0.0]));
+                    out.push((add3(c, mul3(n, r)), Some(n)));
+                }
+            }
+        }
+        out
+    }
+
     /// The blend as sweeps, one a knot span.
     fn sweeps(&self, cut: Cut) -> Vec<Sweep> {
         self.pieces()
@@ -1905,6 +1933,9 @@ const GAUSS8: [(f64, f64); 4] = [
     (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
 ];
 
+/// How far either side of a knot line `across-a-repeated-knot` asks for the normal, mm along x.
+const KNOT_SIDE: f64 = 5e-4;
+
 /// The slab of `across-a-repeated-knot`: knots along x at 0.5 twice (0), at 0.25, 0.5 and 0.75
 /// (1), or at 0.5 with knots inserted a hair (10⁻⁴) in from each end (2).
 fn knot_slab(kind: u64) -> KnotSlab {
@@ -1921,7 +1952,8 @@ fn knot_slab(kind: u64) -> KnotSlab {
 /// knot line or anywhere. The top is level along x at the side faces, so the blend's section
 /// there lies in the side face and the blend runs the edge's length exactly. The volume by the
 /// tube formula along the ball's centre curve (or the edge), its section in polar coordinates
-/// about the centre (or the edge), each knot span by itself. Judged by the truth.
+/// about the centre (or the edge), each knot span by itself. Judged by the truth, and by the
+/// normals just either side of each knot line on the top and on a round, which must agree.
 pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
     let slab = knot_slab(r.next_u64() % 3);
     let fillet = r.next_u64().is_multiple_of(2);
@@ -1951,6 +1983,10 @@ pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
             sweeps: slab.sweeps(cut),
             cut: vec![],
             join: vec![],
+        }),
+        normals: Some(Normals {
+            op: None,
+            points: slab.knot_normals(cut),
         }),
         variant: Some("fillets/across-a-repeated-knot"),
         ..Default::default()
@@ -4181,6 +4217,67 @@ mod tests {
             hair.blend_volume(Cut::Round(1.0), 4),
         );
         assert!((a - b).abs() < 1e-8, "{a} against {b}");
+    }
+
+    #[test]
+    fn the_knot_slabs_normals_agree_across_each_knot_line() {
+        for kind in 0..3 {
+            let slab = knot_slab(kind);
+            let base: Shape = slab.primitive().into();
+            let lines = slab.pieces().len() - 1;
+            for (cut, per) in [(Cut::Round(1.0), 2), (Cut::Chamfer(1.0, 1.0), 1)] {
+                let pts = slab.knot_normals(cut);
+                assert_eq!(pts.len(), 2 * per * lines);
+                let truth = Truth {
+                    base: base.clone(),
+                    sweeps: slab.sweeps(cut),
+                    cut: vec![],
+                    join: vec![],
+                };
+                for (p, n) in &pts {
+                    let n = n.unwrap();
+                    assert!((dot3(n, n) - 1.0).abs() < 1e-12);
+                    // A point of the result's boundary, the normal pointing out of it.
+                    let h = 1e-5;
+                    assert!(truth.contains(sub3(*p, mul3(n, h))), "{cut:?} {p:?}");
+                    assert!(!truth.contains(add3(*p, mul3(n, h))), "{cut:?} {p:?}");
+                }
+                // Each knot line's points: the left side's first, then the right side's.
+                for line in pts.chunks(2 * per) {
+                    for j in 0..per {
+                        let (l, r) = (line[j], line[per + j]);
+                        let gap = sub3(l.1.unwrap(), r.1.unwrap());
+                        assert!(dot3(gap, gap).sqrt() < 2e-3, "{l:?} against {r:?}");
+                        let apart = sub3(l.0, r.0);
+                        assert!(dot3(apart, apart).sqrt() < 4.0 * KNOT_SIDE);
+                    }
+                }
+                // On a round, the point is on the ball at the contact over x, its normal square
+                // to the centre curve's tangent (by differences) and at equal angles to the
+                // contacts' normals.
+                if let Cut::Round(r) = cut {
+                    let knots = slab
+                        .pieces()
+                        .iter()
+                        .skip(1)
+                        .map(|p| p.0)
+                        .collect::<Vec<_>>();
+                    for (i, &(p, n)) in pts.iter().skip(1).step_by(2).enumerate() {
+                        let side = if i % 2 == 0 { -KNOT_SIDE } else { KNOT_SIDE };
+                        let x = knots[i / 2] + side;
+                        let span = slab.span_of(x / SIDE);
+                        let (c, s) = slab.ball_in(span, x, r);
+                        let n = n.unwrap();
+                        let v = sub3(p, c);
+                        assert!((dot3(v, v).sqrt() - r).abs() < 1e-12);
+                        let [_, d1, _] = slab.round_spine(span, x, r);
+                        assert!(dot3(unit3(d1), n).abs() < 1e-8, "{x}");
+                        let m = unit3(sub3(s, c));
+                        assert!((dot3(n, m) + n[1]).abs() < 1e-12 && dot3(n, m) > 0.5);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
