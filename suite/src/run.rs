@@ -454,10 +454,23 @@ fn sampled_n(
     let n = pts.len() as f64;
     let f = truth.iter().filter(|&&t| t).count() as f64 / n;
     let bv = oracle::volume(bx);
-    // Five standard errors of a random sample bound the even one's, with a floor of two points'
-    // share for shapes the sample barely meets.
-    let allow = 5.0 * bv * (f * (1.0 - f) / n).sqrt() + 2.0 * bv / n;
-    (f * bv, allow, pts, truth)
+    (f * bv, sample_allowance(bv, n, f), pts, truth)
+}
+
+/// What a sample of `n` points in a box of volume `bv` may be off by in a volume whose share of
+/// the box is `f`. Five standard errors of a random sample bound the even one's, with a floor of
+/// two points' share for shapes the sample barely meets.
+fn sample_allowance(bv: f64, n: f64, f: f64) -> f64 {
+    let f = f.clamp(0.0, 1.0);
+    5.0 * bv * (f * (1.0 - f) / n).sqrt() + 2.0 * bv / n
+}
+
+/// [`sampled`]'s allowance for a shape whose volume the case states: the larger of the sample's
+/// own and the stated share's. A sample that meets a small piece seldom or never has seen too
+/// little of it to know its own error; the stated volume says how much there is to miss.
+fn stated_allowance(bx: oracle::Bounds, n: usize, own: f64, stated: Option<f64>) -> f64 {
+    let bv = oracle::volume(bx);
+    stated.map_or(own, |v| own.max(sample_allowance(bv, n as f64, v / bv)))
 }
 
 /// What the runner keeps of a result: its measure, and its moments or why the kernel refused them.
@@ -4133,10 +4146,10 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         // B8 and B9: the suite's own sample of the intersection, from the exact operands.
         let both = Shape::bool(Op::Intersection, c.a.clone(), c.b.clone());
         if let Some(bx) = oracle::bounds(&both) {
-            let (est, allow, pts, truth) = sampled(bx, |p| oracle::contains(&both, p));
+            let (est, own, pts, truth) = sampled(bx, |p| oracle::contains(&both, p));
             shared = truth.iter().any(|&t| t);
             let n = pts.len();
-            let allow = vb + allow;
+            let allow = vb + stated_allowance(bx, n, own, c.exact.intersection_volume);
             if let Some(i) = &i {
                 check(
                     "B8",
@@ -5351,6 +5364,29 @@ mod tests {
             _heights: &[f64],
         ) -> Result<(), Refusal> {
             Err(Refusal::new(self.0, "could not loft"))
+        }
+    }
+
+    #[test]
+    fn every_stated_intersection_volume_lies_within_b8s_allowance_of_the_sample() {
+        // A small cap the even sample misses altogether was a false alarm under the sample's own
+        // allowance, which for no point in is two points' share.
+        for c in cases(1) {
+            let Some(v) = c.exact.intersection_volume else {
+                continue;
+            };
+            let both = Shape::bool(Op::Intersection, c.a.clone(), c.b.clone());
+            let Some(bx) = oracle::bounds(&both) else {
+                continue;
+            };
+            let (est, own, pts, _) = sampled(bx, |p| oracle::contains(&both, p));
+            let allow = stated_allowance(bx, pts.len(), own, Some(v));
+            assert!(allow >= own, "{}", c.id);
+            assert!(
+                (est - v).abs() <= allow,
+                "{}: {est} against {v} ± {allow}",
+                c.id
+            );
         }
     }
 
