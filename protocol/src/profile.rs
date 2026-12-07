@@ -572,8 +572,17 @@ impl Seg {
                 if disc < 0.0 {
                     vec![]
                 } else {
+                    // The two roots without cancellation: a conic of weight 1 makes `ca` what
+                    // rounding leaves of a zero, and (−cb ± r)/2ca would lose every digit of the
+                    // root that lies in [0, 1] (W. H. Press et al., *Numerical Recipes*, 3rd ed.,
+                    // 2007, §5.6).
                     let r = disc.sqrt();
-                    vec![(-cb - r) / (2.0 * ca), (-cb + r) / (2.0 * ca)]
+                    let h = -0.5 * (cb + r.copysign(cb));
+                    if h == 0.0 {
+                        vec![-cb / (2.0 * ca)]
+                    } else {
+                        vec![h / ca, cc / h]
+                    }
                 }
             };
             return self.crossings(q, roots);
@@ -1454,6 +1463,38 @@ mod tests {
                 "{radius} for {center}"
             );
         }
+    }
+
+    #[test]
+    fn a_parabola_whose_apex_lies_far_holds_the_points_of_its_closed_form_area() {
+        // x = 5y²/4 closed by x = 5, |y| ≤ 2: the weight-1 conic leaves the quadratic's leading
+        // term what rounding makes of a zero, and the region is 40/3.
+        let p = Profile {
+            loops: vec![vec![
+                Seg::Line {
+                    a: [5.0, -2.0],
+                    b: [5.0, 2.0],
+                },
+                Seg::Conic {
+                    a: [5.0, 2.0],
+                    apex: [-5.0, 0.0],
+                    b: [5.0, -2.0],
+                    w: 1.0,
+                },
+            ]],
+        };
+        let n = 400;
+        let mut held = 0;
+        for i in 0..n {
+            for j in 0..n {
+                let x = 5.0 * (i as f64 + 0.5) / n as f64;
+                let y = -2.0 + 4.0 * (j as f64 + 0.5) / n as f64;
+                let inside = 4.0 * x > 5.0 * y * y;
+                assert_eq!(p.contains([x, y]), inside, "{x} {y}");
+                held += usize::from(inside);
+            }
+        }
+        assert!((held as f64 / (n * n) as f64 * 20.0 - 40.0 / 3.0).abs() < 0.01);
     }
 
     #[test]

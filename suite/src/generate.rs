@@ -10,6 +10,7 @@ use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod blends;
 mod chains;
+mod conics;
 mod cuts;
 mod drawing;
 mod edits;
@@ -771,6 +772,12 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 30,
         draw: invalid_size,
+    },
+    Family {
+        name: "dips-past-axis",
+        version: 1,
+        count: 8,
+        draw: conics::dips_past_axis,
     },
 ];
 
@@ -2342,6 +2349,36 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: cuts::shaft_off_bore,
+    },
+    Family {
+        name: "spheroids",
+        version: 1,
+        count: 24,
+        draw: conics::spheroids,
+    },
+    Family {
+        name: "paraboloid-tips",
+        version: 1,
+        count: 6,
+        draw: conics::paraboloid_tip,
+    },
+    Family {
+        name: "lemons-and-apples",
+        version: 1,
+        count: 16,
+        draw: conics::lemon_and_apple,
+    },
+    Family {
+        name: "conic-profiles",
+        version: 1,
+        count: 12,
+        draw: conics::conic_profiles,
+    },
+    Family {
+        name: "tangent-to-axis",
+        version: 1,
+        count: 12,
+        draw: conics::tangent_to_axis,
     },
 ];
 
@@ -8076,13 +8113,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "88ad9010e35a869c" {
+        if got != "81d2ff50faf6a23d" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "88ad9010e35a869c");
+        assert_eq!(got, "81d2ff50faf6a23d");
     }
 
     #[test]
