@@ -742,6 +742,51 @@ mod tests {
     }
 
     /// The pipe tee by the general solver against the tee's own closed-form spine.
+    /// A rod of radius ρ through a ball of radius R on its axis, its rim chamfered d along each
+    /// face: the section is the triangle on the edge and the two contacts, less (united) or with
+    /// (bored) the ball's circular segment under the chord along its face; Pappus turns it.
+    #[test]
+    fn a_coaxial_rod_and_ball_chamfer_as_pappus_says() {
+        let (big, rho, d) = (10.0f64, 4.0f64, 1.5f64);
+        let h = (big * big - rho * rho).sqrt();
+        let phi = h.patan2(rho);
+        let theta = 2.0 * (d / (2.0 * big)).pasin();
+        let pa = [big * (phi - theta).pcos(), big * (phi - theta).psin()];
+        let seg = 0.5 * big * big * (theta - theta.psin());
+        // The segment's centroid lies on the bisector of its arc, this far from the centre.
+        let rc = 4.0 * big * (0.5 * theta).psin().powi(3) / (3.0 * (theta - theta.psin()));
+        let seg_x = rc * (phi - 0.5 * theta).pcos();
+        for (join, up) in [(Join::Union, 1.0), (Join::Difference, -1.0)] {
+            let pb = [rho, h + up * d];
+            let tri = 0.5 * ((pa[0] - rho) * (pb[1] - h) - (pb[0] - rho) * (pa[1] - h)).abs();
+            let tri_x = (rho + pa[0] + pb[0]) / 3.0;
+            let want = TAU * (tri * tri_x - up * seg * seg_x);
+            let pair = Pair {
+                a: Surf::Sphere {
+                    o: [0.0; 3],
+                    radius: big,
+                },
+                b: Surf::Cylinder {
+                    o: [0.0; 3],
+                    a: Z,
+                    radius: rho,
+                },
+                join,
+                o: [0.0; 3],
+                e1: X,
+                e2: Y,
+                e3: Z,
+                start: [rho, h],
+                mirror: true,
+            };
+            let v = pair.chamfer_volume(d, d);
+            assert!(
+                (v - want).abs() < 1e-8 * want,
+                "{join:?}: {v} against {want}"
+            );
+        }
+    }
+
     #[test]
     fn the_general_solver_keeps_the_tee() {
         for (rho, union) in [(1.8, true), (3.0, false)] {
@@ -779,7 +824,7 @@ mod tests {
 
 /// What a case of a pair blends: a round of `r`, or a chamfer `d` along A and `d2` along B.
 #[derive(Clone, Copy, Debug)]
-enum Blend {
+pub(super) enum Blend {
     Round(f64),
     Chamfer(f64, f64),
 }
@@ -832,7 +877,7 @@ fn blended(
 }
 
 /// A drawn case: the base, the truth, the result's volume and the feature as a one-step chain.
-fn case(
+pub(super) fn case(
     pair: &Pair,
     base: Shape,
     base_volume: f64,

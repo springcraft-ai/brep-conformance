@@ -1144,6 +1144,83 @@ pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// [`pipe_tee_junction`] chamfered: the saddle edge where the stem meets the bar, or the bore's
+/// upper rim, chamfered 1, or 1 along the bar and 0.5 along the stem, by the general pair solver.
+/// Judged by the truth; the volume by the tube formula over the chamfer's ruled section.
+pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
+    use super::pairs::{Blend, Join, Pair, Surf, case};
+    let union = r.next_u64().is_multiple_of(2);
+    let ratios: &[f64] = if union { &[0.3, 0.5, 0.8] } else { &[0.3, 0.5] };
+    let ratio = ratios[(r.next_u64() % ratios.len() as u64) as usize];
+    let tee = Tee {
+        big: 6.0,
+        rho: 6.0 * ratio,
+        r: 1.0,
+        union,
+    };
+    let blend = if r.next_u64().is_multiple_of(2) {
+        Blend::Chamfer(1.0, 1.0)
+    } else {
+        Blend::Chamfer(1.0, 0.5)
+    };
+    let seam = match r.next_u64() % 3 {
+        0 => FRAC_PI_2,
+        1 => -FRAC_PI_2,
+        _ => r.range(0.0, TAU),
+    };
+    let (len, top) = (30.0, 14.0);
+    let bar = seamed_cylinder([-len / 2.0, 0.0, 0.0], [1.0, 0.0, 0.0], tee.big, len, seam);
+    let stem_turn = r.range(0.0, TAU);
+    let shared = tee.shared_half();
+    let bar_volume = PI * tee.big * tee.big * len;
+    let (base, base_volume) = if union {
+        let stem = seamed_cylinder([0.0; 3], [0.0, 0.0, 1.0], tee.rho, top, stem_turn);
+        let v = bar_volume + PI * tee.rho * tee.rho * top - shared;
+        (Shape::bool(Op::Union, bar, stem), v)
+    } else {
+        let bore = seamed_cylinder(
+            [0.0, 0.0, -top],
+            [0.0, 0.0, 1.0],
+            tee.rho,
+            2.0 * top,
+            stem_turn,
+        );
+        (
+            Shape::bool(Op::Difference, bar, bore),
+            bar_volume - 2.0 * shared,
+        )
+    };
+    let pair = Pair {
+        a: Surf::Cylinder {
+            o: [0.0; 3],
+            a: [1.0, 0.0, 0.0],
+            radius: tee.big,
+        },
+        b: Surf::Cylinder {
+            o: [0.0; 3],
+            a: [0.0, 0.0, 1.0],
+            radius: tee.rho,
+        },
+        join: if union { Join::Union } else { Join::Difference },
+        o: [0.0; 3],
+        e1: [1.0, 0.0, 0.0],
+        e2: [0.0, 1.0, 0.0],
+        e3: [0.0, 0.0, 1.0],
+        start: [tee.rho, tee.big],
+        mirror: true,
+    };
+    let t = r.range(0.0, TAU);
+    case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        [10.0, 0.0, tee.big],
+        "chamfers/pipe-tee-junction",
+    )
+}
+
 /// A floor round of radius `r` along the foot of a wall `x = wall` that a round hole of radius
 /// `hole` pierces about the line `y = mid`, `z = high` along x, its lowest point under the ball's
 /// centre height. Away from the hole the ball's centre runs at `(wall − r, y, r)`; where the wall's
