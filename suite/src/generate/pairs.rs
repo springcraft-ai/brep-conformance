@@ -787,6 +787,24 @@ mod tests {
         }
     }
 
+    /// The cone through a cone draws in every blend and join, the blend a small part of the base.
+    #[test]
+    fn a_cone_through_a_cone_draws_every_blend() {
+        for union in [true, false] {
+            for blend in [
+                Blend::Round(1.0),
+                Blend::Chamfer(1.0, 1.0),
+                Blend::Chamfer(1.0, 0.5),
+            ] {
+                let started = std::time::Instant::now();
+                let (_, _, exact) = cone_through_a_cone(union, blend, 1.0);
+                let v = exact.result_volume.unwrap();
+                eprintln!("{union} {blend:?}: {v} in {:?}", started.elapsed());
+                assert!(v > 200.0 && v < 600.0, "{v}");
+            }
+        }
+    }
+
     #[test]
     fn the_general_solver_keeps_the_tee() {
         for (rho, union) in [(1.8, true), (3.0, false)] {
@@ -918,10 +936,11 @@ fn over_disc(f: impl Fn(f64, f64) -> f64, cx: f64, rad: f64) -> f64 {
 
 /// Curved faces against curved faces, off any common axis, by the draft's placements: a rod of
 /// radius 3 through a ball of radius 10, its axis 4 from the centre, and a rod of radius 2 through
-/// the tube of a ring (major 10, minor 3) square to its plane; each united (concave) or bored
-/// (convex), its upper edge rounded 1, chamfered 1 or chamfered 1 along the ball or ring and 0.5
-/// along the rod; the bore through the ring at 0.3 of those, which leaves the ball room in the
-/// tube. Judged by the truth; the volume by the tube formula.
+/// the tube of a ring (major 10, minor 3) square to its plane; and the cones of [`cone_on_a_bar`]
+/// and [`cone_through_a_cone`]. Each united (concave) or bored (convex), its upper edge rounded 1,
+/// chamfered 1 or chamfered 1 along the ball, ring or cone and 0.5 along the rod or the other
+/// cone; the bore through the ring at 0.3 of those, which leaves the ball room in the tube. Judged
+/// by the truth; the volume by the tube formula.
 pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
     use crate::generate::{Op, Primitive};
     use crate::model::Frame;
@@ -935,8 +954,10 @@ pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::ge
     let mut blend = scaled(1.0, pick);
     let t = r.range(0.0, TAU);
     let join = if union { Join::Union } else { Join::Difference };
-    if r.next_u64().is_multiple_of(3) {
-        return cone_on_a_bar(union, blend, t);
+    match r.next_u64() % 4 {
+        0 => return cone_on_a_bar(union, blend, t),
+        1 => return cone_through_a_cone(union, blend, t),
+        _ => {}
     }
     let (a, ball, rod, axis, start, shared, face) = if r.next_u64().is_multiple_of(2) {
         let shared = over_disc(|x, y| 2.0 * (100.0 - x * x - y * y).sqrt(), 4.0, 3.0);
@@ -1091,6 +1112,98 @@ fn cone_on_a_bar(union: bool, blend: Blend, t: f64) -> crate::generate::Drawn {
         blend,
         t,
         [12.0, 0.0, big],
+        "fillets/analytic-pairs-off-axis",
+    )
+}
+
+/// The cones of `analytic-pairs-off-axis`: two cones of base radius 5 and height 10, their axes
+/// 60° apart. The draft's placement, both bases centred at the origin, crosses the sides in two
+/// branches that meet at two vertices and end on the bases; the definitions judge no blend there
+/// as one closed edge. So the second cone's apex is put inside the first, at (0, 0, 3) on its axis,
+/// and its axis leans 60° from the first's toward +x: every ray from that apex inside the second
+/// cone rises, and leaves the first through its side before the second's base, so the sides cross
+/// in one closed loop round the second's axis, and both bases stay clear of it. United (a spike
+/// standing out of the first cone's side) or cut (a conical hole into it).
+///
+/// The shared volume is the second cone's tip inside the first: from its apex, each direction
+/// inside it runs to where the first cone's side leaves off, so in spherical coordinates about its
+/// axis it is `∫∫ t³/3 sin θ dθ dψ`, a smooth integrand.
+fn cone_through_a_cone(union: bool, blend: Blend, t: f64) -> crate::generate::Drawn {
+    use crate::generate::{Op, Primitive};
+    use crate::model::Frame;
+    let half = 0.5f64.patan();
+    let (sl, cl) = (3f64.sqrt() / 2.0, 0.5);
+    let apex = [0.0, 0.0, 3.0];
+    let axis = [sl, 0.0, cl];
+    let e1 = [cl, 0.0, -sl];
+    let a = Surf::Cone {
+        o: [0.0, 0.0, 10.0],
+        a: [0.0, 0.0, -1.0],
+        half,
+    };
+    let b = Surf::Cone {
+        o: apex,
+        a: axis,
+        half,
+    };
+    let first = Primitive::Cone {
+        frame: Frame::at([0.0; 3]),
+        bottom: 5.0,
+        top: 0.0,
+        height: 10.0,
+    };
+    let second = Primitive::Cone {
+        frame: Frame::along(add(apex, mul(axis, 10.0)), mul(axis, -1.0)),
+        bottom: 5.0,
+        top: 0.0,
+        height: 10.0,
+    };
+    let (sh, ch) = half.psin_cos();
+    let exit = |u: Vec3| {
+        a.crossings(apex, u, 20.0)
+            .first()
+            .copied()
+            .expect("a ray from the apex leaves the first cone")
+    };
+    let shared = swept::integrate2(
+        |psi, theta| {
+            let (sp, cp) = psi.psin_cos();
+            let (st, ct) = theta.psin_cos();
+            let u = add(
+                mul(axis, ct),
+                mul(add(mul(e1, cp), mul([0.0, 1.0, 0.0], sp)), st),
+            );
+            exit(u).powi(3) / 3.0 * st
+        },
+        [0.0, TAU],
+        [0.0, half],
+    );
+    let cone = PI * 25.0 * 10.0 / 3.0;
+    let (base, base_volume) = if union {
+        (Shape::bool(Op::Union, first, second), 2.0 * cone - shared)
+    } else {
+        (Shape::bool(Op::Difference, first, second), cone - shared)
+    };
+    let g = add(mul(axis, ch), mul(e1, sh));
+    let reach = exit(g);
+    let pair = Pair {
+        a,
+        b,
+        join: if union { Join::Union } else { Join::Difference },
+        o: apex,
+        e1,
+        e2: [0.0, 1.0, 0.0],
+        e3: axis,
+        start: [reach * sh, reach * ch],
+        mirror: true,
+    };
+    case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        [-2.5, 0.0, 5.0],
         "fillets/analytic-pairs-off-axis",
     )
 }
