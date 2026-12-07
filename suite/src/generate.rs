@@ -15,7 +15,9 @@ mod edits;
 mod hard;
 mod parts;
 mod paths;
+mod plane;
 mod robust;
+mod rolling;
 
 pub use paths::{DIRS, test_path};
 
@@ -1276,6 +1278,12 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: blends::face_fillet,
     },
     FeatureFamily {
+        name: "fillet-turned-rims",
+        version: 1,
+        count: 18,
+        draw: rolling::turned_rim,
+    },
+    FeatureFamily {
         name: "full-rounds",
         version: 1,
         count: 20,
@@ -1844,6 +1852,18 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 30,
         draw: |r| pair(lofts(r)),
+    },
+    Family {
+        name: "fillet-onto-an-earlier-round-prism",
+        version: 1,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_prism,
+    },
+    Family {
+        name: "fillet-onto-an-earlier-round-turned",
+        version: 1,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_turned,
     },
     Family {
         name: "chain-after-union-l",
@@ -7997,13 +8017,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e9ffe3c92f73e60f" {
+        if got != "8adc339210fa04bf" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e9ffe3c92f73e60f");
+        assert_eq!(got, "8adc339210fa04bf");
     }
 
     #[test]
