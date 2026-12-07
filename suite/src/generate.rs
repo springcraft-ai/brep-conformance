@@ -93,6 +93,43 @@ pub struct Exact {
     pub itself: bool,
     /// The loft's sections leave one answer, and it is `b`.
     pub loft_is_b: bool,
+    /// A STEP file written by hand that the case reads instead of building `a`.
+    pub fixture: Option<Fixture>,
+}
+
+/// A STEP file written by hand, kept in `suite/fixtures/step/`, that a case reads instead of a
+/// shape the suite builds or writes: for what the suite's own writer never puts in a file. `a` is
+/// the solid the file describes and `b` what the case must end with, the act's result where it has
+/// one; both are only what holds the sample points, and the measures are stated here and in
+/// `result_volume` and `result_area`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fixture {
+    /// The file's name in that folder.
+    pub name: &'static str,
+    pub text: &'static str,
+    pub read: ReadAs,
+    /// The volume and area of the solid the file describes.
+    pub volume: f64,
+    pub area: f64,
+    /// Its pieces, tunnels and voids, where the case checks them.
+    pub betti: Option<[u64; 3]>,
+    /// An act on the solid read, whose result must be `b`.
+    pub feature: Option<Feature>,
+}
+
+/// What the kernel must do with a fixture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadAs {
+    /// Read it as the solid it describes.
+    Solid,
+    /// Sew its loose faces, at this tolerance, into the solid they bound.
+    Sewn(f64),
+    /// Refuse it: the file names something it does not hold.
+    Refused,
+    /// Refuse to sew its loose faces, at this tolerance: they bound no solid.
+    Unsewn(f64),
+    /// Refuse it, or read it and find what it read invalid.
+    Flagged,
 }
 
 /// One step of a chain, applied to the solid so far.
@@ -2530,6 +2567,14 @@ pub fn cases(seed: u64) -> Vec<Case> {
             if let Some(how) = exact.step_as {
                 key = format!("{key}|{how:?}");
             }
+            // A fixture is told apart by its file and the act on it.
+            if let Some(fx) = &exact.fixture {
+                key = format!("{key}|{}|{:?}|{:?}", fx.name, fx.read, fx.feature);
+            }
+            let refuse = exact
+                .fixture
+                .as_ref()
+                .is_some_and(|fx| matches!(fx.read, ReadAs::Refused | ReadAs::Unsewn(_)));
             out.push(Case {
                 id: format!("{}-{:016x}", f.name, fnv(&rounded_floats(&key))),
                 family: f.name,
@@ -2539,7 +2584,7 @@ pub fn cases(seed: u64) -> Vec<Case> {
                 exact,
                 motion,
                 feature: None,
-                refuse: false,
+                refuse,
                 step: true,
                 matrix: None,
                 nist: None,

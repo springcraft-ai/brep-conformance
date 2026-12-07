@@ -400,6 +400,13 @@ volume and area, and place the sample points as the prism does. The file's meani
 format, not from another kernel. B17, by contrast, sends a kernel's own output back through its own
 reader. A kernel can pass B17 while writing files that no other reader understands.
 
+Some files are written by hand and kept in `suite/fixtures/step/`, for what the suite's writer never
+puts in a file: a looser stated uncertainty, an assembly, a degenerate edge. Each states the solid it
+describes in closed form, and B22 judges the read solid the same way. Where the case then acts on
+the solid read, B14 and B15 judge the result as they judge a feature's. A file that names something
+it does not hold must be refused under B18, and a file that describes an invalid solid must be
+refused or found invalid by the kernel's checker.
+
 When the suite is run with `--peer`, a second kernel reads what the first writes. The suite reports
 whether the second kernel reads the solid that the suite's sample describes. This is reported as
 interop, apart from the score. A mismatch may be the fault of either kernel, so it counts against

@@ -1423,6 +1423,161 @@ fn run_step<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case) -> Value {
     header(outcome, ops, checks)
 }
 
+/// Runs a case whose input is a STEP file written by hand. The solid the kernel reads, or sews
+/// from the file's loose faces, must be valid, meet the file's closed forms through the tiers and
+/// place the sample points as `a` holds them (B22, B36 for a sew), with its Betti numbers where the
+/// case knows them (B19). An act on it is then judged as a feature's result is (B1, B14, B15),
+/// against `result_volume`, `result_area` and `b`. A file the reader must not take is refused
+/// (B18), or, where it may be taken, found invalid by the kernel's checker.
+fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
+    k: &mut K,
+    c: &Case,
+    fx: &crate::generate::Fixture,
+) -> Value {
+    use crate::generate::ReadAs;
+    let call = match fx.read {
+        ReadAs::Sewn(_) | ReadAs::Unsewn(_) => "sew",
+        _ => "read_step",
+    };
+    let lacking = lacks(k);
+    let act_lacking = fx
+        .feature
+        .as_ref()
+        .is_some_and(|f| lacking.iter().any(|u| u == f.act.word()));
+    if lacking.iter().any(|u| u == call) || act_lacking {
+        return finish(c, Outcome::Unsupported, vec![], vec![]);
+    }
+    match fx.read {
+        ReadAs::Refused => {
+            return refusal(c, call, attempt(|| k.read_step(fx.text).map(|_| ())));
+        }
+        ReadAs::Unsewn(t) => {
+            return refusal(c, call, attempt(|| k.sew(fx.text, t).map(|_| ())));
+        }
+        ReadAs::Flagged => {
+            let r = attempt(|| {
+                let s = k.read_step(fx.text)?;
+                export::keep("read", "main", &s);
+                k.check(&s)
+            });
+            let (outcome, detail) = match &r {
+                Ok(issues) if !issues.is_empty() => (
+                    Outcome::Pass,
+                    format!("read and found invalid: {}", issues.join("; ")),
+                ),
+                Ok(_) => (Outcome::Fail, "read and found valid".to_string()),
+                // A kernel that says it cannot do this has not judged the file.
+                Err(Ran::Refused(e)) if e.kind != Kind::Unsupported => {
+                    (Outcome::Pass, format!("refused, {e}"))
+                }
+                Err(e) => (e.outcome(), e.message()),
+            };
+            let ops =
+                vec![json!({"op": call, "outcome": if r.is_ok() { "done" } else { "refused" }})];
+            let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
+            return finish(c, outcome, ops, checks);
+        }
+        ReadAs::Solid | ReadAs::Sewn(_) => {}
+    }
+    let (s, op) = match timed(c, call, || match fx.read {
+        ReadAs::Sewn(t) => k.sew(fx.text, t),
+        _ => k.read_step(fx.text),
+    }) {
+        Ok(x) => x,
+        Err(v) => return v,
+    };
+    export::keep("read", "main", &s);
+    let mut ops = vec![op];
+    let g = got(k, &s);
+    let clause = if call == "sew" { "B36" } else { "B22" };
+    let vb = volume_bound(fx.area, fx.volume);
+    let (dv, da) = (g.volume - fx.volume, g.area - fx.area);
+    let mut checks = vec![record(
+        clause,
+        tiers(|| {
+            valid(&g.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(fx.area))
+        }),
+        format!("read: ; {}", g.issues.join("; ")),
+    )];
+    // Sample points against a shape: the kernel's placing of them, against `holds`.
+    let sampled = |k: &mut K, s: &K::Solid, bx: oracle::Bounds, holds: &dyn Fn(Vec3) -> bool| {
+        let pts = oracle::samples(bx, SAMPLES);
+        placed(k, s, &pts).map(|r| {
+            r.map(|placed| {
+                let off = pts
+                    .iter()
+                    .zip(&placed)
+                    .filter(|(q, g)| holds(**q) != **g)
+                    .count();
+                (off, pts.len())
+            })
+        })
+    };
+    let note = |r: Option<Result<(usize, usize), String>>, clause: &str, what: &str| match r {
+        Some(Ok((off, n))) => Some(record(
+            clause,
+            tally("sample points placed wrongly", off, 1),
+            format!("{off} of {n} sample points against {what}"),
+        )),
+        Some(Err(why)) => Some(record(clause, false, why)),
+        None => None,
+    };
+    if let Some(bx) = oracle::bounds(&c.a) {
+        let r = sampled(k, &s, bx, &|q| oracle::contains(&c.a, q));
+        checks.extend(note(r, clause, "the solid the file describes"));
+    }
+    if let Some(want) = fx.betti
+        && let Ok(got) = attempt(|| k.betti(&s))
+    {
+        checks.push(record("B19", betti_same(got, want), "the solid read"));
+    }
+    if let Some(f) = &fx.feature {
+        let (r, op) = match timed(c, f.act.word(), || act(k, &s, f)) {
+            Ok(x) => x,
+            Err(mut v) => {
+                // The read's checks stand beside the act's failure.
+                let mut all = checks;
+                all.extend(v["checks"].as_array().cloned().unwrap_or_default());
+                v["checks"] = json!(all);
+                let mut o = ops;
+                o.extend(v["ops"].as_array().cloned().unwrap_or_default());
+                v["ops"] = json!(o);
+                return v;
+            }
+        };
+        export::keep("after", "main", &r);
+        ops.push(op);
+        let h = got(k, &r);
+        let want_volume = c.exact.result_volume.unwrap_or(f64::NAN);
+        let want_area = c.exact.result_area.unwrap_or(f64::NAN);
+        checks.push(record("B1", valid(&h.issues), h.issues.join("; ")));
+        let vb = volume_bound(fx.area + want_area, fx.volume + want_volume);
+        let (dv, da) = (h.volume - want_volume, h.area - want_area);
+        checks.push(record(
+            "B14",
+            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(want_area))),
+            String::new(),
+        ));
+        let bx = oracle::bounds(&c.a).zip(want_bounds(c)).map(|(x, y)| {
+            (
+                [0, 1, 2].map(|i| x.0[i].min(y.0[i])),
+                [0, 1, 2].map(|i| x.1[i].max(y.1[i])),
+            )
+        });
+        if let Some(bx) = bx {
+            let r = sampled(k, &r, bx, &|q| want_holds(c, q));
+            checks.extend(note(r, "B15", "the blended solid"));
+        }
+    }
+    let ok = checks.iter().all(|c| c["ok"] == json!(true));
+    finish(
+        c,
+        if ok { Outcome::Pass } else { Outcome::Fail },
+        ops,
+        checks,
+    )
+}
+
 /// Runs one transform case (B25): `c.a` moved by `m` holds the moved sample points, with its volume
 /// and area scaled.
 fn run_transform<K: Kernel<Solid: Clone + 'static>>(
@@ -2991,6 +3146,9 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
     c: &Case,
     peer: Option<&mut Remote>,
 ) -> Value {
+    if let Some(fx) = &c.exact.fixture {
+        return run_fixture(k, c, fx);
+    }
     if c.exact.itself {
         return run_itself(k, c);
     }
@@ -4768,5 +4926,107 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// A kernel whose every solid has the one volume and area given, which reads any file, or
+    /// refuses every file, and whose checker reports what it is given.
+    struct Reads {
+        volume: f64,
+        area: f64,
+        refuses: bool,
+        issues: Vec<String>,
+    }
+
+    impl Kernel for Reads {
+        type Solid = ();
+        fn supports(&self) -> Vec<String> {
+            brep_protocol::FUNCTIONS
+                .iter()
+                .map(|&f| f.to_string())
+                .collect()
+        }
+        fn name(&self) -> String {
+            "reads".into()
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn tolerance(&self) -> f64 {
+            TOLERANCE
+        }
+        fn make(&mut self, _p: &Primitive) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn union(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn intersection(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn difference(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn volume(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(self.volume)
+        }
+        fn area(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(self.area)
+        }
+        fn check(&mut self, _s: &()) -> Result<Vec<String>, Refusal> {
+            Ok(self.issues.clone())
+        }
+        fn read_step(&mut self, _text: &str) -> Result<(), Refusal> {
+            if self.refuses {
+                return Err(Refusal::invalid("the file names a part it does not hold"));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_fixture_is_read_and_judged_by_its_own_closed_forms_or_refused() {
+        use crate::generate::{Fixture, ReadAs};
+        let mut c = cases(1)
+            .into_iter()
+            .find(|c| c.family == "step-corpus")
+            .unwrap();
+        c.exact.fixture = Some(Fixture {
+            name: "made-up.stp",
+            text: "ISO-10303-21;",
+            read: ReadAs::Solid,
+            volume: 2600.0,
+            area: 1322.0,
+            betti: None,
+            feature: None,
+        });
+        let kernel = |volume: f64, refuses: bool, issues: &[&str]| Reads {
+            volume,
+            area: 1322.0,
+            refuses,
+            issues: issues.iter().map(|s| s.to_string()).collect(),
+        };
+        let run = |c: &Case, mut k: Reads| run_case(&mut k, c, None);
+        let v = run(&c, kernel(2600.0, false, &[]));
+        assert_eq!(v["outcome"], "pass", "{v}");
+        assert_eq!(v["checks"][0]["clause"], "B22");
+        assert_eq!(run(&c, kernel(2601.0, false, &[]))["outcome"], "fail");
+        assert_eq!(run(&c, kernel(2600.0, true, &[]))["outcome"], "refused");
+        for (how, refuses, issues, outcome) in [
+            (ReadAs::Refused, true, &[][..], "pass"),
+            (ReadAs::Refused, false, &[], "fail"),
+            (ReadAs::Flagged, true, &[], "pass"),
+            (
+                ReadAs::Flagged,
+                false,
+                &["a void outside its shell"],
+                "pass",
+            ),
+            (ReadAs::Flagged, false, &[], "fail"),
+        ] {
+            c.exact.fixture.as_mut().unwrap().read = how;
+            let v = run(&c, kernel(2600.0, refuses, issues));
+            assert_eq!(v["outcome"], outcome, "{how:?} {refuses} {v}");
+            assert_eq!(v["checks"][0]["clause"], "B18");
+        }
     }
 }
