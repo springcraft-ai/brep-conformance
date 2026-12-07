@@ -363,6 +363,26 @@ pub fn samples((lo, hi): Bounds, n: usize) -> Vec<Vec3> {
         .collect()
 }
 
+/// How much farther than the band [`near_boundary`] looks. Every direction lies within 27.6° of
+/// one of its 26 (a cube's faces, edges and corners), and 1/cos 27.6° < 1.2, so a probe this far
+/// out reaches past a flat boundary anywhere within the band.
+const REACH: f64 = 1.2;
+
+/// Whether the exact boundary of the solid `holds` describes passes within `band` of `p`, where
+/// the classifier may answer "on" and so may fold either way. The suite looks 1.2 · `band` from
+/// `p` toward a cube's 6 faces, 12 edges and 8 corners: `p` is near when one of those 26 points
+/// lies on the other side. Every boundary is flat at that scale, so each point within `band` of
+/// it is found, as is a point up to 1.2 · `band` from it.
+pub fn near_boundary(holds: impl Fn(Vec3) -> bool, p: Vec3, band: f64) -> bool {
+    let side = holds(p);
+    let r = REACH * band;
+    (0..27).filter(|&i| i != 13).any(|i| {
+        let d = [i % 3, i / 3 % 3, i / 9].map(|k| k as f64 - 1.0);
+        let s = r / dot(d, d).sqrt();
+        holds(add(p, scale(d, s))) != side
+    })
+}
+
 /// The suite's estimate of the area the shape cuts from the plane through `origin` square to
 /// `normal`, and its allowance: `n` points of a shifted Halton sequence over a square of the plane
 /// that covers the shape's box, five standard errors and two points' share.
@@ -511,5 +531,50 @@ mod tests {
             (got - 4.0 / 3.0 * PI).abs() < 5.0 * sigma,
             "{got} ± {sigma}"
         );
+    }
+
+    #[test]
+    fn every_direction_lies_near_enough_one_of_the_26_probes() {
+        // Directions spread over the sphere by a Fibonacci lattice: each is within the angle whose
+        // cosine is 1/1.2 of one of the probes, so a probe reaches past a plane within the band.
+        let n = 200_000;
+        let mut worst = 1.0_f64;
+        for i in 0..n {
+            let z = 1.0 - (2.0 * i as f64 + 1.0) / n as f64;
+            let t = i as f64 * PI * (3.0 - 5f64.sqrt());
+            let r = (1.0 - z * z).sqrt();
+            let u = [r * t.cos(), r * t.sin(), z];
+            let best = (0..27)
+                .filter(|&i| i != 13)
+                .map(|i| {
+                    let d = [i % 3, i / 3 % 3, i / 9].map(|k| k as f64 - 1.0);
+                    dot(u, d) / dot(d, d).sqrt()
+                })
+                .fold(f64::NEG_INFINITY, f64::max);
+            worst = worst.min(best);
+        }
+        assert!(
+            worst * REACH > 1.0,
+            "the worst direction's cosine is {worst}"
+        );
+    }
+
+    #[test]
+    fn a_point_within_the_band_of_a_ball_or_a_box_corner_is_near_and_one_past_it_is_not() {
+        let ball = |p: Vec3| dot(p, p) <= 1.0;
+        let band = 1e-6;
+        for k in 0..50 {
+            let (a, b) = (0.37 + 0.731 * k as f64, 0.11 + 0.293 * k as f64);
+            let u = [a.cos() * b.sin(), a.sin() * b.sin(), b.cos()];
+            for (d, near) in [(0.999, true), (-0.999, true), (1.25, false), (-1.25, false)] {
+                let p = scale(u, 1.0 + d * band);
+                assert_eq!(near_boundary(ball, p, band), near, "{p:?}");
+            }
+        }
+        // Outside a box's corner, along its diagonal.
+        let cube = |p: Vec3| (0..3).all(|k| (0.0..=1.0).contains(&p[k]));
+        let s = band / 3f64.sqrt();
+        assert!(near_boundary(cube, [1.0 + 0.99 * s; 3], band));
+        assert!(!near_boundary(cube, [1.0 + 1.3 * s; 3], band));
     }
 }

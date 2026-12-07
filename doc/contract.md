@@ -237,6 +237,16 @@ the check. Giving no answer means refusing as `failed` or `invalid`, running out
 crashing. The reason is that a result whose points the kernel cannot place has not been shown to be
 the right solid.
 
+A sample point within `10·ε` of the exact boundary may be answered either way, in B9, B15, B22, B25,
+B32, B34 and B36. There [`classify`](api.md#classify) may give `"on"`, and `"on"` counts as in, so
+neither answer is a fault. The suite finds such a point from the exact solid alone: it looks `12·ε`
+from the point toward the 6 faces, 12 edges and 8 corners of a cube, and the point is near when one
+of those 26 points lies on the other side. Every direction lies within 28° of one of the 26, so
+every point within `10·ε` of a boundary that is flat at that scale is found, and none farther than
+`12·ε` from it. Where the points are mapped before the kernel is asked, as in B25 and B32, the
+distance is taken where the kernel was asked. The count of points placed differently leaves these
+out, and the check's note says how many were excused.
+
 The suite's membership test follows each definition in [api.md](api.md). A profile's region is
 tested by winding number: exactly for lines and arcs, and from a fine polygon for a spline. For the
 swept solids:

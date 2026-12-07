@@ -252,6 +252,62 @@ fn placed<K: Kernel>(k: &mut K, s: &K::Solid, pts: &[Vec3]) -> Option<Result<Vec
     }
 }
 
+/// How far from the exact boundary a sample point's answer is excused: `classify` may answer "on"
+/// out to this distance, and "on" folds to in, so either answer there is allowed (#150).
+const EXCUSED: f64 = 10.0 * TOLERANCE;
+
+/// Points the kernel placed: how many it placed otherwise than `truth`, the exact solid `holds`
+/// does, leaving out the points within [`EXCUSED`] of its boundary; and how many it placed
+/// otherwise there, excused. B9, B15, B22, B25, B32, B34 and B36 count this way.
+fn misplaced(
+    pts: &[Vec3],
+    got: &[bool],
+    truth: &[bool],
+    holds: impl Fn(Vec3) -> bool,
+) -> (usize, usize) {
+    let (mut off, mut excused) = (0, 0);
+    for ((&p, g), t) in pts.iter().zip(got).zip(truth) {
+        if g != t {
+            if oracle::near_boundary(&holds, p, EXCUSED) {
+                excused += 1;
+            } else {
+                off += 1;
+            }
+        }
+    }
+    (off, excused)
+}
+
+/// The words a count of points placed differently ends with: how many of them were excused.
+fn excused_words(excused: usize) -> String {
+    if excused == 0 {
+        String::new()
+    } else {
+        format!(", {excused} more within 10ε of the boundary excused")
+    }
+}
+
+/// The point `m` maps to `x`: the suite asks the kernel at mapped points, and holds them to the
+/// exact solid at their preimage. `None` for a singular matrix.
+fn unapply(m: &[[f64; 4]; 3], x: Vec3) -> Option<Vec3> {
+    let a = |i: usize, j: usize| m[i][j];
+    let det = a(0, 0) * (a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1))
+        - a(0, 1) * (a(1, 0) * a(2, 2) - a(1, 2) * a(2, 0))
+        + a(0, 2) * (a(1, 0) * a(2, 1) - a(1, 1) * a(2, 0));
+    if det == 0.0 || !det.is_finite() {
+        return None;
+    }
+    let b = [0, 1, 2].map(|i| x[i] - m[i][3]);
+    // Cramer's rule: each coordinate is the determinant with its column replaced by `b`.
+    Some([0, 1, 2].map(|j| {
+        let c = |i: usize, k: usize| if k == j { b[i] } else { a(i, k) };
+        (c(0, 0) * (c(1, 1) * c(2, 2) - c(1, 2) * c(2, 1))
+            - c(0, 1) * (c(1, 0) * c(2, 2) - c(1, 2) * c(2, 0))
+            + c(0, 2) * (c(1, 0) * c(2, 1) - c(1, 1) * c(2, 0)))
+            / det
+    }))
+}
+
 fn unplaced(why: &str) -> String {
     format!("classify gave no answer: {why}")
 }
@@ -1226,17 +1282,19 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             let lo = [0, 1, 2].map(|i| x.0[i].min(y.0[i]));
             let hi = [0, 1, 2].map(|i| x.1[i].max(y.1[i]));
             let pts = oracle::samples((lo, hi), SAMPLES);
-            let truth: Vec<bool> = pts.iter().map(|&p| want_holds(c, p)).collect();
+            let holds = |p: Vec3| want_holds(c, p);
+            let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
             let blended = attempt(|| act(k, &a, f)).ok();
             match blended.and_then(|s| placed(k, &s, &pts)) {
                 Some(Ok(gotten)) => {
-                    let off = gotten.iter().zip(&truth).filter(|(g, t)| g != t).count();
+                    let (off, excused) = misplaced(&pts, &gotten, &truth, holds);
                     check(
                         "B15",
                         tally("sample points placed wrongly", off, 1),
                         format!(
-                            "{off} of {} sample points against the blended solid",
-                            pts.len()
+                            "{off} of {} sample points against the blended solid{}",
+                            pts.len(),
+                            excused_words(excused)
                         ),
                     );
                 }
@@ -1400,15 +1458,16 @@ fn run_step<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case) -> Value {
         let pts = oracle::samples(bx, SAMPLES);
         match placed(k, &s, &pts) {
             Some(Ok(placed)) => {
-                let off = pts
-                    .iter()
-                    .zip(&placed)
-                    .filter(|(q, g)| oracle::contains(&c.a, **q) != **g)
-                    .count();
+                let holds = |q: Vec3| oracle::contains(&c.a, q);
+                let truth: Vec<bool> = pts.iter().map(|&q| holds(q)).collect();
+                let (off, excused) = misplaced(&pts, &placed, &truth, holds);
                 checks.push(record(
                     "B22",
                     tally("sample points placed wrongly", off, 1),
-                    format!("{off} sample points placed differently"),
+                    format!(
+                        "{off} sample points placed differently{}",
+                        excused_words(excused)
+                    ),
                 ));
             }
             Some(Err(why)) => checks.push(record("B22", false, why)),
@@ -1483,15 +1542,20 @@ fn run_transform<K: Kernel<Solid: Clone + 'static>>(
     )];
     match (placed, &pts) {
         (Some(Ok(placed)), Some(pts)) => {
-            let off = pts
-                .iter()
-                .zip(&placed)
-                .filter(|(q, g)| oracle::contains(&c.a, **q) != **g)
-                .count();
+            // The band is the mapped solid's, so the points are probed where the kernel was
+            // asked, and each probe is held to the exact solid at its preimage.
+            let qs: Vec<Vec3> = pts.iter().map(|&q| apply(&m, q)).collect();
+            let truth: Vec<bool> = pts.iter().map(|&q| oracle::contains(&c.a, q)).collect();
+            let holds = |x: Vec3| unapply(&m, x).is_some_and(|q| oracle::contains(&c.a, q));
+            let (off, excused) = misplaced(&qs, &placed, &truth, holds);
             checks.push(record(
                 "B25",
                 tally("sample points placed wrongly", off, 1),
-                format!("{off} of {} moved points placed differently", pts.len()),
+                format!(
+                    "{off} of {} moved points placed differently{}",
+                    pts.len(),
+                    excused_words(excused)
+                ),
             ));
         }
         (Some(Err(e)), _) if e.kind != Kind::Unsupported => {
@@ -1629,15 +1693,20 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: [[f64; 
     }
     match (placed, &pts) {
         (Some(Ok(placed)), Some(pts)) => {
-            let off = pts
-                .iter()
-                .zip(&placed)
-                .filter(|(q, g)| oracle::contains(&c.a, **q) != **g)
-                .count();
+            // The band is the mapped solid's, so the points are probed where the kernel was
+            // asked, and each probe is held to the exact solid at its preimage.
+            let qs: Vec<Vec3> = pts.iter().map(|&q| apply(&m, q)).collect();
+            let truth: Vec<bool> = pts.iter().map(|&q| oracle::contains(&c.a, q)).collect();
+            let holds = |x: Vec3| unapply(&m, x).is_some_and(|q| oracle::contains(&c.a, q));
+            let (off, excused) = misplaced(&qs, &placed, &truth, holds);
             checks.push(record(
                 "B32",
                 tally("sample points placed wrongly", off, 1),
-                format!("{off} of {} mapped points placed differently", pts.len()),
+                format!(
+                    "{off} of {} mapped points placed differently{}",
+                    pts.len(),
+                    excused_words(excused)
+                ),
             ));
         }
         (Some(Err(e)), _) if e.kind != Kind::Unsupported => {
@@ -1885,15 +1954,17 @@ fn run_split<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, o: Vec3, n:
         ] {
             match placed(k, piece, &pts) {
                 Some(Ok(placed)) => {
-                    let off = pts
-                        .iter()
-                        .zip(&placed)
-                        .filter(|(p, g)| (oracle::contains(&c.a, **p) && side(p) == above) != **g)
-                        .count();
+                    let holds = |p: Vec3| oracle::contains(&c.a, p) && side(&p) == above;
+                    let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
+                    let (off, excused) = misplaced(&pts, &placed, &truth, holds);
                     checks.push(record(
                         "B34",
                         tally("sample points placed wrongly", off, 1),
-                        format!("{off} of {} points placed differently on {name}", pts.len()),
+                        format!(
+                            "{off} of {} points placed differently on {name}{}",
+                            pts.len(),
+                            excused_words(excused)
+                        ),
                     ));
                 }
                 Some(Err(why)) => checks.push(record("B34", false, format!("{name}: {why}"))),
@@ -2190,15 +2261,17 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         let pts = oracle::samples(bx, SAMPLES);
         match placed(k, &s, &pts) {
             Some(Ok(placed)) => {
-                let off = pts
-                    .iter()
-                    .zip(&placed)
-                    .filter(|(q, g)| want_holds(c, **q) != **g)
-                    .count();
+                let holds = |q: Vec3| want_holds(c, q);
+                let truth: Vec<bool> = pts.iter().map(|&q| holds(q)).collect();
+                let (off, excused) = misplaced(&pts, &placed, &truth, holds);
                 checks.push(record(
                     "B15",
                     tally("sample points placed wrongly", off, 1),
-                    format!("{off} of {} sample points placed differently", pts.len()),
+                    format!(
+                        "{off} of {} sample points placed differently{}",
+                        pts.len(),
+                        excused_words(excused)
+                    ),
                 ));
             }
             Some(Err(why)) => checks.push(record("B15", false, why)),
@@ -2468,15 +2541,17 @@ fn run_sew<K: Kernel<Solid: Clone + 'static>>(
         let pts = oracle::samples(bx, SAMPLES);
         match placed(k, &s, &pts) {
             Some(Ok(placed)) => {
-                let off = pts
-                    .iter()
-                    .zip(&placed)
-                    .filter(|(q, g)| oracle::contains(&c.a, **q) != **g)
-                    .count();
+                let holds = |q: Vec3| oracle::contains(&c.a, q);
+                let truth: Vec<bool> = pts.iter().map(|&q| holds(q)).collect();
+                let (off, excused) = misplaced(&pts, &placed, &truth, holds);
                 checks.push(record(
                     "B36",
                     tally("sample points placed wrongly", off, 1),
-                    format!("{off} of {} points placed differently", pts.len()),
+                    format!(
+                        "{off} of {} points placed differently{}",
+                        pts.len(),
+                        excused_words(excused)
+                    ),
                 ));
             }
             Some(Err(why)) => checks.push(record("B36", false, why)),
@@ -3464,21 +3539,26 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             let ms = t.elapsed().as_secs_f64() * 1e3;
             match classified {
                 Ok(Ok(got)) => {
-                    let off = got.iter().zip(&truth).filter(|(g, t)| g != t).count();
+                    let holds = |p: Vec3| oracle::contains(&both, p);
+                    let (off, excused) = misplaced(&pts, &got, &truth, holds);
+                    // The first points placed wrongly, those excused near the boundary left out.
                     let shown: Vec<Value> = pts
                         .iter()
                         .zip(got.iter().zip(&truth))
-                        .filter(|(_, (g, t))| g != t)
+                        .filter(|(p, (g, t))| g != t && !oracle::near_boundary(holds, **p, EXCUSED))
                         .take(5)
                         .map(|(p, (_, t))| json!({"point": p, "inside": t}))
                         .collect();
                     check(
                         "B9",
                         tally("sample points placed wrongly", off, 1),
-                        format!("{off} of {n} sample points classified against the operands"),
+                        format!(
+                            "{off} of {n} sample points classified against the operands{}",
+                            excused_words(excused)
+                        ),
                     );
                     ops.push(json!({"op": "classify a ∩ b", "outcome": "done", "ms": ms,
-                                    "mismatched": off, "first": shown}));
+                                    "mismatched": off, "excused": excused, "first": shown}));
                 }
                 Ok(Err(e)) if e.kind == Kind::Unsupported => {}
                 Ok(Err(e)) => {
@@ -4768,5 +4848,57 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// #150: a classifier that answers "on" for every point within 10ε of a ball, folded to in,
+    /// is excused for the points just outside; a point it places wrongly farther out still counts.
+    #[test]
+    fn an_answer_within_ten_tolerances_of_the_boundary_is_excused_and_one_farther_out_is_not() {
+        let ball = Primitive::Sphere {
+            frame: crate::model::Frame::at([1.0, 2.0, 3.0]),
+            radius: 2.0,
+        };
+        let holds = |p: Vec3| oracle::contains(&Shape::Prim(ball.clone()), p);
+        let dir = |k: usize| {
+            let (a, b) = (0.37 + 0.731 * k as f64, 0.11 + 0.293 * k as f64);
+            [a.cos() * b.sin(), a.sin() * b.sin(), b.cos()]
+        };
+        let at = |k: usize, gap: f64| {
+            let u = dir(k);
+            [0, 1, 2].map(|i| [1.0, 2.0, 3.0][i] + (2.0 + gap) * u[i])
+        };
+        let mut pts: Vec<Vec3> = (0..40).map(|k| at(k, 0.95 * EXCUSED)).collect();
+        pts.extend((0..3).map(|k| at(40 + k, 3.0 * EXCUSED)));
+        let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
+        assert!(truth.iter().all(|t| !t));
+        let got = vec![true; pts.len()];
+        assert_eq!(misplaced(&pts, &got, &truth, holds), (3, 40));
+    }
+
+    #[test]
+    fn a_mapped_point_is_brought_back_to_the_point_it_came_from() {
+        let m = [
+            [0.0, -2.0, 0.0, 1.0],
+            [1.5, 0.0, 0.3, -2.0],
+            [0.0, 0.1, 3.0, 0.5],
+        ];
+        for q in [[1.0, 2.0, 3.0], [-0.7, 0.0, 12.5], [0.0; 3]] {
+            let back = unapply(&m, apply(&m, q)).unwrap();
+            assert!(
+                (0..3).all(|i| (back[i] - q[i]).abs() < 1e-12),
+                "{back:?} {q:?}"
+            );
+        }
+        assert!(
+            unapply(
+                &[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0]
+                ],
+                [0.0; 3]
+            )
+            .is_none()
+        );
     }
 }
