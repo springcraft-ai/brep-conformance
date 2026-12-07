@@ -1399,7 +1399,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
         Shape::Bool(..) => None,
     };
     let want_volume = want_prim.map_or(c.exact.result_volume.unwrap_or(f64::NAN), |p| p.volume());
-    let want_area = want_prim.map_or(c.exact.result_area.unwrap_or(f64::NAN), |p| p.area());
+    // A case whose result has no closed-form area checks its volume alone.
+    let want_area = want_prim.map(|p| p.area()).or(c.exact.result_area);
     let mut record = |name: &str, r: Result<Got, Ran>, ms: f64| -> Option<Got> {
         let mut o = json!({"op": name, "ms": ms});
         let out = match r {
@@ -1472,7 +1473,9 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     let mut check = |clause: &'static str, ok: bool, note: String| {
         checks.push(Check::taken(clause, ok, &note));
     };
-    let area = base.area() + want_area;
+    // Without one, the base's area stands in for the result's in the volume bound: a blend
+    // changes it by little.
+    let area = base.area() + want_area.unwrap_or(base.area());
     let vb = volume_bound(area, base.volume() + want_volume);
     let bx = oracle::bounds(&c.a).zip(want_bounds(c));
     let reach = bx
@@ -1487,10 +1490,13 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     if let Some(g) = &res {
         check("B1", valid(&g.issues), g.issues.join("; "));
         // B14: the result is the blended solid.
-        let (dv, da) = (g.volume - want_volume, g.area - want_area);
+        let dv = g.volume - want_volume;
         check(
             "B14",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(want_area))),
+            tiers(|| {
+                within(VOLUME, dv, vb)
+                    && want_area.is_none_or(|a| within(AREA, g.area - a, area_bound(a)))
+            }),
             String::new(),
         );
         if let (Ok(m), Some(want)) = (&g.mass, want_prim) {
@@ -5506,6 +5512,33 @@ mod tests {
             formed.feature.as_ref().unwrap(),
         );
         assert_eq!(v["outcome"], "fail", "{v}");
+    }
+
+    #[test]
+    fn a_blend_with_no_closed_form_area_is_bounded_by_its_base_area_and_judged_on_volume() {
+        let all = cases(1);
+        let c = all
+            .iter()
+            .find(|c| c.family == "fillet-rim-after-a-concave-round-at-once")
+            .unwrap();
+        assert!(c.exact.result_area.is_none() && matches!(c.b, Shape::Bool(..)));
+        // The test kernel builds the blend as a solid of no volume: B14 fails on its volume, by a
+        // bound that is a number.
+        let v = run_feature(
+            &mut Declines(Kind::Unsupported),
+            c,
+            c.feature.as_ref().unwrap(),
+        );
+        let b14 = v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ch| ch["clause"] == "B14")
+            .unwrap();
+        assert_eq!(b14["ok"], false, "{v}");
+        assert!(!v.to_string().contains("NaN"), "{v}");
+        let bound = b14["measures"][0]["bound"].as_f64().unwrap();
+        assert!(bound > 0.0 && bound.is_finite(), "{v}");
     }
 
     #[test]
