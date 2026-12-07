@@ -101,6 +101,21 @@ impl Loop {
         self.at(t)[0]
     }
 
+    /// The third derivative at `t`, constant on each knot span.
+    fn third(&self, t: f64) -> P2 {
+        let n = self.ctrl.len();
+        let t = t.rem_euclid(self.n());
+        let i = (t.floor() as usize).min(n - 1);
+        let w = [-1.0, 3.0, -3.0, 1.0];
+        let mut out = [0.0; 2];
+        for (k, wk) in w.iter().enumerate() {
+            let p = self.ctrl[(i + k) % n];
+            out[0] += wk * p[0];
+            out[1] += wk * p[1];
+        }
+        out
+    }
+
     /// The unit normal to the left of the direction of travel, into a counter-clockwise loop.
     fn inward(&self, t: f64) -> P2 {
         let d = self.at(t)[1];
@@ -2649,6 +2664,489 @@ pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+// ---------------------------------------------------------------------------------------------
+// fillets/loft-and-sweep-caps
+
+/// How far above the loft's foot its side's rulings meet: the loft from the bean at z = 0 to its
+/// copy scaled by 0.6 at z = 10 is the cone over the bean from the apex (0, 0, 25).
+const APEX: f64 = 25.0;
+const LOFT_HEIGHT: f64 = 10.0;
+const LOFT_SCALE: f64 = 0.6;
+
+fn cross_of(a: Vec3, b: Vec3, c: Vec3) -> f64 {
+    dot3(a, cross3(b, c))
+}
+
+/// A cap rim of the loft: its foot (`top` false), on its own or on a plate (`convex` false), or
+/// its top.
+#[derive(Clone, Copy, Debug)]
+struct LoftRim {
+    top: bool,
+    convex: bool,
+}
+
+/// The round's ball at one ruling of the loft's side: its centre and that curve's first two
+/// derivatives, and its contacts with the cap's plane and with the side.
+#[derive(Clone, Copy, Debug)]
+struct LoftBall {
+    centre: [Vec3; 3],
+    on_plane: Vec3,
+    on_side: Vec3,
+}
+
+impl LoftRim {
+    /// The cap plane's height.
+    fn height(&self) -> f64 {
+        if self.top { LOFT_HEIGHT } else { 0.0 }
+    }
+
+    /// The rim's level along the rulings, from the apex (0) to the foot (1).
+    fn level(&self) -> f64 {
+        if self.top { LOFT_SCALE } else { 1.0 }
+    }
+
+    /// The point of the side on the ruling through the bean's point at `t`, at level `l`.
+    fn on_ruling(bean: &Loop, t: f64, l: f64) -> Vec3 {
+        let q = bean.point(t);
+        [l * q[0], l * q[1], APEX * (1.0 - l)]
+    }
+
+    /// The rim's point over the bean's parameter `t`.
+    fn edge(&self, bean: &Loop, t: f64) -> [Vec3; 3] {
+        let [q, d, dd] = bean.at(t);
+        let l = self.level();
+        [
+            [l * q[0], l * q[1], self.height()],
+            [l * d[0], l * d[1], 0.0],
+            [l * dd[0], l * dd[1], 0.0],
+        ]
+    }
+
+    /// The ball of radius `r` touching the cap's plane and the side along the ruling through the
+    /// bean's point at `t`. The side is a cone, so its tangent plane is the same all along that
+    /// ruling, and the ball's centre is where three planes meet: the cap's plane moved `r` into
+    /// the solid (or the space above the plate), the tangent plane moved `r` the same way, and
+    /// the plane through the ruling square to the tangent plane, in which the contact lies. With
+    /// `D = Q − A` along the ruling from the apex `A` to the bean's point `Q`, and `ν = D × Q′`
+    /// the tangent plane's normal (outward, the bean running counter-clockwise), the planes are
+    /// `z = h ± r`, `ν·(c − A) = ±r|ν|` and `(ν × D)·(c − A) = 0`; differentiating them in `t`
+    /// gives the centre's derivatives, from the bean's first three.
+    fn ball(&self, bean: &Loop, r: f64, t: f64) -> LoftBall {
+        let [q, d, dd] = bean.at(t);
+        let ddd = bean.third(t);
+        let apex = [0.0, 0.0, APEX];
+        let big_d = [q[0], q[1], -APEX];
+        let (q1, q2, q3) = (
+            [d[0], d[1], 0.0],
+            [dd[0], dd[1], 0.0],
+            [ddd[0], ddd[1], 0.0],
+        );
+        let nu = cross3(big_d, q1);
+        let nu1 = cross3(big_d, q2);
+        let nu2 = add3(cross3(q1, q2), cross3(big_d, q3));
+        let m = cross3(nu, big_d);
+        let m1 = add3(cross3(nu1, big_d), cross3(nu, q1));
+        let m2 = add3(
+            add3(cross3(nu2, big_d), mul3(cross3(nu1, q1), 2.0)),
+            cross3(nu, q2),
+        );
+        let len = dot3(nu, nu).sqrt();
+        let len1 = dot3(nu, nu1) / len;
+        let len2_ = (dot3(nu1, nu1) + dot3(nu, nu2)) / len - dot3(nu, nu1).powi(2) / len.powi(3);
+        // Into the solid from the side, or out of it over the plate.
+        let side = if self.convex { -1.0 } else { 1.0 };
+        let up = if self.top { -1.0 } else { 1.0 };
+        let z = [0.0, 0.0, 1.0];
+        let rows = [z, nu, m];
+        let solve = |b: [f64; 3]| {
+            let det = cross_of(rows[0], rows[1], rows[2]);
+            let c = add3(
+                add3(
+                    mul3(cross3(rows[1], rows[2]), b[0]),
+                    mul3(cross3(rows[2], rows[0]), b[1]),
+                ),
+                mul3(cross3(rows[0], rows[1]), b[2]),
+            );
+            mul3(c, 1.0 / det)
+        };
+        let b0 = [
+            self.height() + up * r,
+            dot3(nu, apex) + side * r * len,
+            dot3(m, apex),
+        ];
+        let c = solve(b0);
+        // K′c′ = b′ − K′c and K c″ = b″ − 2K′c′ − K″c, the first row's derivatives nothing.
+        let b1 = [
+            0.0,
+            dot3(nu1, apex) + side * r * len1 - dot3(nu1, c),
+            dot3(m1, apex) - dot3(m1, c),
+        ];
+        let c1 = solve(b1);
+        let b2 = [
+            0.0,
+            dot3(nu2, apex) + side * r * len2_ - 2.0 * dot3(nu1, c1) - dot3(nu2, c),
+            dot3(m2, apex) - 2.0 * dot3(m1, c1) - dot3(m2, c),
+        ];
+        let c2 = solve(b2);
+        let n = mul3(nu, 1.0 / len);
+        LoftBall {
+            centre: [c, c1, c2],
+            on_plane: [c[0], c[1], self.height()],
+            on_side: sub3(c, mul3(n, side * r)),
+        }
+    }
+
+    /// The side's trace in the upright plane through `pole` square to the level unit `t`, from
+    /// level `l0` to level `l1`, as pieces split where the trace crosses a ruling through a knot
+    /// of the bean: at level `l` the trace is on the ruling whose `τ` solves `l q(τ)·t = pole·t`,
+    /// found by Brent's method near `near`, and its derivative follows from that relation.
+    fn trace<'a>(
+        bean: &'a Loop,
+        pole: Vec3,
+        t: Vec3,
+        l0: f64,
+        l1: f64,
+        near: [f64; 2],
+    ) -> Vec<Piece<'a>> {
+        let target = pole[0] * t[0] + pole[1] * t[1];
+        let along = move |tau: f64| {
+            let q = bean.point(tau);
+            q[0] * t[0] + q[1] * t[1]
+        };
+        let (lo, hi) = (near[0].min(near[1]) - 0.25, near[0].max(near[1]) + 0.25);
+        let tau_at = move |l: f64| {
+            brent(|tau| l * along(tau) - target, lo, hi, 1e-15)
+                .expect("the plane meets a ruling at this level")
+        };
+        // The levels where the trace crosses a knot's ruling, in order from l0 to l1.
+        let (t0, t1) = (tau_at(l0), tau_at(l1));
+        let mut levels = vec![l0];
+        let mut k = t0.min(t1).floor() + 1.0;
+        while k < t0.max(t1) {
+            levels.push(target / along(k));
+            k += 1.0;
+        }
+        levels.push(l1);
+        if l1 < l0 {
+            levels[1..].sort_by(|a, b| b.total_cmp(a));
+        } else {
+            levels[1..].sort_by(f64::total_cmp);
+        }
+        let mut pieces: Vec<Piece<'a>> = vec![];
+        for w in levels.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            pieces.push(Box::new(move |s: f64| {
+                let l = a + (b - a) * s;
+                let tau = tau_at(l);
+                let [q, d, _] = bean.at(tau);
+                let qt = q[0] * t[0] + q[1] * t[1];
+                let dt = d[0] * t[0] + d[1] * t[1];
+                let dtau = -qt / (l * dt);
+                let x = [l * q[0], l * q[1], APEX * (1.0 - l)];
+                let dx = [q[0] + l * d[0] * dtau, q[1] + l * d[1] * dtau, -APEX];
+                (x, mul3(dx, b - a))
+            }));
+        }
+        pieces
+    }
+
+    /// The rim's parameter where it crosses the upright plane through `c` square to `t`, near
+    /// `near`.
+    fn edge_in_plane(&self, bean: &Loop, c: Vec3, t: Vec3, near: f64) -> f64 {
+        brent(
+            |s| dot3(sub3(self.edge(bean, s)[0], c), t),
+            near - 0.5,
+            near + 0.5,
+            1e-15,
+        )
+        .expect("the section plane meets the rim")
+    }
+
+    /// The chamfer's contacts at the rim's point over `t`, `d[0]` along the cap's plane (into the
+    /// cap, or out over the plate) and `d[1]` along the side, each straight from the rim in the
+    /// plane square to it: the side's by Brent's method on its trace's level. `(edge, on the
+    /// plane, on the side, the side contact's level)`.
+    fn chamfer_contacts(&self, bean: &Loop, t: f64, d: [f64; 2]) -> (Vec3, Vec3, Vec3, f64) {
+        let [e, d1, _] = self.edge(bean, t);
+        let tt = unit3(d1);
+        // The bean's inward normal is the tangent turned left.
+        let inward = [-tt[1], tt[0], 0.0];
+        let into = if self.convex { 1.0 } else { -1.0 };
+        let p = add3(e, mul3(inward, into * d[0]));
+        let l0 = self.level();
+        let target = e[0] * tt[0] + e[1] * tt[1];
+        let tau_at = |l: f64| {
+            brent(
+                |tau| {
+                    let q = bean.point(tau);
+                    l * (q[0] * tt[0] + q[1] * tt[1]) - target
+                },
+                t - 0.25,
+                t + 0.25,
+                1e-15,
+            )
+            .expect("the plane meets a ruling at this level")
+        };
+        let at = |l: f64| LoftRim::on_ruling(bean, tau_at(l), l);
+        // Up the side from the foot, down it from the top: a level 2d/25 away is past the
+        // contact, since the side is no flatter than its rulings.
+        let way = if self.top { 1.0 } else { -1.0 };
+        let far = l0 + way * 2.0 * d[1] / APEX;
+        let l = brent(
+            |l| {
+                let v = sub3(at(l), e);
+                dot3(v, v).sqrt() - d[1]
+            },
+            l0 + way * 1e-12,
+            far,
+            1e-15,
+        )
+        .expect("the chamfer's side contact is found");
+        (e, p, at(l), l)
+    }
+
+    /// The section `cut` takes or fills at the bean's parameter `t`: the spine's first two
+    /// derivatives, the section's area and its first moment about the spine, by [`green`] round
+    /// its boundary: from the rim along the cap's plane to its contact, across the ball or the
+    /// chord to the side's, and back along the side's trace.
+    fn section(&self, bean: &Loop, cut: Cut, t: f64, panels: usize) -> (Vec3, Vec3, f64, Vec3) {
+        match cut {
+            Cut::Round(r) => {
+                let b = self.ball(bean, r, t);
+                let [c, d1, d2] = b.centre;
+                let tt = unit3(d1);
+                let te = self.edge_in_plane(bean, c, tt, t);
+                let e = self.edge(bean, te)[0];
+                let l_side = (APEX - b.on_side[2]) / APEX;
+                let mut pieces = vec![segment(e, b.on_plane), arc(c, r, b.on_plane, b.on_side)];
+                pieces.extend(LoftRim::trace(bean, c, tt, l_side, self.level(), [t, te]));
+                let (area, moment) = green(c, tt, &pieces, panels);
+                (d1, d2, area, moment)
+            }
+            Cut::Chamfer(dp, ds) => {
+                let [_, d1, d2] = self.edge(bean, t);
+                let tt = unit3(d1);
+                let (e, p, s, l) = self.chamfer_contacts(bean, t, [dp, ds]);
+                let mut pieces = vec![segment(e, p), segment(p, s)];
+                pieces.extend(LoftRim::trace(bean, e, tt, l, self.level(), [t, t]));
+                let (area, moment) = green(e, tt, &pieces, panels);
+                (d1, d2, area, moment)
+            }
+        }
+    }
+
+    /// The ruling parameter at the far end of the side's trace in the section at `t`: the rim's
+    /// for a round, the side contact's for a chamfer. Where it crosses a knot the section's
+    /// integrals bend, so the tube formula is split there.
+    fn far(&self, bean: &Loop, cut: Cut, t: f64) -> f64 {
+        match cut {
+            Cut::Round(r) => {
+                let c = self.ball(bean, r, t).centre;
+                self.edge_in_plane(bean, c[0], unit3(c[1]), t)
+            }
+            Cut::Chamfer(dp, ds) => {
+                let (_, _, s, l) = self.chamfer_contacts(bean, t, [dp, ds]);
+                let [_, d1, _] = self.edge(bean, t);
+                let tt = unit3(d1);
+                let target = s[0] * tt[0] + s[1] * tt[1];
+                brent(
+                    |tau| {
+                        let q = bean.point(tau);
+                        l * (q[0] * tt[0] + q[1] * tt[1]) - target
+                    },
+                    t - 0.25,
+                    t + 0.25,
+                    1e-15,
+                )
+                .expect("the side contact lies on a ruling")
+            }
+        }
+    }
+
+    /// The volume `cut` takes off the rim, or fills at the foot on the plate, all the way round:
+    /// the tube formula along the spine, knot span by knot span and split again where the far end
+    /// of the section's trace crosses a knot's ruling, by eight-point Gauss–Legendre on `panels`
+    /// panels each.
+    fn blend_volume(&self, bean: &Loop, cut: Cut, panels: usize) -> f64 {
+        let g = |t: f64| {
+            let (d1, d2, area, moment) = self.section(bean, cut, t, panels);
+            let speed = dot3(d1, d1).sqrt();
+            area * speed - dot3(moment, d2) / speed
+        };
+        (0..10)
+            .map(|k| {
+                let (a, b) = (k as f64, k as f64 + 1.0);
+                let far = |t: f64| self.far(bean, cut, t);
+                let (fa, fb) = (far(a), far(b));
+                let mut ends = vec![a];
+                let mut j = fa.min(fb).floor() + 1.0;
+                while j < fa.max(fb) {
+                    if let Some(x) = brent(|t| far(t) - j, a, b, 1e-15) {
+                        ends.push(x);
+                    }
+                    j += 1.0;
+                }
+                ends.push(b);
+                ends.sort_by(f64::total_cmp);
+                ends.windows(2)
+                    .map(|w| swept::gauss(&g, w[0], w[1], panels))
+                    .sum::<f64>()
+            })
+            .sum()
+    }
+
+    /// The blend round the rim as a sweep, sampled 64 times a knot span so that its samples
+    /// fall on the knots, where the spine's curvature jumps.
+    fn sweep(&self, bean: &Loop, cut: Cut) -> Sweep {
+        let pieces = 640;
+        match cut {
+            Cut::Round(r) => {
+                let far = 1.05
+                    * (0..80)
+                        .map(|k| {
+                            let t = 10.0 * k as f64 / 80.0;
+                            let c = self.ball(bean, r, t).centre;
+                            let e =
+                                self.edge(bean, self.edge_in_plane(bean, c[0], unit3(c[1]), t))[0];
+                            dot3(sub3(e, c[0]), sub3(e, c[0])).sqrt()
+                        })
+                        .fold(r, f64::max);
+                Sweep {
+                    spine: Spine::sample(
+                        |t| {
+                            let b = self.ball(bean, r, t);
+                            let c = b.centre[0];
+                            (
+                                c,
+                                b.centre[1],
+                                [unit3(sub3(b.on_plane, c)), unit3(sub3(b.on_side, c))],
+                            )
+                        },
+                        0.0,
+                        10.0,
+                        pieces,
+                        true,
+                    ),
+                    section: Section::Round {
+                        radius: r,
+                        reach: far,
+                    },
+                    fill: !self.convex,
+                }
+            }
+            Cut::Chamfer(dp, ds) => Sweep {
+                spine: Spine::sample(
+                    |t| {
+                        let (e, p, s, _) = self.chamfer_contacts(bean, t, [dp, ds]);
+                        (e, self.edge(bean, t)[1], [sub3(p, e), sub3(s, e)])
+                    },
+                    0.0,
+                    10.0,
+                    pieces,
+                    true,
+                ),
+                section: Section::Chord {
+                    reach: 1.05 * dp.max(ds),
+                },
+                fill: !self.convex,
+            },
+        }
+    }
+}
+
+/// The loft from the bean (scale 0.6, height 10), and the plate its foot stands on in the concave
+/// twin, its top the loft's foot.
+fn loft_base(bean: &Loop, convex: bool) -> (Shape, f64) {
+    let loft = Primitive::Loft {
+        frame: Frame::at([0.0; 3]),
+        profile: bean.profile(),
+        scale: LOFT_SCALE,
+        height: LOFT_HEIGHT,
+        top: bean.profile().scaled(LOFT_SCALE),
+    };
+    let s = LOFT_SCALE;
+    let volume = bean.area_term(0.0, bean.n()) * LOFT_HEIGHT * (1.0 + s + s * s) / 3.0;
+    if convex {
+        (loft.into(), volume)
+    } else {
+        (
+            Shape::bool(Op::Union, loft, loft_plate()),
+            volume + 40.0 * 40.0 * 3.0,
+        )
+    }
+}
+
+fn loft_plate() -> Primitive {
+    axis_box([-20.0, -20.0, -3.0], [20.0, 20.0, 0.0])
+}
+
+/// The cap rims of a loft from the bean (scale 0.6, height 10): the foot's, the top's or both,
+/// rounded 0.5, chamfered 0.5, or chamfered 0.5 along the named face and 0.25 along the other;
+/// and the concave twin, the loft on a plate with its foot blended alike. The side is the cone
+/// over the bean from the apex (0, 0, 25), so the ball's centre is where three planes meet, in
+/// closed form with its derivatives. The volume by the tube formula along the ball's centre
+/// curve (or the rim), each section by Green's theorem round its boundary, the side's trace in
+/// it found ruling by ruling. Judged by the truth.
+pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
+    let bean = Loop::bean();
+    let convex = !r.next_u64().is_multiple_of(3);
+    let kind = r.next_u64() % 3;
+    let plane_first = r.next_u64().is_multiple_of(2);
+    let (cut, act) = match kind {
+        0 => (Cut::Round(0.5), Act::Fillet),
+        1 => (Cut::Chamfer(0.5, 0.5), Act::Chamfer),
+        _ if plane_first => (Cut::Chamfer(0.5, 0.25), Act::ChamferTwo),
+        _ => (Cut::Chamfer(0.25, 0.5), Act::ChamferTwo),
+    };
+    let rims: Vec<LoftRim> = match (convex, kind, r.next_u64() % 3) {
+        (false, _, _) => vec![LoftRim { top: false, convex }],
+        (true, 2, k) | (true, _, k @ 0..=1) => vec![LoftRim {
+            top: k % 2 == 1,
+            convex,
+        }],
+        _ => vec![
+            LoftRim { top: false, convex },
+            LoftRim { top: true, convex },
+        ],
+    };
+    let (base, mut volume) = loft_base(&bean, convex);
+    let mut sweeps = vec![];
+    let mut points = vec![];
+    for rim in &rims {
+        let v = rim.blend_volume(&bean, cut, 4);
+        volume += if convex { -v } else { v };
+        sweeps.push(rim.sweep(&bean, cut));
+        points.push(rim.edge(&bean, r.range(0.0, 10.0))[0]);
+    }
+    let radii = if kind == 2 {
+        // A point on the face the first distance runs along, far from the rim: the cap (or the
+        // plate's top), or the side halfway up.
+        let point = match (rims[0].top, convex, plane_first) {
+            (false, true, true) => [0.0, -4.0, 0.0],
+            (true, _, true) => [0.0, -2.4, LOFT_HEIGHT],
+            (false, false, true) => [19.0, 19.0, 0.0],
+            _ => LoftRim::on_ruling(&bean, r.range(0.0, 10.0), 0.8),
+        };
+        points.push(point);
+        vec![0.25]
+    } else {
+        vec![]
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(act, points, 0.5, radii))]),
+        truth: Some(Truth {
+            base: base.clone(),
+            sweeps,
+            cut: vec![],
+            join: vec![],
+        }),
+        variant: Some("fillets/loft-and-sweep-caps"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3282,6 +3780,137 @@ mod tests {
                     (sum - want).abs() < 0.03 * want,
                     "{boss} {cut:?}: {want} against {sum}"
                 );
+            }
+        }
+    }
+    /// The rims `loft-and-sweep-caps` blends: the foot, the foot on its plate, and the top.
+    const LOFT_RIMS: [LoftRim; 3] = [
+        LoftRim {
+            top: false,
+            convex: true,
+        },
+        LoftRim {
+            top: false,
+            convex: false,
+        },
+        LoftRim {
+            top: true,
+            convex: true,
+        },
+    ];
+
+    #[test]
+    fn the_lofts_balls_touch_the_cap_and_the_side() {
+        let bean = Loop::bean();
+        for rim in LOFT_RIMS {
+            for k in 0..23 {
+                let t = 10.0 * (k as f64 + 0.37) / 23.0;
+                let b = rim.ball(&bean, 0.5, t);
+                let [c, d1, d2] = b.centre;
+                // r from the cap's plane, and r from the side along its normal at a point of the
+                // ruling through the bean's point at t.
+                assert!(((c[2] - rim.height()).abs() - 0.5).abs() < 1e-12);
+                let v = sub3(c, b.on_side);
+                assert!((dot3(v, v).sqrt() - 0.5).abs() < 1e-12);
+                let l = (APEX - b.on_side[2]) / APEX;
+                let on = LoftRim::on_ruling(&bean, t, l);
+                assert!(dot3(sub3(on, b.on_side), sub3(on, b.on_side)).sqrt() < 1e-12);
+                let q = bean.at(t);
+                let along = [q[0][0], q[0][1], -APEX];
+                assert!(
+                    dot3(v, along).abs() < 1e-12 && dot3(v, [q[1][0], q[1][1], 0.0]).abs() < 1e-12
+                );
+                // The derivatives against central differences, away from the knots.
+                let h = 1e-5;
+                let (up, down) = (rim.ball(&bean, 0.5, t + h), rim.ball(&bean, 0.5, t - h));
+                for i in 0..3 {
+                    let fd = (up.centre[0][i] - down.centre[0][i]) / (2.0 * h);
+                    assert!((d1[i] - fd).abs() < 1e-7, "{i}: {} against {fd}", d1[i]);
+                    let fd2 = (up.centre[1][i] - down.centre[1][i]) / (2.0 * h);
+                    assert!((d2[i] - fd2).abs() < 1e-6, "{i}: {} against {fd2}", d2[i]);
+                }
+                // The spine runs square to both contacts.
+                assert!(dot3(d1, v).abs() < 1e-10 && d1[2].abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn the_lofts_side_traces_lie_on_the_side_and_in_the_section() {
+        let bean = Loop::bean();
+        let t = 3.9;
+        let rim = LOFT_RIMS[0];
+        let tt = unit3(rim.edge(&bean, t)[1]);
+        let e = rim.edge(&bean, t)[0];
+        for piece in LoftRim::trace(&bean, e, tt, 0.9, 1.0, [t, t]) {
+            for k in 0..=8 {
+                let (p, d) = piece(k as f64 / 8.0);
+                assert!(dot3(sub3(p, e), tt).abs() < 1e-12);
+                // On the ruling through the bean's point it projects to.
+                let l = (APEX - p[2]) / APEX;
+                let q = [p[0] / l, p[1] / l];
+                let s = Beans::distance_near(&bean, q, t);
+                assert!(s < 1e-11, "{s}");
+                // Its derivative in the plane.
+                assert!(dot3(d, tt).abs() < 1e-10);
+            }
+        }
+    }
+
+    #[test]
+    fn the_lofts_volumes_have_converged() {
+        // Twice the panels along the rim and along each piece of the section move the volume
+        // by no more than rounding.
+        let bean = Loop::bean();
+        for rim in LOFT_RIMS {
+            for cut in [
+                Cut::Round(0.5),
+                Cut::Chamfer(0.5, 0.5),
+                Cut::Chamfer(0.25, 0.5),
+            ] {
+                let coarse = rim.blend_volume(&bean, cut, 4);
+                let fine = rim.blend_volume(&bean, cut, 8);
+                assert!(
+                    (coarse - fine).abs() < 1e-11 * coarse,
+                    "{rim:?} {cut:?}: {coarse} against {fine}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_lofts_truth_takes_its_sections() {
+        // The truth's section square to the spine on a fine grid, against Green's theorem.
+        let bean = Loop::bean();
+        for rim in LOFT_RIMS {
+            let base = loft_base(&bean, rim.convex).0;
+            for cut in [Cut::Round(0.5), Cut::Chamfer(0.5, 0.25)] {
+                let sweep = rim.sweep(&bean, cut);
+                for t in [0.4, 7.7] {
+                    let (d1, _, area, _) = rim.section(&bean, cut, t, 4);
+                    let pole = match cut {
+                        Cut::Round(r) => rim.ball(&bean, r, t).centre[0],
+                        Cut::Chamfer(..) => rim.edge(&bean, t)[0],
+                    };
+                    let tt = unit3(d1);
+                    let across = [-tt[1], tt[0], 0.0];
+                    let n = 500;
+                    let h = 2.0 / n as f64;
+                    let mut sum = 0.0;
+                    for j in 0..n {
+                        for k in 0..n {
+                            let (u, w) = (h * (j as f64 + 0.5) - 1.0, h * (k as f64 + 0.5) - 1.0);
+                            let p = add3(pole, add3(mul3(across, u), [0.0, 0.0, w]));
+                            if crate::oracle::contains(&base, p) == rim.convex && sweep.holds(p) {
+                                sum += h * h;
+                            }
+                        }
+                    }
+                    assert!(
+                        (sum - area).abs() < 0.015 * area,
+                        "{rim:?} {cut:?} {t}: {area} against {sum}"
+                    );
+                }
             }
         }
     }
