@@ -44,8 +44,8 @@ a chain tighter than the ball, and the side of a loft).
   planes run to their point or are cut flat across the corner. A conic's legs are the faces'
   tangents at its contacts, and a conic standing proud of a convex face is built. Off planes and
   turned circles, a chamfer's cut is ruled, each line in a plane square to the edge; it runs on past
-  the edge's end and is cut there, and a cut that would fold back, reaching past the edge's centre
-  of curvature, is refused.
+  the edge's end and is cut there, and a cut whose contact would lie past the edge's centre of
+  curvature, where the cut would fold back, is refused.
 - [`loft_through`](doc/api.md#loft_through) takes sections with holes. Each hole joins the hole of
   the next section that overlaps it. Holes that do not pair one to one are refused.
 - [`thicken`](doc/api.md#thicken) joins named faces that share an edge, and its limit applies toward
