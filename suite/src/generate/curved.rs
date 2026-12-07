@@ -652,6 +652,101 @@ mod tests {
         }
     }
 
+    /// The tee's section and volume converge, the edge splitting each section, and the ball's
+    /// centre is its radius from both faces.
+    #[test]
+    fn the_pipe_tees_round_is_its_tube() {
+        for (rho, union) in [
+            (1.8, true),
+            (3.0, true),
+            (4.8, true),
+            (1.8, false),
+            (3.0, false),
+        ] {
+            let tee = Tee {
+                big: 6.0,
+                rho,
+                r: 1.0,
+                union,
+            };
+            for phi in [0.0, 0.4, 1.2, FRAC_PI_2] {
+                let (c, d1, _) = tee.spine(phi);
+                let stem = c[0].hypot(c[1]) - rho;
+                let bar = c[1].hypot(c[2]) - 6.0;
+                let want_bar = if union { 1.0 } else { -1.0 };
+                assert!((stem - 1.0).abs() < 1e-12 && (bar - want_bar).abs() < 1e-12);
+                let [a, b] = tee.sides(c);
+                assert!(dot3(a, d1).abs() < 1e-12 && dot3(b, d1).abs() < 1e-12);
+                let (area, _, far) = tee.section_and_reach(phi);
+                assert!(area > 0.0 && area < 2.0, "{area}");
+                // The truth's sections reach 3r, past the edge.
+                assert!(far > 1.0 && far < 2.9, "{far}");
+            }
+            let v = tee.swept_volume();
+            assert!(v > 0.0 && v < 2.0 * PI * (rho + 1.0) * 1.0, "{rho} {v}");
+        }
+        // Against a bar so big its top is nearly a plane, the round is a cylinder's foot round, by
+        // Pappus 2π(ρ + inset)·r²(1 − π/4), less a correction of order (ρ + r)/R: the bar's top
+        // tilts by up to that across the stem, opening the faces' angle.
+        let flat = Tee {
+            big: 1e4,
+            rho: 3.0,
+            r: 1.0,
+            union: true,
+        };
+        let pappus = TAU * (3.0 + (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI)) * (1.0 - FRAC_PI_4);
+        let v = flat.swept_volume();
+        assert!((v / pappus - 1.0).abs() < 1e-3, "{v} {pappus}");
+        // The shared volume of a stem of radius 6 in a bar of radius 6, the Steinmetz solid's half.
+        let half = Tee {
+            big: 6.0,
+            rho: 6.0,
+            r: 1.0,
+            union: true,
+        }
+        .shared_half();
+        assert!((half - 8.0 * 216.0 / 3.0).abs() < 1e-9, "{half}");
+    }
+
+    /// The draft's worked hole rim: the round adds 5.385299 to 1476 − 18.75π, and the floor
+    /// contact under the hole's lowest point is √1.6875 in from the wall.
+    #[test]
+    fn a_hole_rims_round_keeps_the_worked_volume() {
+        let rim = HoleRim {
+            wall: 12.0,
+            r: 1.5,
+            hole: 2.5,
+            mid: 6.0,
+            high: 3.25,
+        };
+        let (x, x1, _) = rim.centre_x(6.0);
+        assert!(
+            (x - (12.0 - 1.6875f64.sqrt())).abs() < 1e-12 && x1.abs() < 1e-12,
+            "{x}"
+        );
+        // The centre's derivatives against differences.
+        let h = 1e-5;
+        let (a, a1, a2) = rim.centre_x(6.7);
+        let (b, b1, _) = rim.centre_x(6.7 + h);
+        let (c, c1, _) = rim.centre_x(6.7 - h);
+        assert!(
+            ((b - c) / (2.0 * h) - a1).abs() < 1e-8 && ((b1 - c1) / (2.0 * h) - a2).abs() < 1e-6
+        );
+        let _ = a;
+        // The contact on the rim is square to the spine.
+        for y in [5.0, 6.3, 7.5] {
+            let (c, d1, _, [_, to_rim]) = rim.spine(y);
+            assert!(dot3(to_rim, d1).abs() < 1e-12, "{y}");
+            assert!(
+                (dot3(sub3(rim.rim_point(y), c), sub3(rim.rim_point(y), c)) - 2.25).abs() < 1e-12
+            );
+        }
+        let v = rim.swept_volume(12.0);
+        assert!((v - 5.385299).abs() < 1e-6, "{v}");
+        assert!((1476.0 - 18.75 * PI + v - 1422.480436).abs() < 1e-6);
+        assert!((1296.0 + 31.25 * PI - v - 1388.789472).abs() < 1e-6);
+    }
+
     /// The draft's worked key: the round's centre at (√345, 4).
     #[test]
     fn a_keys_round_in_a_bore_has_its_worked_centre() {
@@ -664,4 +759,485 @@ mod tests {
         // a square corner's.
         assert!(s > 1.0 - FRAC_PI_4 && s < 1.0, "{s}");
     }
+}
+
+/// The pipe tee: a bar of radius `big` along x and a stem of radius `rho` up z, their saddle
+/// rounded `r`, as a union (concave: the ball outside both) or as a bore of the stem's radius
+/// through the bar (convex: the ball in the bar, outside the bore).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Tee {
+    pub big: f64,
+    pub rho: f64,
+    pub r: f64,
+    pub union: bool,
+}
+
+impl Tee {
+    /// The ball's centre's distances from the stem's axis and the bar's.
+    fn offsets(&self) -> (f64, f64) {
+        let bar = if self.union {
+            self.big + self.r
+        } else {
+            self.big - self.r
+        };
+        (self.rho + self.r, bar)
+    }
+
+    /// The ball's centre at `phi` round the stem, and its first and second derivatives: on the
+    /// meeting of the two cylinders offset by `r`, `a` about z and `b` about x.
+    pub(super) fn spine(&self, phi: f64) -> (Vec3, Vec3, Vec3) {
+        let (a, b) = self.offsets();
+        let (s, co) = phi.psin_cos();
+        let z = (b * b - a * a * s * s).sqrt();
+        let z1 = -a * a * s * co / z;
+        let z2 = -a * a * (co * co - s * s) / z - a.powi(4) * s * s * co * co / (z * z * z);
+        (
+            [a * co, a * s, z],
+            [-a * s, a * co, z1],
+            [-a * co, -a * s, z2],
+        )
+    }
+
+    /// The unit directions from the ball's centre to its contacts with the stem (or bore) and with
+    /// the bar.
+    fn sides(&self, c: Vec3) -> [Vec3; 2] {
+        let (a, b) = self.offsets();
+        let to_stem = [-c[0] / a, -c[1] / a, 0.0];
+        let s = if self.union { -1.0 } else { 1.0 };
+        [to_stem, [0.0, s * c[1] / b, s * c[2] / b]]
+    }
+
+    /// How far a ray from the ball's centre `c` along unit `u` runs before it meets the base:
+    /// enters the stem or the bar for a union, leaves the bar or enters the bore for a bore.
+    fn hits(&self, c: Vec3, u: Vec3) -> (f64, f64) {
+        // |(p_i, p_j)|² = R² along the ray, for the cylinder about the remaining axis.
+        let roots = |i: usize, j: usize, rad: f64| {
+            let qa = u[i] * u[i] + u[j] * u[j];
+            let qb = 2.0 * (c[i] * u[i] + c[j] * u[j]);
+            let qc = c[i] * c[i] + c[j] * c[j] - rad * rad;
+            let disc = qb * qb - 4.0 * qa * qc;
+            if qa == 0.0 || disc < 0.0 {
+                (f64::INFINITY, f64::INFINITY)
+            } else {
+                let d = disc.sqrt();
+                ((-qb - d) / (2.0 * qa), (-qb + d) / (2.0 * qa))
+            }
+        };
+        // A face met only behind the centre is not met.
+        let ahead = |t: f64| if t > 0.0 { t } else { f64::INFINITY };
+        let (s0, _) = roots(0, 1, self.rho);
+        let (b0, b1) = roots(1, 2, self.big);
+        let (s0, b0) = (ahead(s0), ahead(b0));
+        if self.union { (s0, b0) } else { (s0, b1) }
+    }
+
+    /// The section's area and first moment about the centre at `phi`, in polar coordinates about
+    /// the ball's centre: the ray runs from the ball to the stem side of the edge, then to the bar
+    /// side, split where the edge is so each piece is smooth.
+    pub(super) fn section(&self, phi: f64) -> (f64, Vec3) {
+        let (area, moment, _) = self.section_and_reach(phi);
+        (area, moment)
+    }
+
+    /// As [`Tee::section`], with the distance from the centre to the edge, the section's farthest
+    /// point.
+    pub(super) fn section_and_reach(&self, phi: f64) -> (f64, Vec3, f64) {
+        let (c, _, _) = self.spine(phi);
+        let [d1, d2] = self.sides(c);
+        let k = dot3(d1, d2);
+        let e2 = unit3(sub3(d2, mul3(d1, k)));
+        let theta = k.pacos();
+        let dir = |t: f64| {
+            let (s, co) = t.psin_cos();
+            add3(mul3(d1, co), mul3(e2, s))
+        };
+        let reach = |t: f64| {
+            let (a, b) = self.hits(c, dir(t));
+            (a, b)
+        };
+        // Where the ray passes through the edge, the two faces are met at once. Near each contact
+        // the ray grazes that face, so the search keeps a thousandth of the turn clear of both.
+        let edge = crate::swept::brent(
+            |t| {
+                let (a, b) = reach(t);
+                a - b
+            },
+            1e-3 * theta,
+            theta * (1.0 - 1e-3),
+            1e-15,
+        )
+        .expect("the ray passes the edge between the contacts");
+        let r = self.r;
+        let mut area = 0.0;
+        let mut moment = [0.0; 3];
+        for (lo, hi, which) in [(0.0, edge, 0), (edge, theta, 1)] {
+            let len = |t: f64| {
+                let (a, b) = reach(t);
+                if which == 0 { a } else { b }
+            };
+            area += crate::swept::integrate(|t| (len(t).powi(2) - r * r) / 2.0, lo, hi);
+            for (m, slot) in moment.iter_mut().enumerate() {
+                *slot += crate::swept::integrate(
+                    |t| (len(t).powi(3) - r * r * r) / 3.0 * dir(t)[m],
+                    lo,
+                    hi,
+                );
+            }
+        }
+        (area, moment, reach(edge).0)
+    }
+
+    /// The volume the round fills or takes off, by the tube formula along the spine: a quarter of
+    /// the way round, four times, the tee being symmetric in x and in y.
+    pub(super) fn swept_volume(&self) -> f64 {
+        4.0 * crate::swept::tube_volume(
+            |phi| {
+                let (_, d1, d2) = self.spine(phi);
+                let (a, m) = self.section(phi);
+                (d1, d2, a, m)
+            },
+            0.0,
+            FRAC_PI_2,
+        )
+    }
+
+    /// The bar ∩ stem (or bore) volume: over the stem's disc, the bar's height above its axis,
+    /// `∫ 2√(ρ² − y²)·√(R² − y²) dy`, on one side of the bar's axis.
+    pub(super) fn shared_half(&self) -> f64 {
+        let (rho, big) = (self.rho, self.big);
+        // y = ρ sin t takes the square roots' end off.
+        crate::swept::integrate(
+            |t| {
+                let (s, co) = t.psin_cos();
+                let y = rho * s;
+                2.0 * rho * co * (big * big - y * y).sqrt() * rho * co
+            },
+            -FRAC_PI_2,
+            FRAC_PI_2,
+        )
+    }
+
+    /// The truth: the base with the round's region filled in or taken off.
+    fn truth(&self, base: Shape) -> crate::swept::Truth {
+        let spine = crate::swept::Spine::sample(
+            |phi| {
+                let (c, d1, _) = self.spine(phi);
+                (c, d1, self.sides(c))
+            },
+            0.0,
+            TAU,
+            512,
+            true,
+        );
+        // The section reaches no farther than the edge, which lies within the ball's radius over
+        // the sine of half the faces' least angle; 3r is past that for every tee drawn.
+        crate::swept::Truth {
+            base,
+            sweeps: vec![crate::swept::Sweep {
+                spine,
+                section: crate::swept::Section::Round {
+                    radius: self.r,
+                    reach: 3.0 * self.r,
+                },
+                fill: self.union,
+            }],
+            cut: vec![],
+            join: vec![],
+        }
+    }
+}
+
+/// A cylinder of `radius` along unit `axis` from `from`, `len` long, its frame turned `turn` about
+/// the axis, so its seam lies where the drawing puts it.
+fn seamed_cylinder(from: Vec3, axis: Vec3, radius: f64, len: f64, turn: f64) -> Primitive {
+    let f = Frame::along(from, axis);
+    let (s, c) = turn.psin_cos();
+    let x = add3(mul3(f.x, c), mul3(f.y, s));
+    let y = cross3(axis, x);
+    Primitive::Cylinder {
+        frame: Frame {
+            origin: from,
+            x,
+            y,
+            z: axis,
+        },
+        radius,
+        height: len,
+    }
+}
+
+/// The pipe tee: a bar of radius 6 along x and a stem up z united, or bored through by the stem's
+/// radius, the saddle where they meet rounded 1, with the stem at 0.3, 0.5 or 0.8 of the bar's
+/// radius (a bore of 0.8 leaves the ball no room in the bar, so bores take the first two). The
+/// bar's seam is drawn on the junction, opposite it or anywhere. The ball's centre runs on the
+/// meeting of two cylinders offset by 1, a closed form; the round's volume is the tube formula
+/// over its section, found in polar coordinates about the centre.
+pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
+    let union = r.next_u64().is_multiple_of(2);
+    let ratios: &[f64] = if union { &[0.3, 0.5, 0.8] } else { &[0.3, 0.5] };
+    let ratio = ratios[(r.next_u64() % ratios.len() as u64) as usize];
+    let tee = Tee {
+        big: 6.0,
+        rho: 6.0 * ratio,
+        r: 1.0,
+        union,
+    };
+    let seam = match r.next_u64() % 3 {
+        0 => FRAC_PI_2,
+        1 => -FRAC_PI_2,
+        _ => r.range(0.0, TAU),
+    };
+    let (len, top) = (30.0, 14.0);
+    let bar = seamed_cylinder([-len / 2.0, 0.0, 0.0], [1.0, 0.0, 0.0], tee.big, len, seam);
+    let stem_turn = r.range(0.0, TAU);
+    let shared = tee.shared_half();
+    let bar_volume = PI * tee.big * tee.big * len;
+    let (base, base_volume) = if union {
+        let stem = seamed_cylinder([0.0; 3], [0.0, 0.0, 1.0], tee.rho, top, stem_turn);
+        let v = bar_volume + PI * tee.rho * tee.rho * top - shared;
+        (Shape::bool(Op::Union, bar, stem), v)
+    } else {
+        let bore = seamed_cylinder(
+            [0.0, 0.0, -top],
+            [0.0, 0.0, 1.0],
+            tee.rho,
+            2.0 * top,
+            stem_turn,
+        );
+        (
+            Shape::bool(Op::Difference, bar, bore),
+            bar_volume - 2.0 * shared,
+        )
+    };
+    let swept = tee.swept_volume();
+    let volume = if union {
+        base_volume + swept
+    } else {
+        base_volume - swept
+    };
+    // A point on the saddle edge, on the stem.
+    let phi = r.range(0.0, TAU);
+    let (s, co) = phi.psin_cos();
+    let y = tee.rho * s;
+    let edge = [tee.rho * co, y, (tee.big * tee.big - y * y).sqrt()];
+    let truth = tee.truth(base.clone());
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(
+            Act::Fillet,
+            vec![edge],
+            tee.r,
+            vec![],
+        ))]),
+        truth: Some(truth),
+        variant: Some("fillets/pipe-tee-junction"),
+        ..Default::default()
+    };
+    // The drawn result is the base: the truth judges the sample points.
+    (base.clone(), base, exact)
+}
+
+/// A floor round of radius `r` along the foot of a wall `x = wall` that a round hole of radius
+/// `hole` pierces about the line `y = mid`, `z = high` along x, its lowest point under the ball's
+/// centre height. Away from the hole the ball's centre runs at `(wall − r, y, r)`; where the wall's
+/// contact would fall in the hole the ball rides the hole's rim, its centre `r` from the floor and
+/// `r` from the rim's nearest point.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HoleRim {
+    pub wall: f64,
+    pub r: f64,
+    pub hole: f64,
+    pub mid: f64,
+    pub high: f64,
+}
+
+impl HoleRim {
+    /// Half the span of y over which the ball rides the rim: where the wall's contact `(wall, y, r)`
+    /// lies in the hole.
+    pub(super) fn half_span(&self) -> f64 {
+        let dz = self.high - self.r;
+        (self.hole * self.hole - dz * dz).sqrt()
+    }
+
+    /// The ball's centre's x at `y` within the rim's span, and its first and second derivatives:
+    /// `wall − √(r² − g²)`, `g = hole − √((y − mid)² + (high − r)²)` the rim's distance from the
+    /// wall's contact point.
+    pub(super) fn centre_x(&self, y: f64) -> (f64, f64, f64) {
+        let (dy, dz) = (y - self.mid, self.high - self.r);
+        let p = dy.hypot(dz);
+        let (p1, p2) = (dy / p, dz * dz / (p * p * p));
+        let g = self.hole - p;
+        let (g1, g2) = (-p1, -p2);
+        let w = (self.r * self.r - g * g).sqrt();
+        let w1 = -g * g1 / w;
+        let w2 = -(g1 * g1 + g * g2) / w - (g * g1).powi(2) / (w * w * w);
+        (self.wall - w, -w1, -w2)
+    }
+
+    /// The point of the rim nearest the ball's centre at `y`.
+    fn rim_point(&self, y: f64) -> Vec3 {
+        let (dy, dz) = (y - self.mid, self.r - self.high);
+        let p = dy.hypot(dz);
+        [
+            self.wall,
+            self.mid + self.hole * dy / p,
+            self.high + self.hole * dz / p,
+        ]
+    }
+
+    /// The ball's centre and its derivatives in y, and the unit directions to its two contacts.
+    fn spine(&self, y: f64) -> (Vec3, Vec3, Vec3, [Vec3; 2]) {
+        let down = [0.0, 0.0, -1.0];
+        if (y - self.mid).abs() >= self.half_span() {
+            let c = [self.wall - self.r, y, self.r];
+            return (c, [0.0, 1.0, 0.0], [0.0; 3], [down, [1.0, 0.0, 0.0]]);
+        }
+        let (x, x1, x2) = self.centre_x(y);
+        let c = [x, y, self.r];
+        let q = self.rim_point(y);
+        (
+            c,
+            [x1, 1.0, 0.0],
+            [x2, 0.0, 0.0],
+            [down, mul3(sub3(q, c), 1.0 / self.r)],
+        )
+    }
+
+    /// The section the round fills (or, mirrored, takes) at `y` within the rim's span, and its
+    /// first moment about the centre, in polar coordinates about the centre: each ray from the ball
+    /// runs to the floor or to the wall below the rim, split at the direction of the foot.
+    pub(super) fn section(&self, y: f64) -> (f64, Vec3) {
+        let (c, d, _, [d1, d2]) = self.spine(y);
+        let k = dot3(d1, d2);
+        let e2 = unit3(sub3(d2, mul3(d1, k)));
+        let theta = k.pacos();
+        let dir = |t: f64| {
+            let (s, co) = t.psin_cos();
+            add3(mul3(d1, co), mul3(e2, s))
+        };
+        // The foot, where the floor meets the wall, in the plane square to the spine.
+        let foot = [self.wall, y - (self.wall - c[0]) * d[0], 0.0];
+        let u = unit3(sub3(foot, c));
+        let edge = dot3(u, e2).patan2(dot3(u, d1));
+        let r = self.r;
+        let mut area = 0.0;
+        let mut moment = [0.0; 3];
+        for (lo, hi, floor) in [(0.0, edge, true), (edge, theta, false)] {
+            let len = |t: f64| {
+                let u = dir(t);
+                if floor {
+                    -c[2] / u[2]
+                } else {
+                    (self.wall - c[0]) / u[0]
+                }
+            };
+            area += crate::swept::integrate(|t| (len(t).powi(2) - r * r) / 2.0, lo, hi);
+            for (m, slot) in moment.iter_mut().enumerate() {
+                *slot += crate::swept::integrate(
+                    |t| (len(t).powi(3) - r * r * r) / 3.0 * dir(t)[m],
+                    lo,
+                    hi,
+                );
+            }
+        }
+        (area, moment)
+    }
+
+    /// What the round fills along `len` of wall: the square section along all of it, and over the
+    /// rim's span the tube formula instead, by symmetry twice its half.
+    pub(super) fn swept_volume(&self, len: f64) -> f64 {
+        let h = self.half_span();
+        let plain = self.r * self.r * (1.0 - FRAC_PI_4) * (len - 2.0 * h);
+        let ride = crate::swept::tube_volume(
+            |y| {
+                let (_, d1, d2, _) = self.spine(y);
+                let (a, m) = self.section(y);
+                (d1, d2, a, m)
+            },
+            self.mid,
+            self.mid + h,
+        );
+        plain + 2.0 * ride
+    }
+
+    fn truth(&self, base: Shape, len: f64, fill: bool) -> crate::swept::Truth {
+        let spine = crate::swept::Spine::sample(
+            |y| {
+                let (c, d1, _, s) = self.spine(y);
+                (c, d1, s)
+            },
+            0.0,
+            len,
+            768,
+            false,
+        );
+        crate::swept::Truth {
+            base,
+            sweeps: vec![crate::swept::Sweep {
+                spine,
+                section: crate::swept::Section::Round {
+                    radius: self.r,
+                    // The farthest point of a section is the foot, at most r√2 away.
+                    reach: self.r * SQRT_2 * 1.01,
+                },
+                fill,
+            }],
+            cut: vec![],
+            join: vec![],
+        }
+    }
+}
+
+/// The plane-wall setup of `rides-a-hole-rim`: a plate (0, 0, −4) to (24, 12, 0) and a wall (12, 0,
+/// 0) to (15, 12, 9), one solid, a hole of radius 2.5 through the wall along x about (y, z) = (6,
+/// 3.25), its lowest point 0.75 above the floor, and the wall's foot rounded 1.5. Its mirror is a
+/// block (0, 0, 0) to (12, 12, 9) with a rod of the hole's size from x = 9 to 17, the block's bottom
+/// edge at x = 12 rounded alike: the same section taken instead of filled. The round's volume is
+/// the square section where the ball touches the wall, and the tube formula where it rides the
+/// rim.
+pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
+    let rim = HoleRim {
+        wall: 12.0,
+        r: 1.5,
+        hole: 2.5,
+        mid: 6.0,
+        high: 3.25,
+    };
+    let len = 12.0;
+    let swept = rim.swept_volume(len);
+    let mirror = r.next_u64().is_multiple_of(2);
+    let hole = rod([9.0, 6.0, 3.25], [17.0, 6.0, 3.25], 2.5);
+    let (base, volume) = if mirror {
+        let block = axis_box([0.0; 3], [12.0, 12.0, 9.0]);
+        let v = 1296.0 + 31.25 * PI - swept;
+        (Shape::bool(Op::Union, block, hole), v)
+    } else {
+        let plate = axis_box([0.0, 0.0, -4.0], [24.0, 12.0, 0.0]);
+        let wall = axis_box([12.0, 0.0, 0.0], [15.0, 12.0, 9.0]);
+        let v = 1476.0 - 18.75 * PI + swept;
+        (
+            Shape::bool(Op::Difference, Shape::bool(Op::Union, plate, wall), hole),
+            v,
+        )
+    };
+    let truth = rim.truth(base.clone(), len, !mirror);
+    // A point of the foot edge clear of the hole.
+    let y = if r.next_u64().is_multiple_of(2) {
+        r.range(0.5, 3.5)
+    } else {
+        r.range(8.5, 11.5)
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(
+            Act::Fillet,
+            vec![[12.0, y, 0.0]],
+            rim.r,
+            vec![],
+        ))]),
+        truth: Some(truth),
+        variant: Some("fillets/rides-a-hole-rim"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
 }

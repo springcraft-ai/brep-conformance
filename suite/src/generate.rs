@@ -1981,6 +1981,18 @@ pub const FAMILIES: &[Family] = &[
         draw: curved::straight_edge_plane_and_bore,
     },
     Family {
+        name: "fillet-pipe-tee-junction",
+        version: 1,
+        count: 10,
+        draw: curved::pipe_tee_junction,
+    },
+    Family {
+        name: "fillet-rides-a-hole-rim",
+        version: 1,
+        count: 6,
+        draw: curved::rides_a_hole_rim,
+    },
+    Family {
         name: "chain-after-union-l",
         version: 2,
         count: 20,
@@ -8132,13 +8144,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "f6f65606878ff062" {
+        if got != "bd46f9c926314c34" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "f6f65606878ff062");
+        assert_eq!(got, "bd46f9c926314c34");
     }
 
     #[test]
