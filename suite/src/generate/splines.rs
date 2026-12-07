@@ -3147,6 +3147,377 @@ pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// The pipe's radius: a disc swept along [`PIPE_PATH`].
+const PIPE: f64 = 2.0;
+
+/// The pipe's path, a cubic Bézier from the origin heading up z, its least radius of curvature
+/// over 8.
+const PIPE_PATH: [Vec3; 4] = [
+    [0.0, 0.0, 0.0],
+    [0.0, 0.0, 5.0],
+    [2.0, 1.0, 10.0],
+    [6.0, 2.0, 12.0],
+];
+
+/// A cubic Bézier, evaluated as its polynomial, which runs on past its ends.
+#[derive(Clone, Copy, Debug)]
+struct Bezier {
+    ctrl: [Vec3; 4],
+}
+
+impl Bezier {
+    /// The point and its first two derivatives at `s`.
+    fn at(&self, s: f64) -> [Vec3; 3] {
+        let c = self.ctrl;
+        let v = 1.0 - s;
+        let b = [v * v * v, 3.0 * s * v * v, 3.0 * s * s * v, s * s * s];
+        let d = [sub3(c[1], c[0]), sub3(c[2], c[1]), sub3(c[3], c[2])].map(|x| mul3(x, 3.0));
+        let dd = [sub3(d[1], d[0]), sub3(d[2], d[1])].map(|x| mul3(x, 2.0));
+        let mut out = [[0.0; 3]; 3];
+        for k in 0..4 {
+            out[0] = add3(out[0], mul3(c[k], b[k]));
+        }
+        let b2 = [v * v, 2.0 * s * v, s * s];
+        for k in 0..3 {
+            out[1] = add3(out[1], mul3(d[k], b2[k]));
+        }
+        out[2] = add3(mul3(dd[0], v), mul3(dd[1], s));
+        out
+    }
+
+    fn reversed(&self) -> Bezier {
+        let c = self.ctrl;
+        Bezier {
+            ctrl: [c[3], c[2], c[1], c[0]],
+        }
+    }
+
+    /// The parameter of the path's point nearest `p`, near `seed`: Newton's method on
+    /// `(p − P(s))·P′(s) = 0`.
+    fn nearest(&self, p: Vec3, seed: f64) -> f64 {
+        let mut s = seed;
+        for _ in 0..50 {
+            let [q, d, dd] = self.at(s);
+            let v = sub3(p, q);
+            let step = dot3(v, d) / (dot3(v, dd) - dot3(d, d));
+            s -= step;
+            if step.abs() < 1e-15 {
+                break;
+            }
+        }
+        s
+    }
+
+    fn length(&self) -> f64 {
+        integrate(
+            |s| {
+                let d = self.at(s)[1];
+                dot3(d, d).sqrt()
+            },
+            0.0,
+            1.0,
+        )
+    }
+
+    fn primitive(&self) -> Primitive {
+        Primitive::SweepPath {
+            frame: Frame::at([0.0; 3]),
+            profile: Profile {
+                loops: vec![circle([0.0, 0.0], PIPE, true)],
+            },
+            path: brep_protocol::path::PathCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                self.ctrl.to_vec(),
+            ),
+            twist: 0.0,
+        }
+    }
+}
+
+/// A cap rim of the pipe, at the start of `path` (the pipe's own start, or its end with the path
+/// reversed): convex, or the start's foot on a plate (`convex` false).
+#[derive(Clone, Copy, Debug)]
+struct PipeCap {
+    path: Bezier,
+    convex: bool,
+}
+
+impl PipeCap {
+    /// The cap's centre, its normal into the pipe, and two directions square to it.
+    fn frame(&self) -> [Vec3; 4] {
+        let [p, d, _] = self.path.at(0.0);
+        let t = unit3(d);
+        let x = unit3(cross3([0.0, 1.0, 0.0], t));
+        [p, t, x, cross3(t, x)]
+    }
+
+    /// The pipe's side as a face: the distance from the path less the radius, and its gradient.
+    fn side(&self, p: Vec3) -> (f64, Vec3) {
+        let s = self.path.nearest(p, 0.0);
+        let v = sub3(p, self.path.at(s)[0]);
+        let l = dot3(v, v).sqrt();
+        (l - PIPE, mul3(v, 1.0 / l))
+    }
+
+    /// The rim's point at `phi` and its first two derivatives: a circle.
+    fn edge(&self, phi: f64) -> [Vec3; 3] {
+        let [o, _, x, y] = self.frame();
+        let (s, c) = phi.psin_cos();
+        [
+            add3(o, add3(mul3(x, PIPE * c), mul3(y, PIPE * s))),
+            add3(mul3(x, -PIPE * s), mul3(y, PIPE * c)),
+            add3(mul3(x, -PIPE * c), mul3(y, -PIPE * s)),
+        ]
+    }
+
+    /// The ball of radius `r` touching the cap's plane and the pipe's side, its centre in the
+    /// direction `theta` about the axis: in the plane `r` from the cap, `R(θ)` out from the axis
+    /// where it lies `ρ = 2 ∓ r` from the path, by Brent's method. With `u` the unit from the
+    /// path's nearest point to the centre, the curve runs square to `u`, so `R′ = −R u·e⊥ / u·e`;
+    /// differentiating `u·c′ = 0` again, with the nearest point's own derivative, gives `R″`.
+    /// Its `on_cylinder` is the side's contact, its `on_top` the cap's.
+    fn ball(&self, r: f64, theta: f64) -> RimBall {
+        let [o, t, x, y] = self.frame();
+        let rho = if self.convex { PIPE - r } else { PIPE + r };
+        let (sn, cs) = theta.psin_cos();
+        let e = add3(mul3(x, cs), mul3(y, sn));
+        let ep = add3(mul3(x, -sn), mul3(y, cs));
+        let hub = add3(o, mul3(t, r));
+        let dist = |big: f64| {
+            let c = add3(hub, mul3(e, big));
+            let s = self.path.nearest(c, 0.0);
+            let v = sub3(c, self.path.at(s)[0]);
+            dot3(v, v).sqrt() - rho
+        };
+        let big = brent(dist, 0.5 * rho, 1.5 * rho, 1e-15).expect("the ball touches the side");
+        let c = add3(hub, mul3(e, big));
+        let s = self.path.nearest(c, 0.0);
+        let [p, d, dd] = self.path.at(s);
+        let u = mul3(sub3(c, p), 1.0 / rho);
+        let (ue, uep) = (dot3(u, e), dot3(u, ep));
+        let big1 = -big * uep / ue;
+        let c1 = add3(mul3(e, big1), mul3(ep, big));
+        let s1 = dot3(c1, d) / (dot3(d, d) - dot3(sub3(c, p), dd));
+        let u1 = mul3(sub3(c1, mul3(d, s1)), 1.0 / rho);
+        let big2 = (-dot3(u1, c1) - 2.0 * big1 * uep + big * ue) / ue;
+        let c2 = add3(mul3(e, big2 - big), mul3(ep, 2.0 * big1));
+        RimBall {
+            centre: [c, c1, c2],
+            on_cylinder: add3(p, mul3(u, PIPE)),
+            on_top: sub3(c, mul3(t, r)),
+        }
+    }
+
+    /// The rim's angle where it crosses the plane through `c` square to `t`, near `near`.
+    fn edge_in_plane(&self, c: Vec3, t: Vec3, near: f64) -> f64 {
+        brent(
+            |phi| dot3(sub3(self.edge(phi)[0], c), t),
+            near - 0.5,
+            near + 0.5,
+            1e-15,
+        )
+        .expect("the section plane meets the rim")
+    }
+
+    /// The chamfer's contacts at the rim's point at `phi`, `d[0]` along the cap's plane (into
+    /// the cap, or out over the plate) and `d[1]` along the side, each straight from the rim in
+    /// the plane square to it: the side's by Brent's method on its direction from the rim.
+    /// `(edge, on the plane, on the side)`.
+    fn chamfer_contacts(&self, phi: f64, d: [f64; 2]) -> (Vec3, Vec3, Vec3) {
+        let [_, t, x, y] = self.frame();
+        let e = self.edge(phi)[0];
+        let (sn, cs) = phi.psin_cos();
+        let out = add3(mul3(x, cs), mul3(y, sn));
+        let into = if self.convex { -1.0 } else { 1.0 };
+        let p = add3(e, mul3(out, into * d[0]));
+        let at = |beta: f64| {
+            let (b, a) = beta.psin_cos();
+            add3(e, mul3(add3(mul3(out, a), mul3(t, b)), d[1]))
+        };
+        let beta = brent(|b| self.side(at(b)).0, FRAC_PI_4, 3.0 * FRAC_PI_4, 1e-15)
+            .expect("the chamfer's side contact is found");
+        (e, p, at(beta))
+    }
+
+    /// As [`Rim::section`], round the pipe's cap rim.
+    fn section(&self, cut: Cut, at: f64, panels: usize) -> (Vec3, Vec3, f64, Vec3) {
+        let side = |p: Vec3| self.side(p);
+        match cut {
+            Cut::Round(r) => {
+                let b = self.ball(r, at);
+                let [c, d1, d2] = b.centre;
+                let t = unit3(d1);
+                let e = self.edge(self.edge_in_plane(c, t, at))[0];
+                let pieces = [
+                    segment(e, b.on_top),
+                    arc(c, r, b.on_top, b.on_cylinder),
+                    trace(&side, b.on_cylinder, e, t),
+                ];
+                let (area, moment) = green(c, t, &pieces, panels);
+                (d1, d2, area, moment)
+            }
+            Cut::Chamfer(dp, ds) => {
+                let [_, d1, d2] = self.edge(at);
+                let t = unit3(d1);
+                let (e, p, q) = self.chamfer_contacts(at, [dp, ds]);
+                let pieces = [segment(e, p), segment(p, q), trace(&side, q, e, t)];
+                let (area, moment) = green(e, t, &pieces, panels);
+                (d1, d2, area, moment)
+            }
+        }
+    }
+
+    /// The volume `cut` takes off the rim, or fills at the foot: the tube formula round the
+    /// closed spine by the trapezoidal rule, as [`Rim::blend_volume`].
+    fn blend_volume(&self, cut: Cut, steps: usize, panels: usize) -> f64 {
+        let h = TAU / steps as f64;
+        (0..steps)
+            .map(|k| {
+                let (d1, d2, area, moment) = self.section(cut, h * k as f64, panels);
+                let speed = dot3(d1, d1).sqrt();
+                area * speed - dot3(moment, d2) / speed
+            })
+            .sum::<f64>()
+            * h
+    }
+
+    fn sweep(&self, cut: Cut) -> Sweep {
+        let pieces = 256;
+        match cut {
+            Cut::Round(r) => {
+                let far = 1.05
+                    * (0..64)
+                        .map(|k| {
+                            let th = TAU * k as f64 / 64.0;
+                            let c = self.ball(r, th).centre;
+                            let e = self.edge(self.edge_in_plane(c[0], unit3(c[1]), th))[0];
+                            dot3(sub3(e, c[0]), sub3(e, c[0])).sqrt()
+                        })
+                        .fold(r, f64::max);
+                Sweep {
+                    spine: Spine::sample(
+                        |th| {
+                            let b = self.ball(r, th);
+                            let c = b.centre[0];
+                            (
+                                c,
+                                b.centre[1],
+                                [unit3(sub3(b.on_top, c)), unit3(sub3(b.on_cylinder, c))],
+                            )
+                        },
+                        0.0,
+                        TAU,
+                        pieces,
+                        true,
+                    ),
+                    section: Section::Round {
+                        radius: r,
+                        reach: far,
+                    },
+                    fill: !self.convex,
+                }
+            }
+            Cut::Chamfer(dp, ds) => Sweep {
+                spine: Spine::sample(
+                    |phi| {
+                        let (e, p, q) = self.chamfer_contacts(phi, [dp, ds]);
+                        (e, self.edge(phi)[1], [sub3(p, e), sub3(q, e)])
+                    },
+                    0.0,
+                    TAU,
+                    pieces,
+                    true,
+                ),
+                section: Section::Chord {
+                    reach: 1.05 * dp.max(ds),
+                },
+                fill: !self.convex,
+            },
+        }
+    }
+}
+
+fn pipe_plate() -> Primitive {
+    axis_box([-6.0, -6.0, -3.0], [6.0, 6.0, 0.0])
+}
+
+/// The cap rims of a `sweep_path` of a disc r 2 along a cubic Bézier: the start's, the end's or
+/// both, rounded 0.5, chamfered 0.5, or chamfered 0.5 along the named face and 0.25 along the
+/// other; and the concave twin, the pipe standing on a plate with its foot blended alike. The cap
+/// is a plane and the side the pipe's, so each section is bounded by a straight trace, the ball
+/// or the chord, and the side's trace, found by root-finding on the distance from the path; the
+/// volume by the tube formula round the closed spine, as for a rim on the curved slab. Judged
+/// by the truth.
+pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
+    let path = Bezier { ctrl: PIPE_PATH };
+    let convex = !r.next_u64().is_multiple_of(3);
+    let kind = r.next_u64() % 3;
+    let plane_first = r.next_u64().is_multiple_of(2);
+    let (cut, act) = match kind {
+        0 => (Cut::Round(0.5), Act::Fillet),
+        1 => (Cut::Chamfer(0.5, 0.5), Act::Chamfer),
+        _ if plane_first => (Cut::Chamfer(0.5, 0.25), Act::ChamferTwo),
+        _ => (Cut::Chamfer(0.25, 0.5), Act::ChamferTwo),
+    };
+    let start = PipeCap { path, convex };
+    let end = PipeCap {
+        path: path.reversed(),
+        convex,
+    };
+    let caps: Vec<PipeCap> = match (convex, kind, r.next_u64() % 3) {
+        (false, _, _) | (true, 2, 0) | (true, _, 0) => vec![start],
+        (true, 2, _) | (true, _, 1) => vec![end],
+        _ => vec![start, end],
+    };
+    let pipe = PI * PIPE * PIPE * path.length();
+    let (base, mut volume) = if convex {
+        (path.primitive().into(), pipe)
+    } else {
+        (
+            Shape::bool(Op::Union, path.primitive(), pipe_plate()),
+            pipe + 12.0 * 12.0 * 3.0,
+        )
+    };
+    let mut sweeps = vec![];
+    let mut points = vec![];
+    for cap in &caps {
+        let v = cap.blend_volume(cut, 64, 2);
+        volume += if convex { -v } else { v };
+        sweeps.push(cap.sweep(cut));
+        points.push(cap.edge(r.range(0.0, TAU))[0]);
+    }
+    let radii = if kind == 2 {
+        // A point on the face the first distance runs along, far from the rim: the cap's centre
+        // (or the plate's top), or the side halfway along.
+        let point = match (convex, plane_first) {
+            (true, true) => caps[0].frame()[0],
+            (false, true) => [5.0, 5.0, 0.0],
+            _ => {
+                let [p, d, _] = path.at(0.5);
+                add3(p, mul3(unit3(cross3(d, [0.0, 1.0, 0.0])), PIPE))
+            }
+        };
+        points.push(point);
+        vec![0.25]
+    } else {
+        vec![]
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(act, points, 0.5, radii))]),
+        truth: Some(Truth {
+            base: base.clone(),
+            sweeps,
+            cut: vec![],
+            join: vec![],
+        }),
+        variant: Some("fillets/loft-and-sweep-caps"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3911,6 +4282,111 @@ mod tests {
                         "{rim:?} {cut:?} {t}: {area} against {sum}"
                     );
                 }
+            }
+        }
+    }
+    /// The pipe's caps: its start, its start on the plate, and its end.
+    fn pipe_caps() -> [PipeCap; 3] {
+        let path = Bezier { ctrl: PIPE_PATH };
+        [
+            PipeCap { path, convex: true },
+            PipeCap {
+                path,
+                convex: false,
+            },
+            PipeCap {
+                path: path.reversed(),
+                convex: true,
+            },
+        ]
+    }
+
+    #[test]
+    fn the_pipes_balls_touch_the_cap_and_the_side() {
+        for cap in pipe_caps() {
+            let [o, t, ..] = cap.frame();
+            for k in 0..7 {
+                let th = 0.9 * k as f64;
+                let b = cap.ball(0.5, th);
+                let [c, d1, d2] = b.centre;
+                assert!((dot3(sub3(c, o), t) - 0.5).abs() < 1e-12);
+                let rho = if cap.convex { 1.5 } else { 2.5 };
+                assert!((cap.side(c).0 + PIPE - rho).abs() < 1e-12);
+                assert!(cap.side(b.on_cylinder).0.abs() < 1e-12);
+                let h = 1e-4;
+                let (up, down) = (cap.ball(0.5, th + h), cap.ball(0.5, th - h));
+                for i in 0..3 {
+                    let fd = (up.centre[0][i] - down.centre[0][i]) / (2.0 * h);
+                    assert!((d1[i] - fd).abs() < 1e-7, "{i}: {} against {fd}", d1[i]);
+                    let fd2 = (up.centre[1][i] - down.centre[1][i]) / (2.0 * h);
+                    assert!((d2[i] - fd2).abs() < 1e-7, "{i}: {} against {fd2}", d2[i]);
+                }
+                assert!(dot3(d1, t).abs() < 1e-12);
+                assert!(dot3(d1, sub3(b.on_cylinder, c)).abs() < 1e-10);
+            }
+        }
+    }
+
+    #[test]
+    fn the_pipes_volumes_have_converged() {
+        for cap in pipe_caps() {
+            for cut in [
+                Cut::Round(0.5),
+                Cut::Chamfer(0.5, 0.5),
+                Cut::Chamfer(0.25, 0.5),
+            ] {
+                let coarse = cap.blend_volume(cut, 64, 2);
+                let fine = cap.blend_volume(cut, 128, 4);
+                assert!(
+                    (coarse - fine).abs() < 1e-11 * coarse,
+                    "{cap:?} {cut:?}: {coarse} against {fine}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_pipes_truth_takes_what_its_volume_says() {
+        // A grid over the band round the rim, against the tube formula.
+        for cap in pipe_caps() {
+            let base: Shape = if cap.convex {
+                cap.path.primitive().into()
+            } else {
+                Shape::bool(Op::Union, cap.path.primitive(), pipe_plate())
+            };
+            let [o, t, x, y] = cap.frame();
+            for cut in [Cut::Round(0.5), Cut::Chamfer(0.5, 0.25)] {
+                let sweep = cap.sweep(cut);
+                let want = cap.blend_volume(cut, 64, 2);
+                // In the cap's own frame: across it ±2.6, along the axis from −0.1 to 0.6, where
+                // the blend can reach, 1.3 to 2.7 from the axis.
+                let n = [104, 104, 28];
+                let (lo, hi) = ([-2.6, -2.6, -0.1], [2.6, 2.6, 0.6]);
+                let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
+                let mut sum = 0.0;
+                for i in 0..n[0] {
+                    for j in 0..n[1] {
+                        for k in 0..n[2] {
+                            let idx = [i, j, k];
+                            let w = [0, 1, 2].map(|d| {
+                                lo[d] + (hi[d] - lo[d]) * (idx[d] as f64 + 0.5) / n[d] as f64
+                            });
+                            let rho = w[0].hypot(w[1]);
+                            if !(1.3..=2.7).contains(&rho) {
+                                continue;
+                            }
+                            let p =
+                                add3(o, add3(add3(mul3(x, w[0]), mul3(y, w[1])), mul3(t, w[2])));
+                            if crate::oracle::contains(&base, p) == cap.convex && sweep.holds(p) {
+                                sum += cell;
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    (sum - want).abs() < 0.03 * want,
+                    "{cap:?} {cut:?}: {want} against {sum}"
+                );
             }
         }
     }
