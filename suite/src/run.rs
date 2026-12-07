@@ -3451,6 +3451,18 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             })
         })
         .flatten();
+    // In the families whose operands touch, a ∖ b goes through STEP too: there a void or a notch
+    // meets the skin at points or along lines, which a writer must keep apart as it does a union's.
+    let rt_difference = (step && TOUCHING.contains(&c.family))
+        .then(|| {
+            ran("a ∖ b through STEP", &mut || {
+                let d = k.difference(&a, &b)?;
+                let text = k.write_step(&d)?;
+                let read = k.read_step(&text)?;
+                Ok(got(k, &read))
+            })
+        })
+        .flatten();
     // The same file read by another kernel: what one writes, the other must read.
     let exchanged = match (peer, &text) {
         (Some(p), Some(t)) => Some(attempt(|| {
@@ -3939,6 +3951,21 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             }
             check("B17", ok, format!("a ∪ b through STEP: {how}"));
         }
+        if let (Some(d), Some(r)) = (&dab, &rt_difference)
+            && d.issues.is_empty()
+        {
+            let (dv, da) = (r.volume - d.volume, r.area - d.area);
+            let ok = tiers(|| {
+                r.issues.is_empty()
+                    && within(VOLUME, dv, vb)
+                    && within(AREA, da, area_bound_of(d.area, d.volume))
+            });
+            check(
+                "B17",
+                ok,
+                format!("a ∖ b through STEP: ; {}", r.issues.join("; ")),
+            );
+        }
         // B13: the distance meets its exact value, is the same both ways, survives a motion, and is
         // zero where the sample found a shared point.
         let db = Bound::linear(10.0, 1e-9 * reach);
@@ -4185,6 +4212,18 @@ pub const ASSET_GENERATOR: &str = "9";
 /// checks or how it ended without an answer; for one that is not a pass at the suite's tolerance,
 /// `why` and whether the `failure` is of geometry or of measurement; its time; and the name of its
 /// shape files.
+/// The families whose operands touch without sharing volume, where B17 sends a ∖ b through STEP
+/// as well as a ∪ b.
+const TOUCHING: [&str; 7] = [
+    "boxes-touching",
+    "spheres-touching",
+    "cones-touching",
+    "line-contact",
+    "flush-bores",
+    "flush-pockets",
+    "circle-contact",
+];
+
 /// Whether a step is the B17 round trip: the case's operation again, written as STEP and read back.
 fn is_round_trip(op: &str) -> bool {
     op.ends_with("through STEP")

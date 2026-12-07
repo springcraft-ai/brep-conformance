@@ -303,7 +303,8 @@ the solid the blend must give. That solid is either the prism on the profile wit
 rounded or cut, or the revolution of the meridian with those corners rounded or cut. B14 to B16
 judge the result against that solid's closed forms and membership, as B0, B9 and B6 do for
 primitives. B17 sends two kinds of result through the kernel's own STEP writer and reader: a ∪ b of
-every pair case, and every blend's result.
+every pair case, and every blend's result. In the families whose operands touch without sharing
+volume, it sends a ∖ b as well, where a void or a notch meets the skin at points or along lines.
 
 ### How the later clauses are tested
 
