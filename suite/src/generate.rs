@@ -20,6 +20,7 @@ mod paths;
 mod plane;
 mod robust;
 mod rolling;
+mod splines;
 
 pub use paths::{DIRS, test_path};
 
@@ -2034,6 +2035,24 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 3,
         draw: pairs::analytic_pairs_ring_ring,
+    },
+    Family {
+        name: "fillet-turned-spline-rim",
+        version: 1,
+        count: 12,
+        draw: splines::turned_spline_rim,
+    },
+    Family {
+        name: "fillet-spline-against-spline",
+        version: 1,
+        count: 12,
+        draw: splines::spline_against_spline,
+    },
+    Family {
+        name: "fillet-spline-walls-at-a-sharp-corner",
+        version: 1,
+        count: 6,
+        draw: splines::spline_walls_at_a_sharp_corner,
     },
     Family {
         name: "chain-after-union-l",
@@ -8187,13 +8206,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "d076a7fc981261de" {
+        if got != "1df11fddb4451e84" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "d076a7fc981261de");
+        assert_eq!(got, "1df11fddb4451e84");
     }
 
     #[test]
