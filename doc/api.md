@@ -708,7 +708,12 @@ Where a face the ball touches ends within the ball's reach, as at the rim of a h
 the ball rides the edge where the face ends, touching that edge, whichever side of the solid the
 ball is on. Where a chain turns from convex to concave, the fillet narrows to nothing where the
 faces meet flush and carries on as the other kind. Where the convexity changes at a vertex instead,
-the chain stops there, and each fillet ends as at a vertex with one named edge.
+the chain stops there, and each fillet ends as at a vertex with one named edge. That rule decides
+only where a fillet ends: along its run, wherever a face the ball touches ends within the ball's
+reach, the ball rides the edge where it ends, as at a rim. Where a chain turns more tightly than the
+ball can follow, the fillet is the envelope of the balls whose centres follow the path of centres
+with its self-crossing cut away; the ball pivots where that path turns sharply, leaving part of a
+sphere.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets. Where
 the boundary of the result is not the boundary of `s`, the boundary of the result has a tangent
