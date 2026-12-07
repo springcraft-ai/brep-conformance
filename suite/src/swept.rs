@@ -1,0 +1,705 @@
+//! What a blend holds where no boolean of primitives makes it: the region a section sweeps along a
+//! curve, with the suite's own membership for it, and the closed forms such a region has, found by
+//! quadrature and root-finding to rounding.
+//!
+//! A fillet's rolling ball has its centre on a curve, the spine, and in each plane square to the
+//! spine it takes off (or, in a concave edge, fills in) the region between the ball and the edge:
+//! the wedge between the two directions from the centre to the ball's contacts, past the ball. A
+//! ruled chamfer's spine is the edge itself, and in each plane square to it the chamfer takes off
+//! the triangle between the edge and its two contacts. Either way the blended solid is the base
+//! with those regions taken off or filled in, so a point's membership needs only the base's and
+//! the plane square to the spine through it.
+//!
+//! The volume such a region sweeps is the tube formula: in the plane square to the spine at arc
+//! length `s`, an element of area `dA` at `d` from the spine sweeps `(1 − κ N·d) dA ds`, where `κ`
+//! and `N` are the spine's curvature and principal normal (A. Gray, E. Abbena and S. Salamon,
+//! *Modern Differential Geometry of Curves and Surfaces with Mathematica*, 3rd ed., 2006, ch. 7,
+//! tubes about a curve). It holds while no two sections meet, which `κ N·d < 1` everywhere ensures.
+
+use crate::model::{Shape, Vec3};
+use crate::oracle::{self, Bounds};
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn add(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn scale(a: Vec3, s: f64) -> Vec3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+/// Eight-point Gauss–Legendre nodes on [0, 1] about the middle, and their weights; the other four
+/// are their mirror images.
+const G8: [(f64, f64); 4] = [
+    (0.183_434_642_495_649_8, 0.362_683_783_378_362),
+    (0.525_532_409_916_329, 0.313_706_645_877_887_3),
+    (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+    (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
+];
+
+/// ∫ f over [a, b] by eight-point Gauss–Legendre on `n` equal panels.
+pub fn gauss(f: &impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    let h = (b - a) / n as f64;
+    (0..n)
+        .map(|i| {
+            let m = a + h * (i as f64 + 0.5);
+            G8.iter()
+                .map(|&(x, w)| w * (f(m - 0.5 * h * x) + f(m + 0.5 * h * x)))
+                .sum::<f64>()
+                * 0.5
+                * h
+        })
+        .sum()
+}
+
+/// ∫ f over [a, b] to rounding, for a smooth integrand: the panels double until two answers agree
+/// to a part in 10¹³, or to 10⁻¹³ absolute for an integral near zero. Panics if they never do,
+/// since an expected value that has not converged is no expected value; split the range at a
+/// kink or a singularity and integrate each piece.
+pub fn integrate(f: impl Fn(f64) -> f64, a: f64, b: f64) -> f64 {
+    let mut n = 8;
+    let mut last = gauss(&f, a, b, n);
+    while n < 1 << 16 {
+        n *= 2;
+        let next = gauss(&f, a, b, n);
+        if (next - last).abs() <= 1e-13 * next.abs().max(1.0) {
+            return next;
+        }
+        last = next;
+    }
+    panic!("the integral over [{a}, {b}] did not converge: {last}");
+}
+
+/// ∫∫ f over [a0, a1] × [b0, b1] to rounding, as [`integrate`] of the inner integral.
+pub fn integrate2(f: impl Fn(f64, f64) -> f64, a: [f64; 2], b: [f64; 2]) -> f64 {
+    integrate(|u| integrate(|v| f(u, v), b[0], b[1]), a[0], a[1])
+}
+
+/// The root of `f` in [a, b], where `f(a)` and `f(b)` differ in sign, to within `tol`: Brent's
+/// method (R. P. Brent, *Algorithms for Minimization without Derivatives*, 1973, ch. 4). `None`
+/// where the signs do not differ.
+pub fn brent(f: impl Fn(f64) -> f64, a: f64, b: f64, tol: f64) -> Option<f64> {
+    let (mut a, mut b) = (a, b);
+    let (mut fa, mut fb) = (f(a), f(b));
+    if fa == 0.0 {
+        return Some(a);
+    }
+    if fb == 0.0 {
+        return Some(b);
+    }
+    if (fa > 0.0) == (fb > 0.0) {
+        return None;
+    }
+    let (mut c, mut fc) = (a, fa);
+    let (mut d, mut e) = (b - a, b - a);
+    for _ in 0..200 {
+        if (fb > 0.0) == (fc > 0.0) {
+            (c, fc) = (a, fa);
+            d = b - a;
+            e = d;
+        }
+        if fc.abs() < fb.abs() {
+            (a, fa) = (b, fb);
+            (b, fb) = (c, fc);
+            (c, fc) = (a, fa);
+        }
+        let t = 2.0 * f64::EPSILON * b.abs() + 0.5 * tol;
+        let m = 0.5 * (c - b);
+        if m.abs() <= t || fb == 0.0 {
+            return Some(b);
+        }
+        if e.abs() >= t && fa.abs() > fb.abs() {
+            let s = fb / fa;
+            let (mut p, mut q);
+            if a == c {
+                p = 2.0 * m * s;
+                q = 1.0 - s;
+            } else {
+                let qa = fa / fc;
+                let r = fb / fc;
+                p = s * (2.0 * m * qa * (qa - r) - (b - a) * (r - 1.0));
+                q = (qa - 1.0) * (r - 1.0) * (s - 1.0);
+            }
+            if p > 0.0 {
+                q = -q;
+            } else {
+                p = -p;
+            }
+            if 2.0 * p < (3.0 * m * q - (t * q).abs()).min((e * q).abs()) {
+                e = d;
+                d = p / q;
+            } else {
+                d = m;
+                e = m;
+            }
+        } else {
+            d = m;
+            e = m;
+        }
+        (a, fa) = (b, fb);
+        b += if d.abs() > t { d } else { t.copysign(m) };
+        fb = f(b);
+    }
+    Some(b)
+}
+
+/// A zero of `f: ℝⁿ → ℝⁿ` near `x`, by Newton's method with a central-difference Jacobian and
+/// halved steps where a full one does not lessen `|f|`: to `|f| ≤ tol`, or `None` where it stalls.
+/// Start it close; a ball's centre found this way is checked by the caller against what it must
+/// touch.
+pub fn newton<const N: usize>(
+    f: impl Fn([f64; N]) -> [f64; N],
+    x: [f64; N],
+    tol: f64,
+) -> Option<[f64; N]> {
+    let size = |v: &[f64; N]| v.iter().map(|a| a * a).sum::<f64>().sqrt();
+    let mut x = x;
+    let mut fx = f(x);
+    for _ in 0..100 {
+        if size(&fx) <= tol {
+            return Some(x);
+        }
+        let scale_x = x.iter().fold(1.0f64, |m, a| m.max(a.abs()));
+        let h = 1e-6 * scale_x;
+        let mut jac = [[0.0; N]; N];
+        for j in 0..N {
+            let (mut up, mut down) = (x, x);
+            up[j] += h;
+            down[j] -= h;
+            let (fu, fd) = (f(up), f(down));
+            for i in 0..N {
+                jac[i][j] = (fu[i] - fd[i]) / (2.0 * h);
+            }
+        }
+        let step = solve(jac, fx.map(|a| -a))?;
+        let mut t = 1.0;
+        loop {
+            let mut next = x;
+            for i in 0..N {
+                next[i] += t * step[i];
+            }
+            let fn_ = f(next);
+            if size(&fn_) < size(&fx) || t < 1e-6 {
+                x = next;
+                fx = fn_;
+                break;
+            }
+            t *= 0.5;
+        }
+    }
+    (size(&fx) <= tol).then_some(x)
+}
+
+/// `A x = b` by Gaussian elimination with partial pivoting; `None` where `A` is singular.
+fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
+    for k in 0..N {
+        let p = (k..N).max_by(|&i, &j| a[i][k].abs().total_cmp(&a[j][k].abs()))?;
+        if a[p][k] == 0.0 {
+            return None;
+        }
+        a.swap(k, p);
+        b.swap(k, p);
+        let (pivot, bk) = (a[k], b[k]);
+        for (row, bi) in a.iter_mut().zip(b.iter_mut()).skip(k + 1) {
+            let m = row[k] / pivot[k];
+            for (x, y) in row.iter_mut().zip(pivot).skip(k) {
+                *x -= m * y;
+            }
+            *bi -= m * bk;
+        }
+    }
+    let mut x = [0.0; N];
+    for k in (0..N).rev() {
+        let s: f64 = (k + 1..N).map(|j| a[k][j] * x[j]).sum();
+        x[k] = (b[k] - s) / a[k][k];
+    }
+    Some(x)
+}
+
+/// The volume a section sweeps along a spine `S(t)`, `t` over [a, b], each section in the plane
+/// square to the spine: `∫ (A |S′| − M·S″ / |S′|) dt`, where `f(t)` gives `S′(t)`, `S″(t)`, the
+/// section's area `A` and its first moment `M = ∫ d dA` about `S(t)`. The tube formula in the
+/// spine's own parameter: `κ N |S′|² = S″ − (S″·T) T`, and `M` is square to `T`.
+pub fn tube_volume(f: impl Fn(f64) -> (Vec3, Vec3, f64, Vec3), a: f64, b: f64) -> f64 {
+    integrate(
+        |t| {
+            let (d1, d2, area, moment) = f(t);
+            let speed = norm(d1);
+            area * speed - dot(moment, d2) / speed
+        },
+        a,
+        b,
+    )
+}
+
+/// The area of the surface `X(u, v)` over [u0, u1] × [v0, v1], from its partial derivatives:
+/// `f(u, v)` gives `(∂X/∂u, ∂X/∂v)`.
+pub fn surface_area(f: impl Fn(f64, f64) -> (Vec3, Vec3), u: [f64; 2], v: [f64; 2]) -> f64 {
+    integrate2(
+        |a, b| {
+            let (xu, xv) = f(a, b);
+            norm(cross(xu, xv))
+        },
+        u,
+        v,
+    )
+}
+
+/// A spine sampled finely enough that its cubic Hermite interpolant lies within rounding of the
+/// curve, with two directions at each sample that place the section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spine {
+    /// The spine's points, and its derivative at each with respect to the sample index.
+    pub points: Vec<Vec3>,
+    pub tangents: Vec<Vec3>,
+    /// Two vectors square to the spine at each sample: for a [`Section::Round`] the unit
+    /// directions from the ball's centre to its two contacts; for a [`Section::Ruled`] the two
+    /// contacts less the edge's point.
+    pub sides: Vec<[Vec3; 2]>,
+    /// Whether the spine closes on itself, its last sample running on to its first.
+    pub closed: bool,
+}
+
+/// The default number of pieces a spine is sampled in: with the cubic Hermite interpolant's error
+/// `|S⁗| h⁴ / 384`, under 10⁻¹¹ for the spines the suite draws.
+pub const PIECES: usize = 2048;
+
+impl Spine {
+    /// The spine `f(t) = (S(t), S′(t), sides)` over [a, b] in `pieces` equal steps of `t`. A
+    /// closed spine gives its sample at `b` back as the one at `a`, and keeps one of them.
+    pub fn sample(
+        f: impl Fn(f64) -> (Vec3, Vec3, [Vec3; 2]),
+        a: f64,
+        b: f64,
+        pieces: usize,
+        closed: bool,
+    ) -> Spine {
+        let h = (b - a) / pieces as f64;
+        let n = if closed { pieces } else { pieces + 1 };
+        let (mut points, mut tangents, mut sides) = (vec![], vec![], vec![]);
+        for i in 0..n {
+            let (p, d, s) = f(a + h * i as f64);
+            points.push(p);
+            tangents.push(scale(d, h));
+            sides.push(s);
+        }
+        Spine {
+            points,
+            tangents,
+            sides,
+            closed,
+        }
+    }
+
+    fn pieces(&self) -> usize {
+        if self.closed {
+            self.points.len()
+        } else {
+            self.points.len() - 1
+        }
+    }
+
+    /// The interpolant's point, derivative and sides at `i + u`, `u` in [0, 1].
+    fn at(&self, i: usize, u: f64) -> (Vec3, Vec3, [Vec3; 2]) {
+        let j = (i + 1) % self.points.len();
+        let (p0, p1, m0, m1) = (
+            self.points[i],
+            self.points[j],
+            self.tangents[i],
+            self.tangents[j],
+        );
+        let (u2, u3) = (u * u, u * u * u);
+        let h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
+        let h10 = u3 - 2.0 * u2 + u;
+        let h01 = -2.0 * u3 + 3.0 * u2;
+        let h11 = u3 - u2;
+        let p = add(
+            add(scale(p0, h00), scale(m0, h10)),
+            add(scale(p1, h01), scale(m1, h11)),
+        );
+        let d00 = 6.0 * u2 - 6.0 * u;
+        let d10 = 3.0 * u2 - 4.0 * u + 1.0;
+        let d01 = -6.0 * u2 + 6.0 * u;
+        let d11 = 3.0 * u2 - 2.0 * u;
+        let d = add(
+            add(scale(p0, d00), scale(m0, d10)),
+            add(scale(p1, d01), scale(m1, d11)),
+        );
+        let s = [0, 1].map(|k| add(scale(self.sides[i][k], 1.0 - u), scale(self.sides[j][k], u)));
+        (p, d, s)
+    }
+
+    /// Each place along the spine where the plane square to it passes through `p`: the point
+    /// there, the spine's direction and the two sides, with the sides made square to it again.
+    fn feet(&self, p: Vec3) -> Vec<(Vec3, Vec3, [Vec3; 2])> {
+        let g = |i: usize, u: f64| {
+            let (q, d, _) = self.at(i, u);
+            dot(sub(p, q), d)
+        };
+        let mut out = Vec::new();
+        for i in 0..self.pieces() {
+            let (a, b) = (g(i, 0.0), g(i, 1.0));
+            // A foot at a sample is found once, in the piece that starts there.
+            if (a == 0.0 || ((a > 0.0) != (b > 0.0) && b != 0.0))
+                && let Some(u) = brent(|u| g(i, u), 0.0, 1.0, 1e-14)
+            {
+                let (q, d, s) = self.at(i, u);
+                let t = scale(d, 1.0 / norm(d));
+                let s = s.map(|v| sub(v, scale(t, dot(v, t))));
+                out.push((q, t, s));
+            }
+        }
+        if !self.closed {
+            let last = self.pieces();
+            if g(last - 1, 1.0) == 0.0 {
+                let (q, d, s) = self.at(last - 1, 1.0);
+                let t = scale(d, 1.0 / norm(d));
+                out.push((q, t, s));
+            }
+        }
+        out
+    }
+}
+
+/// `d` as `a x + b y` in the plane of `x` and `y`, by least squares: `(a, b)`.
+fn coords(d: Vec3, x: Vec3, y: Vec3) -> (f64, f64) {
+    let (xx, xy, yy) = (dot(x, x), dot(x, y), dot(y, y));
+    let (dx, dy) = (dot(d, x), dot(d, y));
+    let det = xx * yy - xy * xy;
+    ((dx * yy - dy * xy) / det, (dy * xx - dx * xy) / det)
+}
+
+/// What a blend takes off or fills in, in each plane square to its spine.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Section {
+    /// A rolling ball's: the wedge from the ball's centre between the directions to its two
+    /// contacts, past the ball's radius and no farther than `reach` from the centre, which is at
+    /// least the distance to the edge the ball rounds.
+    Round { radius: f64, reach: f64 },
+    /// A ruled chamfer's: the triangle between the edge and its two contacts.
+    Ruled,
+}
+
+/// One blend along one spine: the region it sweeps, taken off the base where `fill` is false (a
+/// convex edge) or filled in where it is true (a concave one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sweep {
+    pub spine: Spine,
+    pub section: Section,
+    pub fill: bool,
+}
+
+impl Sweep {
+    /// Whether the region this blend sweeps holds `p`.
+    pub fn holds(&self, p: Vec3) -> bool {
+        self.spine.feet(p).into_iter().any(|(q, _, [x, y])| {
+            let d = sub(p, q);
+            match self.section {
+                Section::Round { radius, reach } => {
+                    let r = norm(d);
+                    let (a, b) = coords(d, x, y);
+                    r > radius && r <= reach && a >= 0.0 && b >= 0.0
+                }
+                Section::Ruled => {
+                    let (a, b) = coords(d, x, y);
+                    a >= 0.0 && b >= 0.0 && a + b <= 1.0
+                }
+            }
+        })
+    }
+
+    /// A box round the region: the spine's samples, grown by the section's farthest reach and by
+    /// what the interpolant may stray between them.
+    fn bounds(&self) -> Bounds {
+        let reach = match self.section {
+            Section::Round { reach, .. } => reach,
+            Section::Ruled => self
+                .spine
+                .sides
+                .iter()
+                .flatten()
+                .map(|&v| norm(v))
+                .fold(0.0, f64::max),
+        };
+        let stray = self
+            .spine
+            .tangents
+            .iter()
+            .map(|&v| norm(v))
+            .fold(0.0, f64::max);
+        let grow = reach + stray;
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for p in &self.spine.points {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k] - grow);
+                hi[k] = hi[k].max(p[k] + grow);
+            }
+        }
+        (lo, hi)
+    }
+}
+
+/// The solid a blend makes where no boolean of primitives does: `base` with each sweep's region
+/// taken off or filled in, then `cut` taken away and `join` added, for what closes the blend at
+/// its ends or corners where a primitive does (a ball at a corner, a face at a fillet's end).
+/// The sweeps must not overlap one another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Truth {
+    pub base: Shape,
+    pub sweeps: Vec<Sweep>,
+    pub cut: Vec<Shape>,
+    pub join: Vec<Shape>,
+}
+
+impl Truth {
+    /// Whether the blended solid holds `p`.
+    pub fn contains(&self, p: Vec3) -> bool {
+        if self.join.iter().any(|s| oracle::contains(s, p)) {
+            return true;
+        }
+        if self.cut.iter().any(|s| oracle::contains(s, p)) {
+            return false;
+        }
+        let inside = oracle::contains(&self.base, p);
+        let changed = self.sweeps.iter().any(|w| w.fill != inside && w.holds(p));
+        inside != changed
+    }
+
+    /// A box round the blended solid.
+    pub fn bounds(&self) -> Option<Bounds> {
+        let mut boxes: Vec<Bounds> = oracle::bounds(&self.base).into_iter().collect();
+        boxes.extend(self.sweeps.iter().filter(|w| w.fill).map(Sweep::bounds));
+        boxes.extend(self.join.iter().filter_map(oracle::bounds));
+        let first = *boxes.first()?;
+        Some(boxes.iter().fold(first, |(lo, hi), (a, b)| {
+            (
+                [0, 1, 2].map(|k| lo[k].min(a[k])),
+                [0, 1, 2].map(|k| hi[k].max(b[k])),
+            )
+        }))
+    }
+}
+
+/// The signed distances from `p` to the analytic surfaces a blend runs between: negative inside
+/// the solid each bounds. Each is exact, so a ball's centre found from them lies to rounding at
+/// its radius from both surfaces.
+pub mod distance {
+    use super::{Vec3, dot, norm, sub};
+
+    /// The half-space below the plane through `o` with outward unit normal `n`.
+    pub fn plane(p: Vec3, o: Vec3, n: Vec3) -> f64 {
+        dot(sub(p, o), n)
+    }
+
+    /// The infinite solid cylinder of radius `r` about the line through `o` along unit `a`.
+    pub fn cylinder(p: Vec3, o: Vec3, a: Vec3, r: f64) -> f64 {
+        let d = sub(p, o);
+        let along = dot(d, a);
+        let off = [
+            d[0] - along * a[0],
+            d[1] - along * a[1],
+            d[2] - along * a[2],
+        ];
+        norm(off) - r
+    }
+
+    /// The ball of radius `r` about `o`.
+    pub fn sphere(p: Vec3, o: Vec3, r: f64) -> f64 {
+        norm(sub(p, o)) - r
+    }
+
+    /// The solid ring about the line through `o` along unit `a`, its tube's centre circle `major`
+    /// from the axis and the tube `minor` thick.
+    pub fn torus(p: Vec3, o: Vec3, a: Vec3, major: f64, minor: f64) -> f64 {
+        let d = sub(p, o);
+        let along = dot(d, a);
+        let off = [
+            d[0] - along * a[0],
+            d[1] - along * a[1],
+            d[2] - along * a[2],
+        ];
+        (norm(off) - major).hypot(along) - minor
+    }
+
+    /// The infinite solid double cone with apex `o`, unit axis `a` and half-angle `half`, the
+    /// nappe along `a`: exact for points whose nearest point of the cone is on that nappe.
+    pub fn cone(p: Vec3, o: Vec3, a: Vec3, half: f64) -> f64 {
+        use crate::portable::Portable;
+        let d = sub(p, o);
+        let along = dot(d, a);
+        let off = norm([
+            d[0] - along * a[0],
+            d[1] - along * a[1],
+            d[2] - along * a[2],
+        ]);
+        off * half.pcos() - along * half.psin()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Frame, Primitive};
+    use crate::portable::Portable;
+    use std::f64::consts::PI;
+
+    #[test]
+    fn integrate_and_brent_reach_rounding() {
+        let v = integrate(|x| x.psin(), 0.0, PI);
+        assert!((v - 2.0).abs() < 1e-14, "{v}");
+        let r = brent(|x| x * x - 2.0, 0.0, 2.0, 1e-15).unwrap();
+        assert!((r - 2f64.sqrt()).abs() < 1e-15, "{r}");
+        let x = newton(|[a, b]| [a * a + b * b - 4.0, a - b], [1.0, 1.2], 1e-14).unwrap();
+        assert!((x[0] - 2f64.sqrt()).abs() < 1e-13, "{x:?}");
+    }
+
+    /// A ring's outer rim, the circle where a disc's top meets its side, rounded by a ball of
+    /// radius `r`: the ball's centre runs round a circle of radius `R − r`, and the volume it takes
+    /// off is Pappus's theorem on the quarter-square-less-quarter-disc section.
+    #[test]
+    fn a_round_rim_takes_off_what_pappus_says() {
+        let (big, r, h) = (10.0, 2.0, 5.0);
+        let c = big - r;
+        let spine = Spine::sample(
+            |t| {
+                let (s, co) = t.psin_cos();
+                (
+                    [c * co, c * s, h - r],
+                    [-c * s, c * co, 0.0],
+                    [[co, s, 0.0], [0.0, 0.0, 1.0]],
+                )
+            },
+            0.0,
+            2.0 * PI,
+            PIECES,
+            true,
+        );
+        let sweep = Sweep {
+            spine,
+            section: Section::Round {
+                radius: r,
+                reach: r * 2f64.sqrt() * 1.000_001,
+            },
+            fill: false,
+        };
+        let base = Shape::Prim(Primitive::Cylinder {
+            frame: Frame::at([0.0; 3]),
+            radius: big,
+            height: h,
+        });
+        let truth = Truth {
+            base,
+            sweeps: vec![sweep],
+            cut: vec![],
+            join: vec![],
+        };
+        // The section's area and its centroid, (4 − π) r² / 4 at r (10 − 3π) / (12 − 3π) out
+        // from the centre toward the corner along each axis.
+        let area = r * r * (1.0 - PI / 4.0);
+        let off = r * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+        let pappus = 2.0 * PI * (c + off) * area;
+        let swept = tube_volume(
+            |t| {
+                let (s, co) = t.psin_cos();
+                let d1 = [-c * s, c * co, 0.0];
+                let d2 = [-c * co, -c * s, 0.0];
+                let m = scale(add([co, s, 0.0], [0.0, 0.0, 1.0]), off * area);
+                (d1, d2, area, m)
+            },
+            0.0,
+            2.0 * PI,
+        );
+        assert!((swept - pappus).abs() < 1e-11, "{swept} {pappus}");
+        // Points either side of the round, along the section's diagonal.
+        let corner = [big, 0.0, h];
+        let centre = [c, 0.0, h - r];
+        let diag = scale(sub(corner, centre), 1.0 / norm(sub(corner, centre)));
+        let at = |d: f64| add(centre, scale(diag, d));
+        assert!(truth.contains(at(r - 1e-9)));
+        assert!(!truth.contains(at(r + 1e-9)));
+        assert!(!truth.contains(at(r * 1.4)));
+        assert!(truth.contains([0.0, 0.0, 1.0]));
+        assert!(truth.contains([c, 3.0, h - r - 0.1]));
+        // Membership agrees with the closed form at points spread round the rim.
+        let bx = truth.bounds().unwrap();
+        for p in oracle::samples(bx, 4000) {
+            let (rho, z) = (p[0].hypot(p[1]), p[2]);
+            let in_disc = rho <= big && (0.0..=h).contains(&z);
+            let in_corner = rho > c && z > h - r && (rho - c).hypot(z - (h - r)) > r;
+            assert_eq!(truth.contains(p), in_disc && !in_corner, "{p:?}");
+        }
+    }
+
+    /// A box's top edge chamfered `d` back on both faces: the triangle's area `d²/2` along its
+    /// length, and the cut's points as the plane through the contacts gives them.
+    #[test]
+    fn a_straight_chamfer_cuts_the_triangle() {
+        let (len, d) = (8.0, 1.5);
+        let spine = Spine::sample(
+            |t| {
+                (
+                    [t, 4.0, 3.0],
+                    [1.0, 0.0, 0.0],
+                    [[0.0, -d, 0.0], [0.0, 0.0, -d]],
+                )
+            },
+            0.0,
+            len,
+            8,
+            false,
+        );
+        let truth = Truth {
+            base: Shape::Prim(Primitive::Box {
+                frame: Frame::at([0.0; 3]),
+                size: [len, 4.0, 3.0],
+            }),
+            sweeps: vec![Sweep {
+                spine,
+                section: Section::Ruled,
+                fill: false,
+            }],
+            cut: vec![],
+            join: vec![],
+        };
+        let v = tube_volume(
+            |_| {
+                (
+                    [1.0, 0.0, 0.0],
+                    [0.0; 3],
+                    d * d / 2.0,
+                    [0.0, -d * d * d / 6.0, -d * d * d / 6.0],
+                )
+            },
+            0.0,
+            len,
+        );
+        assert!((v - len * d * d / 2.0).abs() < 1e-12);
+        for p in oracle::samples(truth.bounds().unwrap(), 4000) {
+            let in_box = (0.0..=len).contains(&p[0])
+                && (0.0..=4.0).contains(&p[1])
+                && (0.0..=3.0).contains(&p[2]);
+            let cut = (4.0 - p[1]) + (3.0 - p[2]) < d;
+            assert_eq!(truth.contains(p), in_box && !cut, "{p:?}");
+        }
+    }
+}
