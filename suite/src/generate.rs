@@ -14,6 +14,7 @@ mod curved;
 mod drawing;
 mod edits;
 mod hard;
+mod kinds;
 mod matrix;
 mod pairs;
 mod parts;
@@ -1996,13 +1997,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-pipe-tee-junction",
-        version: 2,
+        version: 3,
         count: 10,
         draw: curved::pipe_tee_junction,
     },
     Family {
         name: "chamfer-pipe-tee-junction",
-        version: 2,
+        version: 3,
         count: 6,
         draw: curved::pipe_tee_chamfers,
     },
@@ -2026,20 +2027,20 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-analytic-pairs-off-axis",
-        version: 2,
+        version: 3,
         count: 8,
         draw: pairs::analytic_pairs_off_axis,
     },
     Family {
         name: "fillet-analytic-pairs-ring-ring",
-        version: 1,
+        version: 2,
         count: 3,
         draw: pairs::analytic_pairs_ring_ring,
     },
     Family {
         name: "fillet-surface-pair-matrix",
-        version: 1,
-        count: 12,
+        version: 2,
+        count: 24,
         draw: matrix::surface_pair_matrix,
     },
     Family {
@@ -8194,13 +8195,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "ef6f25e06b9c4385" {
+        if got != "f6f06d34dde0c060" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "ef6f25e06b9c4385");
+        assert_eq!(got, "f6f06d34dde0c060");
     }
 
     #[test]

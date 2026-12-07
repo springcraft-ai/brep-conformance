@@ -1,16 +1,21 @@
 //! The surface-pair matrix: a tool, a solid of revolution about a line, pushed through the face of
 //! a body, so that the tool's face crosses the body's in one closed edge round the line, and that
-//! edge rounded or chamfered. The bodies carry a plane, a ball, a cylinder, a cone or a ring; the
-//! tools a cylinder, a cone, a ball or (through a ring) a plane. The blend is the pair solver's;
+//! edge rounded or chamfered. The bodies carry a plane, a ball, a cylinder, a cone or a ring, or
+//! a face swept from a loop (a spline, a conic or a Gⁿ section, extruded or turned about an axis;
+//! see [`super::kinds`]); the tools a cylinder, a cone, a ball or (through a ring) a plane. The blend is the pair solver's;
 //! the volume the two solids share is the suite's own quadrature in cylindrical coordinates about
 //! the line, split where each line parallel to it passes the edge.
 
+use super::kinds::Loop;
 use super::pairs::{
-    Blend, Join, Pair, Surf, adaptive, add, case, cross, dot, mul, norm, off_axis, sub, unit,
+    Blend, Join, Pair, Surf, adaptive, add, case, cross, dot, doubling, mul, norm, off_axis, sub,
+    unit,
 };
 use super::{Drawn, Op, Primitive, Rng, rod};
+use crate::model::Spline;
 use crate::model::{Frame, Shape, Vec3};
 use crate::portable::Portable;
+use crate::profile::{Profile, Seg, gn_equal_area_w};
 use std::f64::consts::PI;
 
 const X: Vec3 = [1.0, 0.0, 0.0];
@@ -117,9 +122,16 @@ pub(super) fn shared(pair: &Pair, reach: Reach) -> f64 {
         let mut cuts = vec![0.0];
         cuts.extend(pair.a.crossings(p, pair.e3, hi - lo));
         cuts.push(hi - lo);
+        // A face drawn from a loop is told by the side the line starts on, changed at each
+        // crossing: one foot a line, not one a stretch.
+        let first = pair.a.lp().map(|_| pair.a.dist(p) <= 0.0);
         cuts.windows(2)
-            .filter(|w| pair.a.dist(add(p, mul(pair.e3, 0.5 * (w[0] + w[1])))) <= 0.0)
-            .map(|w| w[1] - w[0])
+            .enumerate()
+            .filter(|&(i, w)| match first {
+                Some(inside) => inside == (i % 2 == 0),
+                None => pair.a.dist(add(p, mul(pair.e3, 0.5 * (w[0] + w[1])))) <= 0.0,
+            })
+            .map(|(_, w)| w[1] - w[0])
             .sum::<f64>()
     };
     let slice = |psi: f64| {
@@ -148,7 +160,7 @@ pub(super) fn shared(pair: &Pair, reach: Reach) -> f64 {
             })
             .sum::<f64>()
     };
-    2.0 * adaptive(&slice, 0.0, PI, PI / 8.0, 1e-10)
+    2.0 * doubling(&slice, 0.0, PI, 1e-10)
 }
 
 /// The least radius of curvature of the edge, from its first and second derivatives at points
@@ -270,6 +282,7 @@ fn body(r: &mut Rng, kind: u64) -> Body {
                 "cone",
             )
         }
+        5..=10 => swept_body(r, kind),
         _ => {
             let (major, minor) = (r.range(14.0, 18.0), r.range(6.0, 8.0));
             let (s, c) = r.range(-0.5, 0.5).psin_cos();
@@ -296,11 +309,194 @@ fn body(r: &mut Rng, kind: u64) -> Body {
     }
 }
 
+/// A loop for a swept body: a periodic uniform quintic B-spline of 8 to 12 control points round the
+/// circle of `radius` about `centre`, each out or in by up to 0.12 of it (6 to 8 by 0.06 for a
+/// radius under 10); or the arc of a
+/// conic or Gⁿ section from `(u0, −c)` to `(u0, c)` bulging toward +x to the apex `(u0 + k, 0)`,
+/// its legs carried on straight past both ends by `leg` and closed across. Counter-clockwise,
+/// with the piece and the parameter range the crossing is drawn from.
+fn swept_loop(
+    r: &mut Rng,
+    shape: u64,
+    centre: [f64; 2],
+    radius: f64,
+) -> (Profile, usize, [f64; 2]) {
+    match shape {
+        0 => {
+            // A small loop, a revolution's, on fewer points moved less, so it bends gently.
+            let (n, wobble) = if radius < 10.0 {
+                (6 + (r.next_u64() % 3) as usize, 0.06)
+            } else {
+                (8 + (r.next_u64() % 5) as usize, 0.12)
+            };
+            let mut ctrl: Vec<[f64; 2]> = (0..n)
+                .map(|i| {
+                    let (s, c) = (2.0 * PI * i as f64 / n as f64).psin_cos();
+                    let rr = radius * r.range(1.0 - wobble, 1.0 + wobble);
+                    [centre[0] + rr * c, centre[1] + rr * s]
+                })
+                .collect();
+            ctrl.extend_from_within(..5);
+            let piece = (r.next_u64() % n as u64) as usize;
+            let outline = Spline::new(5, (0..n + 11).map(|k| k as f64).collect(), ctrl);
+            (
+                Profile {
+                    loops: vec![vec![Seg::Spline(outline)]],
+                },
+                piece,
+                [0.0, 1.0],
+            )
+        }
+        _ => {
+            let (u0, c, k, leg) = (centre[0], 14.0, r.range(7.0, 9.0), 20.0);
+            let (a, apex, b) = ([u0, -c], [u0 + k, 0.0], [u0, c]);
+            let past = |p: [f64; 2]| {
+                let d = [p[0] - apex[0], p[1] - apex[1]];
+                let l = d[0].hypot(d[1]);
+                [p[0] + leg * d[0] / l, p[1] + leg * d[1] / l]
+            };
+            let arc = if shape == 1 {
+                Seg::Conic {
+                    a,
+                    apex,
+                    b,
+                    w: r.range(0.5, 1.6),
+                }
+            } else {
+                let order = 2 + (r.next_u64() % 2) as u32;
+                let alpha = 2.0 * c.patan2(k);
+                Seg::Gn {
+                    a,
+                    apex,
+                    b,
+                    order,
+                    w: gn_equal_area_w(order, alpha),
+                }
+            };
+            let (a2, b2) = (past(a), past(b));
+            (
+                Profile {
+                    loops: vec![vec![
+                        arc,
+                        Seg::Line { a: b, b: b2 },
+                        Seg::Line { a: b2, b: a2 },
+                        Seg::Line { a: a2, b: a },
+                    ]],
+                },
+                0,
+                [0.35, 0.65],
+            )
+        }
+    }
+}
+
+/// The least radius of curvature of the loop within `near` of `q`, and (turned about the drawing's
+/// y axis) of the parallels there, `x / |n_x|`.
+fn loop_least(lp: &Loop, q: [f64; 2], near: f64, turned: bool) -> f64 {
+    let mut least = f64::INFINITY;
+    for i in 0..lp.len() {
+        for k in 0..=64 {
+            let [c, d1, d2] = lp.eval(i, k as f64 / 64.0);
+            if (c[0] - q[0]).hypot(c[1] - q[1]) > near {
+                continue;
+            }
+            let speed = d1[0].hypot(d1[1]);
+            let bend = (d1[0] * d2[1] - d1[1] * d2[0]).abs() / speed.powi(3);
+            least = least.min(1.0 / bend);
+            if turned {
+                least = least.min(c[0] * speed / d1[1].abs());
+            }
+        }
+    }
+    least
+}
+
+/// An extrusion (kinds 5 to 7) or a revolution (8 to 10) of a spline, conic or Gⁿ loop: the
+/// extrusion 60 long along y about the plane y = 0, its loop drawn in x and z; the revolution a
+/// whole turn about z. Both are their own mirror images across y = 0, where the crossing is drawn,
+/// on the loop where its radius of curvature within 10 of the crossing is 9 or more (for a
+/// revolution's small loop, within 6 and 5 or more).
+fn swept_body(r: &mut Rng, kind: u64) -> Body {
+    let turned = kind >= 8;
+    let shape = (kind - 5) % 3;
+    let (centre, radius) = if turned {
+        ([r.range(18.0, 22.0), 0.0], r.range(7.0, 8.0))
+    } else {
+        ([0.0, 0.0], r.range(14.0, 18.0))
+    };
+    let (profile, first, span) = swept_loop(r, shape, centre, radius);
+    let lp = Loop::of(&profile);
+    let t = r.range(span[0], span[1]);
+    // The tube's loop is small: it is judged nearer the crossing, and may bend harder.
+    let (near, gentle) = if turned { (6.0, 5.0) } else { (10.0, 9.0) };
+    // The first piece from the drawn one on whose point the loop bends gently enough.
+    let (q, least) = (0..lp.len())
+        .map(|k| lp.eval((first + k) % lp.len(), t)[0])
+        .map(|q| (q, loop_least(&lp, q, near, turned)))
+        .find(|&(_, least)| least >= gentle)
+        .expect("a stretch of the loop that bends gently");
+    let nd = lp.foot(q).normal;
+    let (p, n) = ([q[0], 0.0, q[1]], [nd[0], 0.0, nd[1]]);
+    let names = ["extruded spline", "extruded conic", "extruded gn"];
+    let turned_names = ["revolved spline", "revolved conic", "revolved gn"];
+    if turned {
+        (
+            Primitive::Revolve {
+                frame: Frame::at([0.0; 3]),
+                profile,
+                angle: 2.0 * PI,
+            },
+            Surf::Turned {
+                o: [0.0; 3],
+                z: Z,
+                lp,
+            },
+            p,
+            n,
+            Y,
+            [0.0, q[0], q[1]],
+            least,
+            turned_names[shape as usize],
+        )
+    } else {
+        let origin = [0.0, 30.0, 0.0];
+        (
+            Primitive::Extrude {
+                frame: Frame {
+                    origin,
+                    x: X,
+                    y: Z,
+                    z: [0.0, -1.0, 0.0],
+                },
+                profile,
+                height: 60.0,
+            },
+            Surf::Prism {
+                o: origin,
+                x: X,
+                y: Z,
+                lp,
+            },
+            p,
+            n,
+            Y,
+            [q[0], 20.0, q[1]],
+            least,
+            names[shape as usize],
+        )
+    }
+}
+
 /// Draws a body and a tool, and places the tool through the body's face along a line leaning up
 /// to 0.3 rad from the face's normal: the tool's face then crosses the body's at 30° or more all
 /// the way round, and the tool's inner end lies deep in the body and its outer end well out.
 pub(super) fn place(r: &mut Rng) -> Placed {
-    let kind = r.next_u64() % 5;
+    let kind = r.next_u64() % 11;
+    place_kind(r, kind)
+}
+
+/// [`place`] on a body of the given kind.
+fn place_kind(r: &mut Rng, kind: u64) -> Placed {
     let (body, a, p, n, lean, face, least_body, body_kind) = body(r, kind);
     // Through a ring, the tool may also be a box cutting off the tube's outer part.
     let tools = if kind == 4 { 4 } else { 3 };
@@ -313,7 +509,7 @@ pub(super) fn place(r: &mut Rng) -> Placed {
     let e3 = add(mul(n, cb), mul(cross(lean, n), sb));
     let e1 = unit(cross(lean, e3));
     let at = |z: f64| add(p, mul(e3, z));
-    let narrow = kind == 4;
+    let narrow = kind == 4 || kind >= 5;
     let (tool, b, reach, least_tool, tool_kind) = match tool {
         0 => {
             let radius = if narrow {
@@ -508,12 +704,9 @@ pub(super) fn faces(placed: &Placed, blend: Blend) -> f64 {
         let p = add(add(pair.o, mul(u, rho)), mul(pair.e3, -below));
         let (_, n) = pair
             .a
-            .crossings(p, pair.e3, 2.0 * below)
+            .hits(p, pair.e3, 2.0 * below)
             .into_iter()
-            .map(|t| {
-                let q = add(p, mul(pair.e3, t));
-                ((t - below).abs(), dot(pair.a.grad(q), pair.e3))
-            })
+            .map(|(t, n)| ((t - below).abs(), dot(n, pair.e3)))
             .filter(|&(_, n)| n > 0.0)
             .min_by(|x, y| x.0.total_cmp(&y.0))
             .expect("the body's face crosses each line through the contact");
@@ -549,21 +742,26 @@ pub(super) fn faces(placed: &Placed, blend: Blend) -> f64 {
     // To 10⁻¹⁰ of the body's area per unit of the range: above the rounding of the contacts'
     // derivatives, and far below the suite's tolerance.
     let density = 1e-10 * placed.body.area().min(1e6) / PI;
-    2.0 * adaptive(&g, 0.0, PI, PI / 8.0, density)
+    2.0 * doubling(&g, 0.0, PI, density)
 }
 
 /// `fillets/surface-pair-matrix`: a placement from [`place`], united (the edge concave) or the
 /// tool cut from the body (convex), rounded by r, chamfered by r, or chamfered r along the body
 /// and r/2 along the tool, with r from 0.6 to 1 of a quarter of the least radius of curvature of
-/// both faces near the crossing and of the edge, and at most 1. Judged by the truth; the volume
-/// by the tube formula, the base's by [`shared`], and the area by [`result_area`].
+/// both faces near the crossing and of the edge, and at most 1; on a face swept from a loop,
+/// rounded only. Judged by the truth; the volume by the tube formula, the base's by [`shared`],
+/// and the area by [`result_area`].
 pub(super) fn surface_pair_matrix(r: &mut Rng) -> Drawn {
     let mut placed = place(r);
     let union = r.next_u64().is_multiple_of(2);
     placed.pair.join = if union { Join::Union } else { Join::Difference };
     let quarter = 0.25 * placed.least.min(edge_radius(&placed.pair));
     let size = (quarter * r.range(0.6, 1.0)).min(1.0);
+    // A chamfer on a loop face is left for later: its section's cuts, where a ray from the
+    // chamfer's edge grazes the face, are not yet found steadily enough for the quadrature.
+    let looped = placed.pair.a.lp().is_some() || placed.pair.b.lp().is_some();
     let blend = match r.next_u64() % 3 {
+        _ if looped => Blend::Round(size),
         0 => Blend::Round(size),
         1 => Blend::Chamfer(size, size),
         _ => Blend::Chamfer(size, 0.5 * size),
@@ -934,7 +1132,7 @@ mod tests {
     #[test]
     fn the_matrix_draws_every_kind() {
         let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..24 {
+        for seed in 0..32 {
             let mut r = Rng::new(seed);
             let kinds = place(&mut Rng::new(seed)).kinds;
             seen.insert(kinds);
@@ -945,5 +1143,31 @@ mod tests {
         }
         eprintln!("{seen:?}");
         assert!(seen.len() >= 10, "{seen:?}");
+    }
+
+    /// Each swept kind with each tool, united and cut, with its volume and area, each in about a
+    /// second or less in a debug build.
+    #[test]
+    fn the_swept_kinds_draw() {
+        for kind in 5..11 {
+            for seed in 0..3 {
+                let started = std::time::Instant::now();
+                let mut r = Rng::new(seed);
+                let mut placed = place_kind(&mut r, kind);
+                let union = seed % 2 == 0;
+                placed.pair.join = if union { Join::Union } else { Join::Difference };
+                let blend = Blend::Round(0.8);
+                let v = placed.pair.round_volume(0.8, 2.4);
+                let s = shared(&placed.pair, placed.reach);
+                let a = result_area(&placed, blend);
+                eprintln!(
+                    "{:?} {union}: blend {v:.6} shared {s:.6} area {a:.6} least {:.3} in {:?}",
+                    placed.kinds,
+                    placed.least,
+                    started.elapsed()
+                );
+                assert!(v > 0.0 && s > 0.0 && a > 0.0);
+            }
+        }
     }
 }
