@@ -858,6 +858,12 @@ pub const STEP_FAMILIES: &[Family] = &[
 
 pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     FeatureFamily {
+        name: "fillet-plate-past-half-thickness",
+        version: 1,
+        count: 4,
+        draw: tight::plate_past_half_thickness,
+    },
+    FeatureFamily {
         name: "invalid-acts",
         version: 3,
         count: 18,
@@ -901,6 +907,18 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 1,
         count: 8,
         draw: tight::crossing_an_earlier_round,
+    },
+    FeatureFamily {
+        name: "fillet-variable-radius-along-an-arc",
+        version: 1,
+        count: 8,
+        draw: tight::variable_radius_along_an_arc,
+    },
+    FeatureFamily {
+        name: "fillet-plate-all-edges-at-half-thickness",
+        version: 1,
+        count: 16,
+        draw: tight::plate_all_edges_at_half_thickness,
     },
     FeatureFamily {
         name: "rounded-boxes",
@@ -8182,13 +8200,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "f22f2b4dd44b082b" {
+        if got != "35e90e1551230886" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "f22f2b4dd44b082b");
+        assert_eq!(got, "35e90e1551230886");
     }
 
     #[test]

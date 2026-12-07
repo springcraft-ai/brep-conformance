@@ -1,5 +1,6 @@
-//! Rounds left open within limits where a chain turns more tightly than its ball: the contract
-//! bounds each such turn by a ball about it, and the volumes inside that ball are worked here.
+//! Rounds left open within limits: where a chain turns more tightly than its ball, the contract
+//! bounds each such turn by a ball about it, and the volumes inside that ball are worked here; and
+//! a variable round along a curved edge, between the edge rounded at its least and greatest radius.
 
 use super::*;
 
@@ -341,6 +342,334 @@ pub(super) fn pocket_floor_loop_tight(rng: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// A half cylinder of radius `big` and height `h`, its flat side on `y = 0`, with its top arc
+/// rounded by a ball of radius `r` and cut square at each end by the flat side: the half cylinder
+/// less the arc's ring, which takes Pappus's `π·(big − x̄)·(1 − π/4)r²`, `x̄ = r(10 − 3π)/(12 − 3π)`
+/// the centroid of the square-less-quarter-disc section from the corner.
+fn half_cylinder_rounded(big: f64, h: f64, r: f64) -> (Shape, f64) {
+    let half = half_cylinder(big, h);
+    let keep = [
+        Primitive::Cylinder {
+            frame: Frame::at([0.0; 3]),
+            radius: big - r,
+            height: h,
+        },
+        Primitive::Cylinder {
+            frame: Frame::at([0.0; 3]),
+            radius: big,
+            height: h - r,
+        },
+        Primitive::Torus {
+            frame: Frame::at([0.0, 0.0, h - r]),
+            major: big - r,
+            minor: r,
+        },
+    ]
+    .into_iter()
+    .map(Shape::from)
+    .reduce(|a, b| Shape::bool(Op::Union, a, b))
+    .expect("three parts");
+    let centroid = r * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+    let volume = FRAC_PI_2 * big * big * h - PI * (big - centroid) * (1.0 - FRAC_PI_4) * r * r;
+    (Shape::bool(Op::Intersection, half, keep), volume)
+}
+
+fn half_cylinder(big: f64, h: f64) -> Primitive {
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![vec![
+                Seg::Arc {
+                    center: [0.0, 0.0],
+                    radius: big,
+                    start: 0.0,
+                    sweep: PI,
+                },
+                Seg::Line {
+                    a: [-big, 0.0],
+                    b: [big, 0.0],
+                },
+            ]],
+        },
+        height: h,
+    }
+}
+
+/// `fillets/variable-radius-along-an-arc`: a half cylinder's top arc rounded by `fillet_variable`,
+/// the radius changing evenly with length from one end to the other, named from either end. With
+/// `r(θ)` the radius at angle θ round the arc, the ball's centre stays `r(θ)` from the top and from
+/// the side, so by the contract's foot-of-the-centre rule it touches the top on the spiral
+/// `ρ = big − r(θ)` and the side on the helix `z = h − r(θ)`, exactly. The surface between is open:
+/// it lies between the arc rounded at the greatest radius and at the least (sound), and a ball
+/// reaches no farther along the arc than its radius, so near each point the round takes at least
+/// the sliver of the least radius within that reach.
+pub(super) fn variable_radius_along_an_arc(rng: &mut Rng) -> FeatureDraw {
+    let draft = rng.next_u64().is_multiple_of(2);
+    let (big, h, at_zero, at_pi) = if draft {
+        (10.0, 12.0, 1.0, 2.0)
+    } else {
+        let a = rng.range(0.6, 1.5);
+        (
+            rng.range(8.0, 14.0),
+            rng.range(8.0, 14.0),
+            a,
+            a * rng.range(1.4, 2.5),
+        )
+    };
+    let (at_zero, at_pi) = if rng.next_u64().is_multiple_of(2) {
+        (at_zero, at_pi)
+    } else {
+        (at_pi, at_zero)
+    };
+    let radius = |t: f64| at_zero + (at_pi - at_zero) * t / PI;
+    let (lo, hi) = (at_zero.min(at_pi), at_zero.max(at_pi));
+    // Named from the end at θ = 0 or from the end at θ = π: one solid either way.
+    let from_zero = rng.next_u64().is_multiple_of(2);
+    let (from, r_from, r_to) = if from_zero {
+        ([big, 0.0, h], at_zero, at_pi)
+    } else {
+        ([-big, 0.0, h], at_pi, at_zero)
+    };
+    let named = rng.range(0.3, PI - 0.3);
+    let mut contacts = Vec::new();
+    let mut away = Vec::new();
+    // A ball reaches `hi` along the arc at most, an angle of `hi / big`.
+    let reach = hi / big;
+    for i in 1..8 {
+        let t = PI * i as f64 / 8.0;
+        let (sin, cos) = t.psin_cos();
+        let r = radius(t);
+        contacts.push(([(big - r) * cos, (big - r) * sin, h], [0.0, 0.0, 1.0]));
+        contacts.push(([big * cos, big * sin, h - r], [cos, sin, 0.0]));
+        let least = radius((t - reach).max(0.0)).min(radius((t + reach).min(PI)));
+        let d = 0.1 * least;
+        away.push([(big - d) * cos, (big - d) * sin, h - d]);
+    }
+    let (inner, least) = half_cylinder_rounded(big, h, hi);
+    let (outer, most) = half_cylinder_rounded(big, h, lo);
+    // Square across the arc at its middle, from outside: the blend has no crease.
+    let s = FRAC_PI_4.pcos();
+    let scan = Scan {
+        from: [0.0, big + 1.0, h + 1.0],
+        along: [0.0, -s, -s],
+        across: [[1.0, 0.0, 0.0], [0.0, s, -s]],
+        half: 0.5 * lo,
+        size: lo,
+        curvature: false,
+        same: Vec::new(),
+    };
+    let feature = Feature {
+        act: Act::FilletVariable,
+        points: vec![[big * named.pcos(), big * named.psin(), h], from],
+        size: r_from,
+        pull: None,
+        radii: vec![r_to],
+        matrix: None,
+    };
+    let exact = Exact {
+        variant: Some("fillets/variable-radius-along-an-arc"),
+        sound: Some(Sound {
+            least,
+            most,
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Between {
+                inner: Box::new(inner),
+                outer: Box::new(outer),
+            }),
+            scans: vec![scan],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let base = half_cylinder(big, h);
+    (base.clone(), feature, base.into(), exact)
+}
+
+/// The plate, 6 thick on a convex counter-clockwise outline, of a `plate-all-edges` case.
+fn plate(pts: &[[f64; 2]]) -> Primitive {
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: polygon(pts),
+        height: PLATE,
+    }
+}
+
+/// The thickness of a `plate-all-edges` case.
+const PLATE: f64 = 6.0;
+
+/// A point on each edge of the plate on `pts`, drawn along it: on its top and bottom edges and on
+/// its upright edges.
+fn plate_edges(rng: &mut Rng, pts: &[[f64; 2]]) -> Vec<Vec3> {
+    let n = pts.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        for z in [PLATE, 0.0] {
+            let t = rng.range(0.3, 0.7);
+            out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), z]);
+        }
+        out.push([a[0], a[1], PLATE * rng.range(0.3, 0.7)]);
+    }
+    out
+}
+
+/// The union of the balls of radius `r` centred in the prism on `core` from `z0` to `z1`: the
+/// prism swelled by `r`, from its pieces, any of which may have shrunk to nothing: the core
+/// thickened by `r` up and down, a slab out from each side, an upright rod at each corner, a rod
+/// along each edge and a ball at each corner, top and bottom. With A and L the core's area and
+/// perimeter and `c = z1 − z0`, Steiner's formula gives
+/// `V = Ac + (2A + Lc)r + π(L/2 + c)r² + 4πr³/3` and `S = 2A + Lc + 2π(L/2 + c)r + 4πr²`.
+fn swelled(core: &[[f64; 2]], z0: f64, z1: f64, r: f64) -> (Shape, f64, f64) {
+    let n = core.len();
+    let mut parts: Vec<Shape> = Vec::new();
+    let area = 0.5
+        * (0..n)
+            .map(|i| {
+                let (a, b) = (core[i], core[(i + 1) % n]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f64>();
+    let mut length = 0.0;
+    if area > 1e-12 {
+        parts.push(
+            Primitive::Extrude {
+                frame: Frame::at([0.0, 0.0, z0 - r]),
+                profile: polygon(core),
+                height: z1 - z0 + 2.0 * r,
+            }
+            .into(),
+        );
+    }
+    let c = z1 - z0;
+    let levels: &[f64] = if c > 0.0 { &[z0, z1] } else { &[z0] };
+    for i in 0..n {
+        let (a, b) = (core[i], core[(i + 1) % n]);
+        let len = (b[0] - a[0]).phypot(b[1] - a[1]);
+        length += len;
+        for &z in levels {
+            parts.push(sphere([a[0], a[1], z], r).into());
+        }
+        if c > 0.0 {
+            parts.push(
+                Primitive::Cylinder {
+                    frame: Frame::at([a[0], a[1], z0]),
+                    radius: r,
+                    height: c,
+                }
+                .into(),
+            );
+        }
+        if len < 1e-12 {
+            continue;
+        }
+        for &z in levels {
+            parts.push(rod([a[0], a[1], z], [b[0], b[1], z], r).into());
+        }
+        if c > 0.0 {
+            let out = [(b[1] - a[1]) / len * r, -(b[0] - a[0]) / len * r];
+            parts.push(
+                Primitive::Extrude {
+                    frame: Frame::at([0.0, 0.0, z0]),
+                    profile: polygon(&[
+                        a,
+                        [a[0] + out[0], a[1] + out[1]],
+                        [b[0] + out[0], b[1] + out[1]],
+                        b,
+                    ]),
+                    height: c,
+                }
+                .into(),
+            );
+        }
+    }
+    let shape = parts
+        .into_iter()
+        .reduce(|a, b| Shape::bool(Op::Union, a, b))
+        .expect("a ball at least");
+    let middle = PI * (length / 2.0 + c);
+    let volume =
+        area * c + (2.0 * area + length * c) * r + middle * r * r + 4.0 * PI * r.ppowi(3) / 3.0;
+    let surface = 2.0 * area + length * c + 2.0 * middle * r + 4.0 * PI * r * r;
+    (shape, volume, surface)
+}
+
+/// A plate's outline for `plate-all-edges`: a rectangle, a parallelogram near 40 × 30 at 60°, the
+/// square of a cube, or a square bar's side.
+fn plate_outline(rng: &mut Rng) -> Vec<[f64; 2]> {
+    match rng.next_u64() % 4 {
+        0 => {
+            let (w, l) = (rng.range(20.0, 40.0), rng.range(15.0, 30.0));
+            vec![[0.0, 0.0], [w, 0.0], [w, l], [0.0, l]]
+        }
+        1 => {
+            let (a, b) = (rng.range(36.0, 44.0), rng.range(27.0, 33.0));
+            let (sin, cos) = (PI / 3.0).psin_cos();
+            vec![
+                [0.0, 0.0],
+                [a, 0.0],
+                [a + b * cos, b * sin],
+                [b * cos, b * sin],
+            ]
+        }
+        2 => vec![[0.0, 0.0], [PLATE, 0.0], [PLATE, PLATE], [0.0, PLATE]],
+        _ => {
+            let l = rng.range(15.0, 30.0);
+            vec![[0.0, 0.0], [l, 0.0], [l, PLATE], [0.0, PLATE]]
+        }
+    }
+}
+
+/// `fillets/plate-all-edges-at-half-thickness` (exact): every edge of a plate 6 thick filleted at
+/// half its thickness, or a hair under or over it. Filleting every edge of a convex solid gives
+/// the union of the balls of the radius inside it: the plate's outline inset by `r`, from `r` to
+/// `6 − r`, swelled by `r`, which Steiner's formula measures. At exactly half the thickness the
+/// core is flat, and a cube becomes a ball and a square bar a capsule. A radius over half by less
+/// than the suite's tolerance must still be built, as the round at half (the two differ by less
+/// than the tolerance allows).
+pub(super) fn plate_all_edges_at_half_thickness(rng: &mut Rng) -> FeatureDraw {
+    const OFF: [f64; 8] = [0.0, 1e-9, 5e-8, 2e-7, 1e-6, 1e-5, -1e-9, -5e-8];
+    let pts = plate_outline(rng);
+    let under = OFF[(rng.next_u64() % OFF.len() as u64) as usize];
+    let r = PLATE / 2.0 - under;
+    // Over half by a hair, the result is the round at half.
+    let held = r.min(PLATE / 2.0);
+    let core = super::inset(&pts, held);
+    let (shape, volume, area) = swelled(&core, held, PLATE - held, held);
+    let exact = Exact {
+        variant: Some("fillets/plate-all-edges-at-half-thickness"),
+        result_volume: Some(volume),
+        result_area: Some(area),
+        ..Default::default()
+    };
+    let feature = super::rolling::blend(Act::Fillet, plate_edges(rng, &pts), r, vec![]);
+    (plate(&pts), feature, shape, exact)
+}
+
+/// As [`plate_all_edges_at_half_thickness`], over half the thickness by more than the tolerance,
+/// 2e-7 or 1e-6: the ball does not fit, and the fillet must be refused.
+pub(super) fn plate_past_half_thickness(rng: &mut Rng) -> FeatureDraw {
+    let pts = plate_outline(rng);
+    let over = if rng.next_u64().is_multiple_of(2) {
+        2e-7
+    } else {
+        1e-6
+    };
+    let base = plate(&pts);
+    let feature = super::rolling::blend(
+        Act::Fillet,
+        plate_edges(rng, &pts),
+        PLATE / 2.0 + over,
+        vec![],
+    );
+    let exact = Exact {
+        variant: Some("fillets/plate-all-edges-at-half-thickness"),
+        ..Default::default()
+    };
+    (base.clone(), feature, base.into(), exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +787,75 @@ mod tests {
         }
         assert!(sound.least < sound.most && sound.outside < sound.least);
         assert!(matches!(a, Shape::Bool(Op::Difference, ..)));
+    }
+
+    /// A half cylinder's arc rounded at one radius, against its own jittered sample: R 10, H 12,
+    /// at the variable round's limits 1 and 2.
+    #[test]
+    fn a_rounded_half_cylinder_holds_what_pappus_says() {
+        for r in [1.0, 2.0] {
+            let (shape, volume) = half_cylinder_rounded(10.0, 12.0, r);
+            let mut jitter = Rng::new(7);
+            let h = 0.05;
+            let (z0, mut n) = (12.0 - r, 0usize);
+            for i in 0..400 {
+                for j in 0..200 {
+                    for k in 0..(r / h) as usize {
+                        let p = [
+                            -10.0 + h * (i as f64 + jitter.range(0.0, 1.0)),
+                            h * (j as f64 + jitter.range(0.0, 1.0)),
+                            z0 + h * (k as f64 + jitter.range(0.0, 1.0)),
+                        ];
+                        n += crate::oracle::contains(&shape, p) as usize;
+                    }
+                }
+            }
+            let v = FRAC_PI_2 * 100.0 * z0 + n as f64 * h * h * h;
+            assert!((v - volume).abs() < 0.05, "{r} {v} {volume}");
+        }
+    }
+
+    /// Steiner's figures for the plates against the swelled shape's own sample, and at half the
+    /// thickness a cube's ball and a bar's capsule in closed form.
+    #[test]
+    fn a_swelled_plate_holds_what_steiner_says() {
+        let (_, v, a) = swelled(&[[3.0, 3.0]; 4], 3.0, 3.0, 3.0);
+        assert!(
+            (v - 36.0 * PI).abs() < 1e-12 && (a - 36.0 * PI).abs() < 1e-12,
+            "{v} {a}"
+        );
+        let bar = [[3.0, 3.0], [17.0, 3.0], [17.0, 3.0], [3.0, 3.0]];
+        let (_, v, a) = swelled(&bar, 3.0, 3.0, 3.0);
+        assert!((v - (9.0 * PI * 14.0 + 36.0 * PI)).abs() < 1e-9, "{v}");
+        assert!((a - (6.0 * PI * 14.0 + 36.0 * PI)).abs() < 1e-9, "{a}");
+        let (sin, cos) = (PI / 3.0).psin_cos();
+        let pts = [
+            [0.0, 0.0],
+            [14.0, 0.0],
+            [14.0 + 9.0 * cos, 9.0 * sin],
+            [9.0 * cos, 9.0 * sin],
+        ];
+        for under in [0.0, 0.5] {
+            let r = 3.0 - under;
+            let core = super::super::inset(&pts, r);
+            let (shape, v, _) = swelled(&core, r, 6.0 - r, r);
+            let mut jitter = Rng::new(9);
+            let h = 0.06;
+            let mut n = 0usize;
+            for i in 0..(20.0 / h) as usize {
+                for j in 0..(8.0 / h) as usize {
+                    for k in 0..(6.0 / h) as usize {
+                        let p = [
+                            h * (i as f64 + jitter.range(0.0, 1.0)),
+                            h * (j as f64 + jitter.range(0.0, 1.0)),
+                            h * (k as f64 + jitter.range(0.0, 1.0)),
+                        ];
+                        n += crate::oracle::contains(&shape, p) as usize;
+                    }
+                }
+            }
+            let got = n as f64 * h * h * h;
+            assert!((got - v).abs() < 0.5, "{under} {got} {v}");
+        }
     }
 }
