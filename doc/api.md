@@ -663,16 +663,21 @@ An adapter passes on the edge the point names and no other edge.
 
 Rounds edges. Each named edge is replaced by the surface that a ball of `radius` sweeps as the ball
 rolls along the edge, touching both faces that meet there. Faces that meet smoothly are one face to
-the ball: it rolls across the edge between them, and over earlier fillets, which are faces like any
-other.
+the ball as it rolls along the edge: it rolls across the edge between them, and along earlier
+fillets, which are faces like any other. Where a contact reaches, from the side, a smooth edge with
+an earlier fillet beyond it, the convexities decide. Where the earlier fillet curves the other way
+from this one, a convex fillet onto a concave one or the reverse, the ball rolls over onto it and
+the two join with no crease. Where it curves the same way, the fillet keeps its radius, as if the
+face it touches ran on past the smooth edge, and is trimmed against the earlier fillet, which meets
+it along a crease, as two fillets of one convexity are trimmed at a vertex.
 
 `edges` must name one edge or more, `radius` must be positive, and the ball must fit. The ball fits
-when its contact with each face stays on that face, except where the fillet swallows a face as
-described below. At a convex edge, the result is `s` less the material between the ball's sweep and
-the edge. At a concave edge, the result is `s` with the space between the ball's sweep and the edge
-filled. Where the two faces are planes, or surfaces of revolution meeting round a circle, the
-section across the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it
-was.
+when its contact with each face stays on that face, except where the fillet runs on past a smooth
+edge as above, or swallows a face as described below. At a convex edge, the result is `s` less the
+material between the ball's sweep and the edge. At a concave edge, the result is `s` with the space
+between the ball's sweep and the edge filled. Where the two faces are planes, or surfaces of
+revolution meeting round a circle, the section across the edge is the circle of `radius` tangent to
+both faces' traces. `s` is left as it was.
 
 A fillet swallows a face too narrow for its ball. Take a narrow face `N` between two faces `A` and
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
