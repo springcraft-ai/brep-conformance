@@ -711,9 +711,34 @@ pub(super) fn post_foot_round(r: &mut Rng) -> Drawn {
 
 /// `fillets/posts-on-a-ball`, two walls' feet or all four rounded in one call, by `fillet` at one
 /// radius or by `fillet_radii` at each wall's own: two walls beside each other, two across from
-/// each other, or all four. Sound, as [`post_feet`] says: where two rounded walls meet, the ball
-/// rolls round the post's corner, inside the zone.
+/// each other, or all four; or a long post 8 × 30 about (5, 3), its wall x = 1 beside the pole,
+/// the sizes those of a ball of radius 41.23 scaled to R, all four walls rounded 0.5 to 1.3 so
+/// scaled, the round of x = 1 reaching over the pole past 1. Sound, as [`post_feet`] says: where
+/// two rounded walls meet, the ball rolls round the post's corner, inside the zone. A post that
+/// stands on the ball all round never makes a round whose section misses the plane of the wall it
+/// ends on: its edge is the section's nearest point to the axis square to the wall.
 pub(super) fn post_feet_round(r: &mut Rng) -> Drawn {
+    if r.next_u64().is_multiple_of(4) {
+        let big = r.range(5.0, 10.0);
+        let k = big / 41.23;
+        let walls: Vec<(Wall, f64)> = [Wall::XLow, Wall::YLow, Wall::XHigh, Wall::YHigh]
+            .into_iter()
+            .map(|w| (w, k * r.range(0.5, 1.3)))
+            .collect();
+        let radii = r.next_u64().is_multiple_of(2);
+        let walls: Vec<(Wall, f64)> = if radii {
+            walls
+        } else {
+            walls.iter().map(|w| (w.0, walls[0].1)).collect()
+        };
+        let sq = ([k, -12.0 * k], [9.0 * k, 18.0 * k]);
+        let how = if radii {
+            FootBlend::Radii
+        } else {
+            FootBlend::Round
+        };
+        return post_feet(big, 0.3 * big, sq, big + r.range(1.0, 5.0), &walls, how);
+    }
     let (big, floor, sq, top) = post_square(r);
     let side = sq.1[0] - sq.0[0];
     let which: &[Wall] = match r.next_u64() % 3 {
@@ -840,6 +865,87 @@ pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
             vec![edge],
             size,
             radii,
+        ))]),
+        variant: Some("fillets/posts-on-a-ball"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
+/// `fillets/posts-on-a-ball`, rims of a square hole in the ball whose rounds no ball can make,
+/// which every kernel must refuse; the hole cut from the ball's middle plane up, the sizes those of
+/// a ball of radius 41.23 scaled to R. Either a hole 8 × 30 about (12, 0), its wall x = 16 rounded
+/// 12 (to 10% less): the ball's centre runs on a circle of radius about 8.4 about the axis square to the
+/// wall, nearer that axis than the end walls at y = ±15, so its section never passes their planes
+/// and, run on past the edge's ends, would wind on round that axis and cross itself. Or a hole 28.5
+/// square about (12, −2), its walls x = 26.25 and y = −16.25 rounded 5.92 (up to 15% more) in one
+/// call: at their corner the ball must roll round the upright corner edge touching the sphere, its
+/// centre `r` from the edge and `R − r` from the ball's centre, which needs `ρ + r ≤ R − r` with
+/// `ρ` the edge's distance from the z axis; here `ρ + r` is past `R − r`, and the wall x = 26.25's
+/// section winds as well. Each draw is checked to lie at least 2% past one limit.
+pub(super) fn hole_rims_past_their_limit(r: &mut Rng) -> Drawn {
+    let big = r.range(5.0, 10.0);
+    let k = big / 41.23;
+    let wrap = r.next_u64().is_multiple_of(2);
+    let (lo, hi, walls, rad): ([f64; 2], [f64; 2], &[Wall], f64) = if wrap {
+        let cy = r.range(-1.0, 1.0) * k;
+        (
+            [8.0 * k, cy - 15.0 * k],
+            [16.0 * k, cy + 15.0 * k],
+            &[Wall::XHigh],
+            12.0 * k * r.range(0.9, 1.0),
+        )
+    } else {
+        let c = [r.range(11.5, 12.5) * k, r.range(-2.5, -1.5) * k];
+        let half = 14.25 * k;
+        (
+            [c[0] - half, c[1] - half],
+            [c[0] + half, c[1] + half],
+            &[Wall::XHigh, Wall::YLow],
+            5.92 * k * r.range(1.0, 1.15),
+        )
+    };
+    let mut past = false;
+    let mut points = Vec::new();
+    for &wall in walls {
+        let (x0, ys) = wall.frame(lo, hi);
+        let foot = Foot {
+            big,
+            x0,
+            ys,
+            r: rad,
+            hole: true,
+            wall,
+        };
+        let (sc, se) = (foot.centre(), foot.edge());
+        let reach = ys[0].abs().max(ys[1].abs());
+        assert!(
+            sc.is_finite() && se > reach,
+            "the wall's own round has a ball"
+        );
+        past |= sc < 0.98 * reach;
+        let ym = (ys[0] + ys[1]) / 2.0;
+        points.push(wall.place([x0, ym, (se * se - ym * ym).sqrt()]));
+    }
+    if walls.len() == 2 {
+        let rho = hi[0].hypot(lo[1]);
+        past |= rho + rad > 1.02 * (big - rad);
+    }
+    assert!(past, "a draw past its limit");
+    let base = Shape::bool(
+        Op::Difference,
+        Shape::from(Primitive::Sphere {
+            frame: Frame::at([0.0; 3]),
+            radius: big,
+        }),
+        Shape::from(axis_box([lo[0], lo[1], 0.0], [hi[0], hi[1], big + 2.0])),
+    );
+    let exact = Exact {
+        chain: Some(vec![Step::Act(super::rolling::blend(
+            Act::Fillet,
+            points,
+            rad,
+            vec![],
         ))]),
         variant: Some("fillets/posts-on-a-ball"),
         ..Default::default()

@@ -891,6 +891,12 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         count: 4,
         draw: bends::sweep_past_bend,
     },
+    Family {
+        name: "fillet-hole-rims-in-a-ball-past-their-limit",
+        version: 1,
+        count: 8,
+        draw: posts::hole_rims_past_their_limit,
+    },
 ];
 
 /// How many transform cases there are: half rigid motions, a quarter scaled, a quarter mirrored.
@@ -3377,6 +3383,7 @@ pub fn cases(seed: u64) -> Vec<Case> {
             let held = [
                 exact.assembly.as_ref().map(|x| format!("{x:?}")),
                 exact.loft.as_ref().map(|x| format!("{x:?}")),
+                exact.chain.as_ref().map(|x| format!("{x:?}")),
             ];
             for h in held.into_iter().flatten() {
                 key = format!("{key}|{:016x}", fnv(&rounded_floats(&h)));
@@ -9071,13 +9078,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "33b120446424df02" {
+        if got != "5fc9161a965d3a5c" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "33b120446424df02");
+        assert_eq!(got, "5fc9161a965d3a5c");
     }
 
     #[test]
