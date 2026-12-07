@@ -20,6 +20,7 @@ mod drawing;
 mod edits;
 mod faces;
 mod files;
+mod flip;
 mod hair;
 mod hard;
 mod limits;
@@ -2478,6 +2479,12 @@ pub const FAMILIES: &[Family] = &[
         version: 2,
         count: 8,
         draw: bodies::foot_through_a_valley_round,
+    },
+    Family {
+        name: "fillet-convexity-flips-along-an-edge",
+        version: 1,
+        count: 4,
+        draw: flip::convexity_flips_along_an_edge,
     },
     Family {
         name: "fillet-rides-a-hole-rim-in-a-turned-wall",
@@ -9015,13 +9022,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e2304e54b5f9fc39" {
+        if got != "5d524556fb583794" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e2304e54b5f9fc39");
+        assert_eq!(got, "5d524556fb583794");
     }
 
     #[test]
