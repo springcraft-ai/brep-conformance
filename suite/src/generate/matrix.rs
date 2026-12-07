@@ -6,7 +6,7 @@
 //! the line, split where each line parallel to it passes the edge.
 
 use super::pairs::{
-    Blend, Join, Pair, Surf, adaptive, add, case, cross, mul, norm, off_axis, sub, unit,
+    Blend, Join, Pair, Surf, adaptive, add, case, cross, dot, mul, norm, off_axis, sub, unit,
 };
 use super::{Drawn, Op, Primitive, Rng, rod};
 use crate::model::{Frame, Shape, Vec3};
@@ -389,12 +389,13 @@ fn start(a: &Surf, o: Vec3, e1: Vec3, e3: Vec3, reach: Reach) -> [f64; 2] {
 
 /// A box whose bottom face, the plane x = c, cuts the outer part of a ring's tube: for c past
 /// the ring's major radius the tube's slice there is one convex region, and the plane meets the
-/// tube at 35° or more round it while c stays within 0.3 of the tube's radius of it.
+/// tube at 35° or more round it while c stays within 0.3 of the tube's radius of it; c is 0.2 of
+/// that radius past it or more.
 fn half_through_a_ring(r: &mut Rng, body: Primitive, a: Surf, face: Vec3) -> Placed {
     let Primitive::Torus { major, minor, .. } = body else {
         unreachable!("a box cuts only a ring");
     };
-    let c = major + minor * r.range(0.1, 0.3);
+    let c = major + minor * r.range(0.2, 0.3);
     let wide = major + minor + 2.0;
     let o = [c, 0.0, 0.0];
     let e1 = cross(Y, X);
@@ -422,16 +423,90 @@ fn half_through_a_ring(r: &mut Rng, body: Primitive, a: Surf, face: Vec3) -> Pla
         },
         reach,
         face,
-        least: minor,
+        // The blend stays within a quarter of c less the major radius of the plane, so its
+        // contact on the tube stays on the tube's outer half, which is a graph over the plane.
+        least: minor.min(c - major),
         kinds: ("torus", "plane"),
     }
+}
+
+/// The result's area: the body's and (united) the tool's, less the body's face inside the blend's
+/// contact on it and the tool's face from its contact into the body (added, for a cut, as the
+/// hole's wall), plus the blend's face. In half-plane ψ about the line with the contact at
+/// distance ρ, the body's face inside it is `∫ ρ′/|n·e3| dρ′` from 0 to ρ, the face a graph over
+/// the plane square to the line, and the tool's in closed form; both integrated round the line
+/// through ψ(t), the contact's half-plane as the blend's curve runs on.
+pub(super) fn result_area(placed: &Placed, blend: Blend) -> f64 {
+    let pair = &placed.pair;
+    let union = pair.join == Join::Union;
+    let table = pair.blend_table(blend);
+    let polar = |p: Vec3, v: Vec3| {
+        let d = sub(p, pair.o);
+        let (x, y) = (dot(d, pair.e1), dot(d, pair.e2));
+        let (vx, vy) = (dot(v, pair.e1), dot(v, pair.e2));
+        let rr = x * x + y * y;
+        (
+            rr.sqrt(),
+            y.patan2(x),
+            (x * vy - y * vx) / rr,
+            dot(d, pair.e3),
+        )
+    };
+    // The body's face at (ρ, ψ), where its line leaves the body nearest the plane through the
+    // line's foot, and the stretch of face per unit of its shadow there.
+    let stretch = |rho: f64, psi: f64| {
+        let (s, c) = psi.psin_cos();
+        let u = add(mul(pair.e1, c), mul(pair.e2, s));
+        let below = 8.0;
+        let p = add(add(pair.o, mul(u, rho)), mul(pair.e3, -below));
+        let (_, n) = pair
+            .a
+            .crossings(p, pair.e3, 2.0 * below)
+            .into_iter()
+            .map(|t| {
+                let q = add(p, mul(pair.e3, t));
+                ((t - below).abs(), dot(pair.a.grad(q), pair.e3))
+            })
+            .filter(|&(_, n)| n > 0.0)
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .expect("the body's face crosses each line through the contact");
+        1.0 / n
+    };
+    let inside =
+        |rho: f64, psi: f64| adaptive(&|x: f64| x * stretch(x, psi), 0.0, rho, rho / 4.0, 1e-12);
+    let tool = |rho: f64, z: f64| match placed.reach {
+        Reach::Rod { radius, from, .. } => radius * (z - from),
+        Reach::Spike { tan, apex, .. } => {
+            let l2 = rho * rho + (z - apex) * (z - apex);
+            0.5 * l2 * tan / (1.0 + tan * tan).sqrt()
+        }
+        Reach::Ball { radius, centre } => radius * (radius + z - centre),
+        Reach::Half { .. } => 0.5 * rho * rho,
+    };
+    let cap = match placed.reach {
+        Reach::Rod { radius, .. } => PI * radius * radius,
+        _ => 0.0,
+    };
+    let wall = if union { -1.0 } else { 1.0 };
+    let g = |t: f64| {
+        let ([pa, pb], [va, vb]) = pair.contacts_moving(blend, t, &table);
+        let (ra, psa, da, _) = polar(pa, va);
+        let (rb, _, db, zb) = polar(pb, vb);
+        -inside(ra, psa) * da + wall * tool(rb, zb) * db
+    };
+    // To 10⁻¹⁰ of the body's area per unit of the range: above the rounding of the contacts'
+    // derivatives, and far below the suite's tolerance.
+    let density = 1e-10 * placed.body.area().min(1e6) / PI;
+    let faces = 2.0 * adaptive(&g, 0.0, PI, PI / 8.0, density);
+    let tool_area = if union { placed.tool.area() } else { 0.0 };
+    placed.body.area() + tool_area + wall * cap + faces + pair.blend_area(blend)
 }
 
 /// `fillets/surface-pair-matrix`: a placement from [`place`], united (the edge concave) or the
 /// tool cut from the body (convex), rounded by r, chamfered by r, or chamfered r along the body
 /// and r/2 along the tool, with r from 0.6 to 1 of a quarter of the least radius of curvature of
 /// both faces near the crossing and of the edge, and at most 1. Judged by the truth; the volume
-/// by the tube formula, the base's by [`shared`].
+/// by the tube formula, the base's by [`shared`], and the area by [`result_area`].
 pub(super) fn surface_pair_matrix(r: &mut Rng) -> Drawn {
     let mut placed = place(r);
     let union = r.next_u64().is_multiple_of(2);
@@ -457,7 +532,7 @@ pub(super) fn surface_pair_matrix(r: &mut Rng) -> Drawn {
             vb - shared,
         )
     };
-    case(
+    let mut drawn = case(
         &placed.pair,
         base,
         base_volume,
@@ -465,7 +540,9 @@ pub(super) fn surface_pair_matrix(r: &mut Rng) -> Drawn {
         t,
         placed.face,
         "fillets/surface-pair-matrix",
-    )
+    );
+    drawn.2.result_area = Some(result_area(&placed, blend));
+    drawn
 }
 
 #[cfg(test)]
@@ -632,6 +709,128 @@ mod tests {
             (v - want).abs() < 1e-9 * want,
             "rod in ball: {v} against {want}"
         );
+    }
+
+    /// A rod of radius ρ square into a ball of radius R on its axis, rounded by r: the ball's
+    /// centre lies R ± r from the ball's and ρ + r from the axis, the contacts on the ball's
+    /// radius and square to the rod, so the ball keeps a cap, the rod a band, and the round is an
+    /// arc turned about the axis (Pappus); and a rod square on a plane chamfered d and d2.
+    #[test]
+    fn the_result_area_meets_closed_forms() {
+        let (big, rho, r) = (12.0f64, 3.0f64, 0.7f64);
+        let top = [0.0, 0.0, big];
+        let (from, to) = (-7.0, 7.0);
+        for union in [true, false] {
+            let up = if union { 1.0 } else { -1.0 };
+            let ball = Surf::Sphere {
+                o: [0.0; 3],
+                radius: big,
+            };
+            let reach = Reach::Rod {
+                radius: rho,
+                from,
+                to,
+            };
+            let placed = Placed {
+                pair: Pair {
+                    a: ball,
+                    b: Surf::Cylinder {
+                        o: top,
+                        a: Z,
+                        radius: rho,
+                    },
+                    join: if union { Join::Union } else { Join::Difference },
+                    o: top,
+                    e1: X,
+                    e2: Y,
+                    e3: Z,
+                    start: start(&ball, top, X, Z, reach),
+                    mirror: true,
+                },
+                body: Primitive::Sphere {
+                    frame: Frame::at([0.0; 3]),
+                    radius: big,
+                },
+                tool: rod([0.0, 0.0, big + from], [0.0, 0.0, big + to], rho),
+                reach,
+                face: [0.0, 0.0, -big],
+                least: rho,
+                kinds: ("sphere", "cylinder"),
+            };
+            let (rc, far) = (rho + r, big + up * r);
+            let zc = (far * far - rc * rc).sqrt();
+            let za = zc * big / far;
+            let da = [-up * rc / far, 0.0, -up * zc / far];
+            let db = [-1.0, 0.0, 0.0];
+            let theta = dot(da, db).acos();
+            let bisector = unit(add(da, db));
+            let arc_rho = rc + r * (theta / 2.0).sin() / (theta / 2.0) * bisector[0];
+            let round = 2.0 * PI * arc_rho * r * theta;
+            let cap = 2.0 * PI * big * (big - za);
+            let band = 2.0 * PI * rho * (zc - (big + from)) + PI * rho * rho;
+            let rod_area = 2.0 * PI * rho * (to - from) + 2.0 * PI * rho * rho;
+            let want = if union {
+                4.0 * PI * big * big + rod_area - cap - band + round
+            } else {
+                4.0 * PI * big * big - cap + band + round
+            };
+            let got = result_area(&placed, Blend::Round(r));
+            assert!(
+                (got - want).abs() < 1e-9 * want,
+                "{union}: {got} against {want}"
+            );
+        }
+        let (d, d2) = (0.8f64, 0.5f64);
+        let plane = Surf::Plane { o: [0.0; 3], n: Z };
+        let reach = Reach::Rod {
+            radius: rho,
+            from,
+            to,
+        };
+        let body = Primitive::Box {
+            frame: Frame::at([-30.0, -30.0, -20.0]),
+            size: [60.0, 60.0, 20.0],
+        };
+        let tool = rod([0.0, 0.0, from], [0.0, 0.0, to], rho);
+        for union in [true, false] {
+            let placed = Placed {
+                pair: Pair {
+                    a: plane,
+                    b: Surf::Cylinder {
+                        o: [0.0; 3],
+                        a: Z,
+                        radius: rho,
+                    },
+                    join: if union { Join::Union } else { Join::Difference },
+                    o: [0.0; 3],
+                    e1: X,
+                    e2: Y,
+                    e3: Z,
+                    start: [rho, 0.0],
+                    mirror: true,
+                },
+                body: body.clone(),
+                tool: tool.clone(),
+                reach,
+                face: [-20.0, 0.0, 0.0],
+                least: rho,
+                kinds: ("plane", "cylinder"),
+            };
+            let up = if union { 1.0 } else { -1.0 };
+            let disc = PI * (rho + d) * (rho + d);
+            let band = 2.0 * PI * rho * (up * d2 - from) + PI * rho * rho;
+            let cone = PI * (2.0 * rho + d) * d.hypot(d2);
+            let want = if union {
+                body.area() + tool.area() - disc - band + cone
+            } else {
+                body.area() - disc + band + cone
+            };
+            let got = result_area(&placed, Blend::Chamfer(d, d2));
+            assert!(
+                (got - want).abs() < 1e-9 * want,
+                "{union}: {got} against {want}"
+            );
+        }
     }
 
     /// The first draws of the family, each under a second or so in a debug build, and a sample of

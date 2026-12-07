@@ -652,6 +652,92 @@ impl Pair {
     }
 }
 
+impl Pair {
+    /// The table of the curve a blend's contacts hang from: the ball's centres for a round, the
+    /// edge for a chamfer.
+    pub(super) fn blend_table(&self, blend: Blend) -> Vec<[f64; 2]> {
+        match blend {
+            Blend::Round(r) => self.table(r),
+            Blend::Chamfer(..) => self.table(0.0),
+        }
+    }
+
+    /// Where the blend meets A's face and B's at `t` round the line.
+    pub(super) fn contacts_at(&self, blend: Blend, t: f64, table: &[[f64; 2]]) -> [Vec3; 2] {
+        match blend {
+            Blend::Round(r) => {
+                let (c, _, _) = self.curve(t, r, table);
+                self.ball_sides(c).map(|d| add(c, mul(d, r)))
+            }
+            Blend::Chamfer(da, db) => {
+                let (q, d1, _) = self.curve(t, 0.0, table);
+                let (pa, pb) = self.contacts(q, d1, da, db);
+                [pa, pb]
+            }
+        }
+    }
+
+    /// The contacts at `t` and their derivatives in `t`, by the five-point central difference
+    /// (error of the fourth order in the step, M. Abramowitz and I. A. Stegun, *Handbook of
+    /// Mathematical Functions*, 1964, 25.3.6).
+    pub(super) fn contacts_moving(
+        &self,
+        blend: Blend,
+        t: f64,
+        table: &[[f64; 2]],
+    ) -> ([Vec3; 2], [Vec3; 2]) {
+        // Truncation of the order h⁴ and rounding of the contacts' Newton tolerance over h both
+        // stay under 10⁻¹⁰ of the speed at this step.
+        let h = 3e-3;
+        let at = |k: f64| self.contacts_at(blend, t + k * h, table);
+        let (m2, m1, p1, p2) = (at(-2.0), at(-1.0), at(1.0), at(2.0));
+        let d = |i: usize| {
+            mul(
+                sub(mul(sub(p1[i], m1[i]), 8.0), sub(p2[i], m2[i])),
+                1.0 / (12.0 * h),
+            )
+        };
+        (self.contacts_at(blend, t, table), [d(0), d(1)])
+    }
+
+    /// The blend face's area. A round's is the envelope of its ball, the arc between the contacts
+    /// swept along the centre curve: `∫ r(|c′|Θ − r w·c″/|c′|) dt`, with Θ the arc's angle and w
+    /// the integral of the unit direction over it (Gray's tube, as for the volume); a chamfer's
+    /// is the ruled face between its contact curves, `∫∫ |X_t × X_λ| dλ dt`.
+    pub(super) fn blend_area(&self, blend: Blend) -> f64 {
+        let table = self.blend_table(blend);
+        let (end, times) = self.span();
+        let g = |t: f64| match blend {
+            Blend::Round(r) => {
+                let (c, d1, d2) = self.curve(t, r, &table);
+                let [da, db] = self.ball_sides(c);
+                let k = dot(da, db);
+                let y = unit(sub(db, mul(da, k)));
+                let theta = k.pacos();
+                let (sn, co) = theta.psin_cos();
+                let w = add(mul(da, sn), mul(y, 1.0 - co));
+                let speed = norm(d1);
+                r * (speed * theta - r * dot(w, d2) / speed)
+            }
+            Blend::Chamfer(..) => {
+                let ([pa, pb], [va, vb]) = self.contacts_moving(blend, t, &table);
+                let across = sub(pb, pa);
+                swept::gauss(
+                    &|l: f64| norm(cross(add(va, mul(sub(vb, va), l)), across)),
+                    0.0,
+                    1.0,
+                    2,
+                )
+            }
+        };
+        // To 10⁻¹⁰ of the area, or of 1 mm², per unit of the range: above the derivatives'
+        // rounding, and far below the suite's tolerance.
+        let size = end * g(0.5 * end).abs();
+        let density = 1e-10 * size.max(1.0) / end;
+        times * adaptive(&g, 0.0, end, end / 8.0, density)
+    }
+}
+
 /// `d` as `a x + b y` in the plane of `x` and `y`, by least squares.
 fn coords(d: Vec3, x: Vec3, y: Vec3) -> (f64, f64) {
     let (xx, xy, yy) = (dot(x, x), dot(x, y), dot(y, y));
@@ -804,7 +890,9 @@ mod tests {
                 let started = std::time::Instant::now();
                 let (_, _, exact) = cone_through_a_cone(union, blend, 1.0);
                 let v = exact.result_volume.unwrap();
-                eprintln!("{union} {blend:?}: {v} in {:?}", started.elapsed());
+                let a = exact.result_area.unwrap();
+                eprintln!("{union} {blend:?}: {v}, {a} in {:?}", started.elapsed());
+                assert!(a > 250.0 && a < 520.0, "{a}");
                 assert!(v > 200.0 && v < 600.0, "{v}");
             }
         }
@@ -1185,9 +1273,15 @@ fn cone_through_a_cone(union: bool, blend: Blend, t: f64) -> crate::generate::Dr
     );
     let cone = PI * 25.0 * 10.0 / 3.0;
     let (base, base_volume) = if union {
-        (Shape::bool(Op::Union, first, second), 2.0 * cone - shared)
+        (
+            Shape::bool(Op::Union, first.clone(), second.clone()),
+            2.0 * cone - shared,
+        )
     } else {
-        (Shape::bool(Op::Difference, first, second), cone - shared)
+        (
+            Shape::bool(Op::Difference, first.clone(), second.clone()),
+            cone - shared,
+        )
     };
     let g = add(mul(axis, ch), mul(e1, sh));
     let reach = exit(g);
@@ -1202,15 +1296,31 @@ fn cone_through_a_cone(union: bool, blend: Blend, t: f64) -> crate::generate::Dr
         start: [reach * sh, reach * ch],
         mirror: true,
     };
-    case(
+    let face = [-2.5, 0.0, 5.0];
+    let mut drawn = case(
         &pair,
         base,
         base_volume,
         blend,
         t,
-        [-2.5, 0.0, 5.0],
+        face,
         "fillets/analytic-pairs-off-axis",
-    )
+    );
+    let placed = super::matrix::Placed {
+        pair,
+        body: first,
+        tool: second,
+        reach: super::matrix::Reach::Spike {
+            tan: 0.5,
+            apex: 0.0,
+            to: 10.0,
+        },
+        face,
+        least: 0.0,
+        kinds: ("cone", "cone"),
+    };
+    drawn.2.result_area = Some(super::matrix::result_area(&placed, blend));
+    drawn
 }
 
 /// `c[0] + c[1] t + …` at `t`.
