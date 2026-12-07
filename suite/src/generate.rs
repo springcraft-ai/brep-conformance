@@ -23,6 +23,7 @@ mod ride;
 mod rims;
 mod robust;
 mod rolling;
+mod slant;
 
 pub use paths::{DIRS, test_path};
 
@@ -2085,6 +2086,18 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: rims::elliptic_foot_and_hole,
+    },
+    Family {
+        name: "fillet-leaning-cylinder-foot",
+        version: 1,
+        count: 6,
+        draw: slant::leaning_cylinder_foot,
+    },
+    Family {
+        name: "fillet-slant-cut-cylinder-rim",
+        version: 1,
+        count: 4,
+        draw: slant::slant_cut_cylinder_rim,
     },
     Family {
         name: "fillet-rides-a-leaning-hole-rim",
@@ -8268,13 +8281,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "f191633083d6646b" {
+        if got != "287c590220af9d21" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "f191633083d6646b");
+        assert_eq!(got, "287c590220af9d21");
     }
 
     #[test]
