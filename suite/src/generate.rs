@@ -19,6 +19,7 @@ mod paths;
 mod plane;
 mod robust;
 mod rolling;
+mod tight;
 
 pub use paths::{DIRS, test_path};
 
@@ -1353,7 +1354,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-top-loop-with-tight-corners",
-        version: 1,
+        version: 2,
         count: 4,
         draw: curved::top_loop_with_tight_corners,
     },
@@ -8169,13 +8170,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e719fdd855ae15cb" {
+        if got != "bf621a9d164914b6" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e719fdd855ae15cb");
+        assert_eq!(got, "bf621a9d164914b6");
     }
 
     #[test]

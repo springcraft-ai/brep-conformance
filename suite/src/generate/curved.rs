@@ -816,21 +816,19 @@ mod tests {
         }
     }
 
-    /// The draft's lower bound at r = 1.5, 3808.622870; the zone's bounds against the pivoting
-    /// shape's own sample; and the upper bound past the draft's per-ball one, 3817.856728, since the
-    /// zone holds more than the balls.
+    /// The draft's bounds at r = 1.5, 3808.622870 and 3817.856728 (each ball adding 4.616929);
+    /// and the pivoting shape against its stated volume and its part outside the balls, by its own
+    /// jittered sample over the top layer, where it differs from the plain prism.
     #[test]
     fn a_tight_loops_bounds_hold_the_pivoting_ball() {
         let tl = TightLoop { r: 1.5 };
         assert!((tl.least() - 3808.622870).abs() < 1e-6, "{}", tl.least());
-        let most = tl.most();
-        assert!(most > 3817.856728 && most < tl.least() + 40.0, "{most}");
-        // The pivoting shape against its stated volume and its part short of the zone, by a
-        // jittered sample over the top layer, where it differs from the plain prism.
+        assert!((tl.most() - 3817.856728).abs() < 1e-6, "{}", tl.most());
         let pivot = tl.pivot();
+        let turns = tl.turns();
         let mut jitter = Rng::new(5);
         let (h, n, z0) = (0.1, 200, 8.0);
-        let (mut all, mut short) = (0usize, 0usize);
+        let (mut all, mut out) = (0usize, 0usize);
         for i in 0..n {
             for j in 0..n {
                 for k in 0..20 {
@@ -841,17 +839,43 @@ mod tests {
                     ];
                     if crate::oracle::contains(&pivot, p) {
                         all += 1;
-                        short += (p[0] < tl.a0()) as usize;
+                        let far = |c: Vec3| sub3(p, c).iter().map(|x| x * x).sum::<f64>().sqrt();
+                        out += turns.iter().all(|&c| far(c) > tl.reach()) as usize;
                     }
                 }
             }
         }
         let below = 8.0 * (400.0 - (72.0 + 0.5) * (1.0 - FRAC_PI_4));
-        let below_short = 8.0 * (20.0 * tl.a0() - 72.0 * (1.0 - FRAC_PI_4));
+        // The balls reach below z = 8 by the pieces of them the prism holds there: each ball's
+        // cap below the plane 0.5 under its centre, cut square by the two walls at 1.5 and round the upright round.
+        let below_balls: f64 = {
+            let cut = super::tight::SquareTurn { r: 1.5, rho: 0.5 };
+            let (big, m) = (cut.reach(), 400);
+            let d = 2.0 * big / m as f64;
+            let mut sum = 0.0;
+            for a in 0..m {
+                for b in 0..m {
+                    let (u, v) = (-big + d * (a as f64 + 0.5), -big + d * (b as f64 + 0.5));
+                    let rounded =
+                        u > 1.0 && v > 1.0 && (u - 1.0).powi(2) + (v - 1.0).powi(2) > 0.25;
+                    if u > 1.5 || v > 1.5 || rounded {
+                        continue;
+                    }
+                    let q = big * big - u * u - v * v;
+                    if q > 0.25 {
+                        sum += (q.sqrt() - 0.5) * d * d;
+                    }
+                }
+            }
+            2.0 * sum
+        };
         let cell = h * h * h;
-        let (v, vs) = (below + all as f64 * cell, below_short + short as f64 * cell);
+        let (v, vo) = (
+            below + all as f64 * cell,
+            below - below_balls + out as f64 * cell,
+        );
         assert!((v - tl.least()).abs() < 0.3, "{v} {}", tl.least());
-        assert!((vs - tl.outside()).abs() < 0.3, "{vs} {}", tl.outside());
+        assert!((vo - tl.outside()).abs() < 0.5, "{vo} {}", tl.outside());
     }
 
     /// The draft's worked key: the round's centre at (√345, 4).
@@ -1547,14 +1571,23 @@ impl TightLoop {
         )
     }
 
-    /// The radius of each ball about a turn within which the result is open.
-    pub(super) fn reach(&self) -> f64 {
-        self.r * (1.0 + SQRT_2)
+    /// Each tight corner in its own frame: its upright round and the loop's ball.
+    fn turn(&self) -> super::tight::SquareTurn {
+        super::tight::SquareTurn {
+            r: self.r,
+            rho: Self::TIGHT,
+        }
     }
 
-    /// The zone's near side: every ball lies at x ≥ a0.
-    fn a0(&self) -> f64 {
-        20.0 - self.r - self.reach()
+    /// The radius of each ball about a turn within which the result is open.
+    pub(super) fn reach(&self) -> f64 {
+        self.turn().reach()
+    }
+
+    /// The centres of the balls about the two turns, where the open zone is.
+    pub(super) fn turns(&self) -> [Vec3; 2] {
+        let r = self.r;
+        [[20.0 - r, r, 10.0 - r], [20.0 - r, 20.0 - r, 10.0 - r]]
     }
 
     /// The volume of what the pivoting ball leaves: the prism to `10 − r`, and above it the core
@@ -1572,38 +1605,17 @@ impl TightLoop {
         (10.0 - r) * outline + r * aq + FRAC_PI_4 * r * r * lq + 2.0 * PI * r.powi(3) / 3.0
     }
 
-    /// The pivoting result short of `x = a0`: there it is exact, and the runs cross the zone's
-    /// side square to it, so the same terms hold over what lies short of it, the wide corners'
-    /// quarter turns each giving a quarter of the corner term.
-    pub(super) fn outside(&self) -> f64 {
-        let r = self.r;
-        let k = 1.0 - FRAC_PI_4;
-        let a0 = self.a0();
-        let w = Self::WIDE - r;
-        let outline = 20.0 * a0 - 2.0 * Self::WIDE * Self::WIDE * k;
-        let aq = (a0 - r) * (20.0 - 2.0 * r) - 2.0 * w * w * k;
-        let lq = 2.0 * (a0 - Self::WIDE) + (20.0 - 2.0 * Self::WIDE) + 2.0 * FRAC_PI_2 * w;
-        (10.0 - r) * outline + r * aq + FRAC_PI_4 * r * r * lq + PI * r.powi(3) / 3.0
+    /// The most any acceptable result holds: the pivoting result, with the solid in its place
+    /// inside each ball about a turn, which adds what the solid holds there and the pivoting result
+    /// does not.
+    pub(super) fn most(&self) -> f64 {
+        self.least() + 2.0 * self.turn().taken()
     }
 
-    /// The most any acceptable result holds: the pivoting result, with the solid in its place
-    /// over the zone `x ≥ a0`. At height `10 − r + r sin t` the pivoting result's section there is
-    /// Q swelled by `s = r cos t`, cut at a0.
-    pub(super) fn most(&self) -> f64 {
-        let r = self.r;
-        let k = 1.0 - FRAC_PI_4;
-        let a0 = self.a0();
-        let solid = (20.0 - a0) * 20.0 - 2.0 * Self::TIGHT * Self::TIGHT * k;
-        let extra = crate::swept::integrate(
-            |t| {
-                let s = r * t.pcos();
-                let pivot = (20.0 - r + s - a0) * (20.0 - 2.0 * r + 2.0 * s) - 2.0 * s * s * k;
-                (solid - pivot) * r * t.pcos()
-            },
-            0.0,
-            FRAC_PI_2,
-        );
-        self.least() + extra
+    /// The pivoting result outside the two balls, where it is the answer: the most, less the
+    /// solid's share of each ball.
+    pub(super) fn outside(&self) -> f64 {
+        self.most() - 2.0 * self.turn().held()
     }
 
     /// The pivoting result as a boolean of primitives: the prism to `10 − r`, Q's prism above it to
@@ -1661,7 +1673,7 @@ impl TightLoop {
 /// `fillets/pocket-floor-loop`'s convex twin: a prism's top loop with corners both wider and
 /// tighter than the ball, rounded in one call. The runs and the wide corners' rings are exact; each
 /// tight corner is open within a ball about the path's turn, between the solid and what the
-/// pivoting ball leaves (sound).
+/// pivoting ball leaves (sound). The open zone is those two balls.
 pub(super) fn top_loop_with_tight_corners(r: &mut Rng) -> FeatureDraw {
     let rad = if r.next_u64().is_multiple_of(2) {
         1.5
@@ -1678,23 +1690,13 @@ pub(super) fn top_loop_with_tight_corners(r: &mut Rng) -> FeatureDraw {
     };
     let pivot = tl.pivot();
     let z = 10.0 - rad;
-    let balls = Shape::bool(
-        Op::Union,
-        Primitive::Sphere {
-            frame: Frame::at([20.0 - rad, rad, z]),
-            radius: tl.reach(),
-        },
-        Primitive::Sphere {
-            frame: Frame::at([20.0 - rad, 20.0 - rad, z]),
-            radius: tl.reach(),
-        },
-    );
+    let [p, q] = tl.turns();
+    let balls = Shape::bool(Op::Union, sphere(p, tl.reach()), sphere(q, tl.reach()));
     let outer = Shape::bool(
         Op::Union,
         pivot.clone(),
-        Shape::bool(Op::Intersection, base.clone(), balls),
+        Shape::bool(Op::Intersection, base.clone(), balls.clone()),
     );
-    let zone = axis_box([tl.a0(), -5.0, -1.0], [25.0, 25.0, 15.0]);
     let x = r.range(7.0, 12.0);
     // Where the round meets the top and the front wall, square to the run.
     let contacts = vec![
@@ -1705,7 +1707,7 @@ pub(super) fn top_loop_with_tight_corners(r: &mut Rng) -> FeatureDraw {
     let exact = Exact {
         variant: Some("fillets/pocket-floor-loop"),
         sound: Some(Sound {
-            zone: Some(zone.into()),
+            zone: Some(balls),
             outside: tl.outside(),
             least: tl.least(),
             most: tl.most(),
