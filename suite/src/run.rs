@@ -1178,7 +1178,11 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     };
     let area = base.area() + want_area;
     let vb = volume_bound(area, base.volume() + want_volume);
-    let bx = oracle::bounds(&c.a).zip(oracle::bounds(&c.b));
+    let want_bounds = match &c.exact.truth {
+        Some(t) => t.bounds(),
+        None => oracle::bounds(&c.b),
+    };
+    let bx = oracle::bounds(&c.a).zip(want_bounds);
     let reach = bx
         .map(|(x, y)| {
             [x.0, x.1, y.0, y.1]
@@ -1210,7 +1214,10 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             let lo = [0, 1, 2].map(|i| x.0[i].min(y.0[i]));
             let hi = [0, 1, 2].map(|i| x.1[i].max(y.1[i]));
             let pts = oracle::samples((lo, hi), SAMPLES);
-            let truth: Vec<bool> = pts.iter().map(|&p| oracle::contains(&c.b, p)).collect();
+            let truth: Vec<bool> = match &c.exact.truth {
+                Some(t) => pts.iter().map(|&p| t.contains(p)).collect(),
+                None => pts.iter().map(|&p| oracle::contains(&c.b, p)).collect(),
+            };
             let blended = attempt(|| act(k, &a, f)).ok();
             match blended.and_then(|s| placed(k, &s, &pts)) {
                 Some(Ok(gotten)) => {
@@ -4019,8 +4026,18 @@ mod tests {
             // an orthonormal frame turned about z by a and tilted about x by b
             let x = [ca, sa * cb, sa * sb];
             let y = [-sa, ca * cb, ca * sb];
-            let curve = Curve3::Circle { c: [0.3 * k as f64, -1.7, 2.0], x, y, r: 1.547 };
-            let piece = Piece { curve, t0: 0.0, t1: 1.0, visible: true };
+            let curve = Curve3::Circle {
+                c: [0.3 * k as f64, -1.7, 2.0],
+                x,
+                y,
+                r: 1.547,
+            };
+            let piece = Piece {
+                curve,
+                t0: 0.0,
+                t1: 1.0,
+                visible: true,
+            };
             for t in [0.99630, 0.9975, 0.999, 0.9999] {
                 let d = to_piece(flat(curve.at(t)), &piece, &flat);
                 if d > worst.0 {

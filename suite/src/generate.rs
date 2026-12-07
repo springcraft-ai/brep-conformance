@@ -29,6 +29,9 @@ pub struct Exact {
     /// A feature case's result, where its expected shape is not one primitive.
     pub result_volume: Option<f64>,
     pub result_area: Option<f64>,
+    /// A feature case's result, point for point, where no boolean of primitives makes it: `b` is
+    /// then only drawn, and the sample points are judged against this.
+    pub truth: Option<crate::swept::Truth>,
     /// Betti numbers (pieces, tunnels, voids) of the operands and results that have known ones.
     pub betti_a: Option<[u64; 3]>,
     pub betti_b: Option<[u64; 3]>,

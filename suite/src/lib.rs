@@ -18,4 +18,5 @@ pub mod report;
 pub mod run;
 pub mod sound;
 pub mod step;
+pub mod swept;
 pub mod views;
