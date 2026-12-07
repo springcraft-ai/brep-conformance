@@ -1606,7 +1606,14 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
         steps.push(Step::Act(blend(Act::Fillet, corners, rho, vec![])));
     }
     let rim = [r.range(lo[0] + a * 0.4, hi[0] - a * 0.4), lo[1], h];
-    steps.push(Step::Act(blend(Act::Fillet, vec![rim], rad, vec![])));
+    // Rounded corners make the rim one tangent chain; sharp ones end it at each corner, so then
+    // every side of the rim is named.
+    let rims = if rho > 0.0 {
+        vec![rim]
+    } else {
+        mids(&pocket_pts, h)
+    };
+    steps.push(Step::Act(blend(Act::Fillet, rims, rad, vec![])));
     let exact = Exact {
         result_volume: Some(volume),
         chain: Some(steps),
@@ -1701,12 +1708,25 @@ pub(super) fn rim_after_a_concave_round_at_once(r: &mut Rng) -> FeatureDraw {
     }
 }
 
+/// The middle of each side of the closed polygon `pts`, at height `z`: one point naming each edge
+/// of a prism's sharp top loop.
+fn mids(pts: &[[f64; 2]], z: f64) -> Vec<Vec3> {
+    let n = pts.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, z]
+        })
+        .collect()
+}
+
 /// Rim and foot chains of sharp corners: a box's top loop, where the rounds cross at every convex
 /// corner; an L's top rim, where at its concave corner the ball swings round the sharp upright;
 /// a square pocket's rim, swinging at all four; and a boss's two foot edges at one corner, filled,
 /// the ball swinging round the boss's convex upright and each run cut flush at its far end. With
 /// `L` the edges' length and `S = r²(1 − π/4)`, removed `= S·L − n_crossed·r³(5/3 − π/2) +
-/// n_swung·(π/4)·r³(5/3 − π/2)`, and a foot adds what a rim removes.
+/// n_swung·(π/4)·r³(5/3 − π/2)`, and a foot adds what a rim removes. A sharp corner ends a
+/// tangent chain, so the call names every edge of the loop or run, by its middle.
 pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
     let rad = r.range(1.0, 2.0);
     let (q, _) = spandrel(rad);
@@ -1730,7 +1750,7 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
             );
             let len = 2.0 * (size[0] + size[1]);
             let v = size[0] * size[1] * size[2] - q * len + 4.0 * c;
-            (b.into(), want, v, vec![[size[0] / 2.0, 0.0, size[2]]])
+            (b.into(), want, v, mids(&pts, size[2]))
         }
         1 => {
             let (w, t, h) = (r.range(14.0, 20.0), r.range(5.0, 8.0), r.range(5.0, 8.0));
@@ -1748,7 +1768,7 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 band.pieces(&plane::sharp(&pts), true),
             );
             let v = (w * w - (w - t) * (w - t)) * h - q * 4.0 * w + 5.0 * c - FRAC_PI_4 * c;
-            (b.into(), want, v, vec![[w / 2.0, 0.0, h]])
+            (b.into(), want, v, mids(&pts, h))
         }
         2 => {
             let (w, a, h, depth) = (40.0, r.range(10.0, 14.0), 12.0, r.range(5.0, 7.0));
@@ -1771,7 +1791,7 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 band.pieces(&plane::sharp(&rect(lo, hi)), true),
             );
             let v = w * w * h - a * a * depth - q * 4.0 * a - PI * c;
-            (b, want, v, vec![[w / 2.0, lo[1], h]])
+            (b, want, v, mids(&rect(lo, hi), h))
         }
         _ => {
             let (w, s, h, tall) = (20.0, r.range(8.0, 12.0), 10.0, r.range(3.0, 5.0));
