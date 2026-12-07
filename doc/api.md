@@ -729,7 +729,8 @@ where α is the angle between the path's two branches there, the result lies, po
 between `s` and what `s` becomes when the ball pivots there, leaving part of a sphere. Outside that
 ball the fillet is as specified. The corner joins the fillets and faces it meets with no crease.
 
-A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets. Where
+A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets, and
+where it is trimmed against an earlier fillet of the same convexity. Away from those creases, where
 the boundary of the result is not the boundary of `s`, the boundary of the result has a tangent
 plane, and shares that tangent plane with each face it meets. A fillet changes nothing farther from
 the named edges than the ball's contacts with their faces. Where a motion leaves `s` and the named
