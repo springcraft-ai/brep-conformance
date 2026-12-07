@@ -5,6 +5,7 @@ use super::plane;
 use super::rolling::blend;
 use super::*;
 use crate::portable::Portable;
+use crate::profile::rounded;
 use std::f64::consts::SQRT_2;
 
 fn sub3(a: Vec3, b: Vec3) -> Vec3 {
@@ -815,6 +816,44 @@ mod tests {
         }
     }
 
+    /// The draft's lower bound at r = 1.5, 3808.622870; the zone's bounds against the pivoting
+    /// shape's own sample; and the upper bound past the draft's per-ball one, 3817.856728, since the
+    /// zone holds more than the balls.
+    #[test]
+    fn a_tight_loops_bounds_hold_the_pivoting_ball() {
+        let tl = TightLoop { r: 1.5 };
+        assert!((tl.least() - 3808.622870).abs() < 1e-6, "{}", tl.least());
+        let most = tl.most();
+        assert!(most > 3817.856728 && most < tl.least() + 40.0, "{most}");
+        // The pivoting shape against its stated volume and its part short of the zone, by a
+        // jittered sample over the top layer, where it differs from the plain prism.
+        let pivot = tl.pivot();
+        let mut jitter = Rng::new(5);
+        let (h, n, z0) = (0.1, 200, 8.0);
+        let (mut all, mut short) = (0usize, 0usize);
+        for i in 0..n {
+            for j in 0..n {
+                for k in 0..20 {
+                    let p = [
+                        h * (i as f64 + jitter.range(0.0, 1.0)),
+                        h * (j as f64 + jitter.range(0.0, 1.0)),
+                        z0 + h * (k as f64 + jitter.range(0.0, 1.0)),
+                    ];
+                    if crate::oracle::contains(&pivot, p) {
+                        all += 1;
+                        short += (p[0] < tl.a0()) as usize;
+                    }
+                }
+            }
+        }
+        let below = 8.0 * (400.0 - (72.0 + 0.5) * (1.0 - FRAC_PI_4));
+        let below_short = 8.0 * (20.0 * tl.a0() - 72.0 * (1.0 - FRAC_PI_4));
+        let cell = h * h * h;
+        let (v, vs) = (below + all as f64 * cell, below_short + short as f64 * cell);
+        assert!((v - tl.least()).abs() < 0.3, "{v} {}", tl.least());
+        assert!((vs - tl.outside()).abs() < 0.3, "{vs} {}", tl.outside());
+    }
+
     /// The draft's worked key: the round's centre at (√345, 4).
     #[test]
     fn a_keys_round_in_a_bore_has_its_worked_centre() {
@@ -1485,4 +1524,206 @@ pub(super) fn knife_edge_at_zero_degrees(r: &mut Rng) -> FeatureDraw {
             exact,
         );
     }
+}
+
+/// The top loop of a prism 20 × 20 × 10 whose corners at x = 0 are rounded 6 and at x = 20 only
+/// 0.5, rounded `r` in one call (`r` between 1 and 2, so the 0.5 corners are tighter than the ball).
+/// By the contract the ball's centre path, the outline inset by `r` at height `10 − r`, has its
+/// self-crossing trimmed at each tight corner and turns there sharply; within a ball of radius
+/// `r(1 + 1/sin(α/2))` about each turn (α = 90°) the result is open between the solid and what the
+/// pivoting ball leaves, and is that elsewhere.
+pub(super) struct TightLoop {
+    pub r: f64,
+}
+
+impl TightLoop {
+    const WIDE: f64 = 6.0;
+    const TIGHT: f64 = 0.5;
+
+    pub(super) fn outline(&self) -> Vec<Seg> {
+        rounded(
+            &[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+            &[Self::WIDE, Self::TIGHT, Self::TIGHT, Self::WIDE],
+        )
+    }
+
+    /// The radius of each ball about a turn within which the result is open.
+    pub(super) fn reach(&self) -> f64 {
+        self.r * (1.0 + SQRT_2)
+    }
+
+    /// The zone's near side: every ball lies at x ≥ a0.
+    fn a0(&self) -> f64 {
+        20.0 - self.r - self.reach()
+    }
+
+    /// The volume of what the pivoting ball leaves: the prism to `10 − r`, and above it the core
+    /// region Q (the outline inset by r, its tight corners sharp) swelled by r and halved, by
+    /// Steiner's formula `r·A_Q + (π r²/4)·L_Q + 2π r³/3` (Rossignac and Requicha, 1986, offsetting
+    /// operations in solid modelling).
+    pub(super) fn least(&self) -> f64 {
+        let r = self.r;
+        let k = 1.0 - FRAC_PI_4;
+        let w = Self::WIDE - r;
+        let side = 20.0 - 2.0 * r;
+        let outline = 400.0 - (2.0 * Self::WIDE * Self::WIDE + 2.0 * Self::TIGHT * Self::TIGHT) * k;
+        let aq = side * side - 2.0 * w * w * k;
+        let lq = 4.0 * side - 2.0 * w * (2.0 - FRAC_PI_2);
+        (10.0 - r) * outline + r * aq + FRAC_PI_4 * r * r * lq + 2.0 * PI * r.powi(3) / 3.0
+    }
+
+    /// The pivoting result short of `x = a0`: there it is exact, and the runs cross the zone's
+    /// side square to it, so the same terms hold over what lies short of it, the wide corners'
+    /// quarter turns each giving a quarter of the corner term.
+    pub(super) fn outside(&self) -> f64 {
+        let r = self.r;
+        let k = 1.0 - FRAC_PI_4;
+        let a0 = self.a0();
+        let w = Self::WIDE - r;
+        let outline = 20.0 * a0 - 2.0 * Self::WIDE * Self::WIDE * k;
+        let aq = (a0 - r) * (20.0 - 2.0 * r) - 2.0 * w * w * k;
+        let lq = 2.0 * (a0 - Self::WIDE) + (20.0 - 2.0 * Self::WIDE) + 2.0 * FRAC_PI_2 * w;
+        (10.0 - r) * outline + r * aq + FRAC_PI_4 * r * r * lq + PI * r.powi(3) / 3.0
+    }
+
+    /// The most any acceptable result holds: the pivoting result, with the solid in its place
+    /// over the zone `x ≥ a0`. At height `10 − r + r sin t` the pivoting result's section there is
+    /// Q swelled by `s = r cos t`, cut at a0.
+    pub(super) fn most(&self) -> f64 {
+        let r = self.r;
+        let k = 1.0 - FRAC_PI_4;
+        let a0 = self.a0();
+        let solid = (20.0 - a0) * 20.0 - 2.0 * Self::TIGHT * Self::TIGHT * k;
+        let extra = crate::swept::integrate(
+            |t| {
+                let s = r * t.pcos();
+                let pivot = (20.0 - r + s - a0) * (20.0 - 2.0 * r + 2.0 * s) - 2.0 * s * s * k;
+                (solid - pivot) * r * t.pcos()
+            },
+            0.0,
+            FRAC_PI_2,
+        );
+        self.least() + extra
+    }
+
+    /// The pivoting result as a boolean of primitives: the prism to `10 − r`, Q's prism above it to
+    /// 10, a rod along each of Q's straight sides, a ring round each of its wide corners and a ball
+    /// at each tight one.
+    pub(super) fn pivot(&self) -> Shape {
+        let r = self.r;
+        let z = 10.0 - r;
+        let (lo, hi) = (r, 20.0 - r);
+        let w = Self::WIDE - r;
+        let mut s: Shape = Primitive::Extrude {
+            frame: Frame::at([0.0; 3]),
+            profile: Profile {
+                loops: vec![self.outline()],
+            },
+            height: z,
+        }
+        .into();
+        let q = rounded(&[[lo, lo], [hi, lo], [hi, hi], [lo, hi]], &[w, 0.0, 0.0, w]);
+        let mut add = |p: Shape| s = Shape::bool(Op::Union, s.clone(), p);
+        add(Primitive::Extrude {
+            frame: Frame::at([0.0, 0.0, z]),
+            profile: Profile { loops: vec![q] },
+            height: r,
+        }
+        .into());
+        let wide = Self::WIDE;
+        for (a, b) in [
+            ([wide, lo], [hi, lo]),
+            ([hi, lo], [hi, hi]),
+            ([hi, hi], [wide, hi]),
+            ([lo, 20.0 - wide], [lo, wide]),
+        ] {
+            add(rod([a[0], a[1], z], [b[0], b[1], z], r).into());
+        }
+        for y in [lo, hi] {
+            add(Primitive::Sphere {
+                frame: Frame::at([hi, y, z]),
+                radius: r,
+            }
+            .into());
+        }
+        for y in [wide, 20.0 - wide] {
+            add(Primitive::Torus {
+                frame: Frame::at([wide, y, z]),
+                major: w,
+                minor: r,
+            }
+            .into());
+        }
+        s
+    }
+}
+
+/// `fillets/pocket-floor-loop`'s convex twin: a prism's top loop with corners both wider and
+/// tighter than the ball, rounded in one call. The runs and the wide corners' rings are exact; each
+/// tight corner is open within a ball about the path's turn, between the solid and what the
+/// pivoting ball leaves (sound).
+pub(super) fn top_loop_with_tight_corners(r: &mut Rng) -> FeatureDraw {
+    let rad = if r.next_u64().is_multiple_of(2) {
+        1.5
+    } else {
+        r.range(1.0, 2.0)
+    };
+    let tl = TightLoop { r: rad };
+    let base = Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![tl.outline()],
+        },
+        height: 10.0,
+    };
+    let pivot = tl.pivot();
+    let z = 10.0 - rad;
+    let balls = Shape::bool(
+        Op::Union,
+        Primitive::Sphere {
+            frame: Frame::at([20.0 - rad, rad, z]),
+            radius: tl.reach(),
+        },
+        Primitive::Sphere {
+            frame: Frame::at([20.0 - rad, 20.0 - rad, z]),
+            radius: tl.reach(),
+        },
+    );
+    let outer = Shape::bool(
+        Op::Union,
+        pivot.clone(),
+        Shape::bool(Op::Intersection, base.clone(), balls),
+    );
+    let zone = axis_box([tl.a0(), -5.0, -1.0], [25.0, 25.0, 15.0]);
+    let x = r.range(7.0, 12.0);
+    // Where the round meets the top and the front wall, square to the run.
+    let contacts = vec![
+        ([x, rad, 10.0], [0.0, 0.0, 1.0]),
+        ([x, 0.0, z], [0.0, -1.0, 0.0]),
+    ];
+    let away = vec![[x, 0.05 * rad, 10.0 - 0.05 * rad]];
+    let exact = Exact {
+        variant: Some("fillets/pocket-floor-loop"),
+        sound: Some(Sound {
+            zone: Some(zone),
+            outside: tl.outside(),
+            least: tl.least(),
+            most: tl.most(),
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Between {
+                inner: Box::new(pivot),
+                outer: Box::new(outer),
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    (
+        base.clone(),
+        blend(Act::Fillet, vec![[x, 0.0, 10.0]], rad, vec![]),
+        base.into(),
+        exact,
+    )
 }
