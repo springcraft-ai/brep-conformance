@@ -8,10 +8,17 @@ use crate::model::{Frame, Op, PathSeg, Primitive, Rigid, Shape, Side, Spline, Ve
 use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
+mod asked;
+mod bends;
 mod blends;
 mod chains;
+mod conics;
+mod cuts;
 mod drawing;
 mod edits;
+mod faces;
+mod files;
+mod hair;
 mod hard;
 mod limits;
 mod parts;
@@ -98,6 +105,8 @@ pub struct Exact {
     /// `a` pinches to a point or touches itself along a line: the Betti numbers of its interior,
     /// which B19 accepts as well as `betti_a`, those of the closed set.
     pub betti_a_interior: Option<[u64; 3]>,
+    /// A STEP file written by hand that the case reads instead of building `a`.
+    pub fixture: Option<Fixture>,
 }
 
 /// How a case at a limit judges a kernel that builds it.
@@ -107,6 +116,56 @@ pub enum AtLimit {
     Formed,
     /// As a valid solid only (B1): the definition says nothing of the result there.
     Valid,
+}
+
+/// A STEP file written by hand, kept in `suite/fixtures/step/`, that a case reads instead of a
+/// shape the suite builds or writes: for what the suite's own writer never puts in a file. `a` is
+/// the solid the file describes and `b` what the case must end with, the act's result where it has
+/// one; both are only what holds the sample points, and the measures are stated here and in
+/// `result_volume` and `result_area`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fixture {
+    /// The file's name in that folder.
+    pub name: &'static str,
+    pub text: &'static str,
+    pub read: ReadAs,
+    /// The volume and area of the solid the file describes.
+    pub volume: f64,
+    pub area: f64,
+    /// Its pieces, tunnels and voids, where the case checks them.
+    pub betti: Option<[u64; 3]>,
+    /// An act on the solid read, whose result must be `b`.
+    pub feature: Option<Feature>,
+}
+
+/// A fixture's text, by its name in `suite/fixtures/step/`.
+macro_rules! fixture_text {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/step/",
+            $name
+        ))
+    };
+}
+pub(crate) use fixture_text;
+
+/// What the kernel must do with a fixture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadAs {
+    /// Read it as the solid it describes.
+    Solid,
+    /// Sew its loose faces, at this tolerance, into the solid they bound.
+    Sewn(f64),
+    /// Refuse it: the file names something it does not hold.
+    Refused,
+    /// Refuse to sew its loose faces, at this tolerance: they bound no solid.
+    Unsewn(f64),
+    /// Refuse it, or read it and find what it read invalid.
+    Flagged,
+    /// Refuse it, or read it as the parts it holds, which `a` and the stated measures describe:
+    /// the file names something it does not hold beside them.
+    HeldOrRefused,
 }
 
 /// One step of a chain, applied to the solid so far.
@@ -808,6 +867,18 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         count: 30,
         draw: invalid_size,
     },
+    Family {
+        name: "dips-past-axis",
+        version: 1,
+        count: 8,
+        draw: conics::dips_past_axis,
+    },
+    Family {
+        name: "sweeps-past-a-bend",
+        version: 2,
+        count: 4,
+        draw: bends::sweep_past_bend,
+    },
 ];
 
 /// How many transform cases there are: half rigid motions, a quarter scaled, a quarter mirrored.
@@ -885,6 +956,126 @@ pub const STEP_FAMILIES: &[Family] = &[
         version: 1,
         count: 20,
         draw: |r| pair(step_tessellated(r)),
+    },
+    Family {
+        name: "fixture-slab-read",
+        version: 1,
+        count: 1,
+        draw: files::slab_read,
+    },
+    Family {
+        name: "fixture-slab-rounded",
+        version: 1,
+        count: 1,
+        draw: files::slab_rounded,
+    },
+    Family {
+        name: "fixture-slab-chamfered",
+        version: 1,
+        count: 1,
+        draw: files::slab_chamfered,
+    },
+    Family {
+        name: "fixture-slab-top-bezier",
+        version: 1,
+        count: 1,
+        draw: files::slab_bezier,
+    },
+    Family {
+        name: "fixture-slab-top-uniform",
+        version: 1,
+        count: 1,
+        draw: files::slab_uniform,
+    },
+    Family {
+        name: "fixture-slab-top-quasi-uniform",
+        version: 1,
+        count: 1,
+        draw: files::slab_quasi_uniform,
+    },
+    Family {
+        name: "fixture-slab-top-still-row",
+        version: 1,
+        count: 1,
+        draw: files::slab_still_row,
+    },
+    Family {
+        name: "fixture-assembly",
+        version: 1,
+        count: 1,
+        draw: files::assembly_read,
+    },
+    Family {
+        name: "fixture-assembly-missing-part",
+        version: 2,
+        count: 1,
+        draw: files::assembly_missing_part,
+    },
+    Family {
+        name: "fixture-sew-ball",
+        version: 1,
+        count: 1,
+        draw: files::sew_ball,
+    },
+    Family {
+        name: "fixture-sew-cone",
+        version: 1,
+        count: 1,
+        draw: files::sew_cone,
+    },
+    Family {
+        name: "fixture-sew-lens",
+        version: 1,
+        count: 1,
+        draw: files::sew_lens,
+    },
+    Family {
+        name: "fixture-sew-two-squares",
+        version: 1,
+        count: 1,
+        draw: files::sew_two_squares,
+    },
+    Family {
+        name: "fixture-ball-bounded-at-poles",
+        version: 1,
+        count: 1,
+        draw: files::ball_bounded_at_poles,
+    },
+    Family {
+        name: "fixture-half-ball-rim-through-poles",
+        version: 1,
+        count: 1,
+        draw: files::half_ball_rim_through_poles,
+    },
+    Family {
+        name: "fixture-half-ball-bounds-flagged",
+        version: 1,
+        count: 1,
+        draw: files::half_ball_bounds_flagged,
+    },
+    Family {
+        name: "fixture-parabola-prism",
+        version: 1,
+        count: 1,
+        draw: files::parabola_prism,
+    },
+    Family {
+        name: "fixture-hyperbola-prism",
+        version: 1,
+        count: 1,
+        draw: files::hyperbola_prism,
+    },
+    Family {
+        name: "fixture-box-zero-length-edge",
+        version: 1,
+        count: 1,
+        draw: files::box_zero_length_edge,
+    },
+    Family {
+        name: "fixture-void-outside",
+        version: 2,
+        count: 1,
+        draw: files::void_outside,
     },
 ];
 
@@ -1378,6 +1569,42 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         count: 20,
         draw: blends::full_round,
     },
+    FeatureFamily {
+        name: "offset-polyhedra",
+        version: 1,
+        count: 9,
+        draw: faces::offset_polyhedron,
+    },
+    FeatureFamily {
+        name: "shells-open-at-two-faces",
+        version: 1,
+        count: 9,
+        draw: faces::shell_two_faces,
+    },
+    FeatureFamily {
+        name: "thicken-bores",
+        version: 1,
+        count: 12,
+        draw: faces::thicken_bores,
+    },
+    FeatureFamily {
+        name: "delete-closing",
+        version: 2,
+        count: 18,
+        draw: faces::delete_closing,
+    },
+    FeatureFamily {
+        name: "shrink-chamfered-boxes",
+        version: 1,
+        count: 6,
+        draw: faces::shrink_chamfered_box,
+    },
+    FeatureFamily {
+        name: "faces-past-closing",
+        version: 2,
+        count: 20,
+        draw: faces::faces_past_closing,
+    },
 ];
 
 /// SplitMix64 (G. L. Steele, D. Lea and C. H. Flood, "Fast splittable pseudorandom number
@@ -1725,6 +1952,18 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 12,
         draw: equal_sections_loft,
+    },
+    Family {
+        name: "lofts-equal-holed-sections",
+        version: 1,
+        count: 8,
+        draw: bends::holed_equal_lofts,
+    },
+    Family {
+        name: "lofts-equal-curved-sections",
+        version: 1,
+        count: 8,
+        draw: bends::curved_equal_lofts,
     },
     Family {
         name: "mirror-joins",
@@ -2391,6 +2630,174 @@ pub const FAMILIES: &[Family] = &[
         count: 1,
         draw: |_| parts::meshing_pair(20, 20, 2.0, 0.05, 8.0),
     },
+    Family {
+        name: "sphere-pole-cuts",
+        version: 1,
+        count: 24,
+        draw: cuts::sphere_pole_cut,
+    },
+    Family {
+        name: "cone-apex-cuts",
+        version: 2,
+        count: 20,
+        draw: cuts::cone_apex_cut,
+    },
+    Family {
+        name: "half-space-millionth",
+        version: 1,
+        count: 4,
+        draw: cuts::half_space_millionth,
+    },
+    Family {
+        name: "hole-near-breaking",
+        version: 1,
+        count: 12,
+        draw: cuts::hole_near_breaking,
+    },
+    Family {
+        name: "box-past-cylinder-top",
+        version: 1,
+        count: 6,
+        draw: cuts::box_past_cylinder_top,
+    },
+    Family {
+        name: "ball-in-ring-tube",
+        version: 1,
+        count: 8,
+        draw: cuts::ball_in_ring_tube,
+    },
+    Family {
+        name: "void-touching-skin",
+        version: 1,
+        count: 9,
+        draw: cuts::void_touching_skin,
+    },
+    Family {
+        name: "rod-nodes",
+        version: 1,
+        count: 16,
+        draw: cuts::rod_node,
+    },
+    Family {
+        name: "rods-a-hair-apart",
+        version: 1,
+        count: 10,
+        draw: cuts::rods_a_hair_apart,
+    },
+    Family {
+        name: "ball-beside-rod",
+        version: 1,
+        count: 10,
+        draw: cuts::ball_beside_rod,
+    },
+    Family {
+        name: "torus-parallel-cuts",
+        version: 1,
+        count: 12,
+        draw: cuts::torus_parallel_cut,
+    },
+    Family {
+        name: "sectors-sharing-apex",
+        version: 1,
+        count: 15,
+        draw: cuts::sectors_sharing_apex,
+    },
+    Family {
+        name: "shaft-off-bore",
+        version: 1,
+        count: 6,
+        draw: cuts::shaft_off_bore,
+    },
+    Family {
+        name: "key-in-pocket",
+        version: 1,
+        count: 14,
+        draw: hair::key_in_pocket,
+    },
+    Family {
+        name: "plane-along-tilted-hole",
+        version: 1,
+        count: 3,
+        draw: hair::plane_along_tilted_hole,
+    },
+    Family {
+        name: "spline-prisms-low-degree",
+        version: 1,
+        count: 9,
+        draw: hair::spline_prisms,
+    },
+    Family {
+        name: "spheroids",
+        version: 2,
+        count: 24,
+        draw: conics::spheroids,
+    },
+    Family {
+        name: "paraboloid-tips",
+        version: 1,
+        count: 6,
+        draw: conics::paraboloid_tip,
+    },
+    Family {
+        name: "lemons-and-apples",
+        version: 1,
+        count: 16,
+        draw: conics::lemon_and_apple,
+    },
+    Family {
+        name: "conic-profiles",
+        version: 1,
+        count: 12,
+        draw: conics::conic_profiles,
+    },
+    Family {
+        name: "tangent-to-axis",
+        version: 1,
+        count: 12,
+        draw: conics::tangent_to_axis,
+    },
+    Family {
+        name: "sections-in-a-face",
+        version: 1,
+        count: 9,
+        draw: asked::section_in_face,
+    },
+    Family {
+        name: "sections-near-a-crest",
+        version: 1,
+        count: 4,
+        draw: asked::section_near_crest,
+    },
+    Family {
+        name: "closest-past-apex",
+        version: 1,
+        count: 4,
+        draw: asked::closest_past_apex,
+    },
+    Family {
+        name: "clearances",
+        version: 1,
+        count: 12,
+        draw: asked::clearances,
+    },
+    Family {
+        name: "clear-inside-the-box",
+        version: 1,
+        count: 10,
+        draw: asked::clear_inside_the_box,
+    },
+    Family {
+        name: "sweeps-within-a-bend",
+        version: 1,
+        count: 6,
+        draw: bends::sweep_within_bend,
+    },
+    Family {
+        name: "sweeps-twisted",
+        version: 1,
+        count: 8,
+        draw: bends::twisted_sweep,
+    },
 ];
 
 /// Families whose operands always touch without sharing volume.
@@ -2454,6 +2861,14 @@ pub fn cases(seed: u64) -> Vec<Case> {
             if let Some(how) = exact.step_as {
                 key = format!("{key}|{how:?}");
             }
+            // A fixture is told apart by its file and the act on it.
+            if let Some(fx) = &exact.fixture {
+                key = format!("{key}|{}|{:?}|{:?}", fx.name, fx.read, fx.feature);
+            }
+            let refuse = exact
+                .fixture
+                .as_ref()
+                .is_some_and(|fx| matches!(fx.read, ReadAs::Refused | ReadAs::Unsewn(_)));
             out.push(Case {
                 id: format!("{}-{:016x}", f.name, fnv(&rounded_floats(&key))),
                 family: f.name,
@@ -2463,7 +2878,7 @@ pub fn cases(seed: u64) -> Vec<Case> {
                 exact,
                 motion,
                 feature: None,
-                refuse: false,
+                refuse,
                 step: true,
                 matrix: None,
                 nist: None,
@@ -8266,13 +8681,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "be93db156005188c" {
+        if got != "ac1c974beb754eb3" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "be93db156005188c");
+        assert_eq!(got, "ac1c974beb754eb3");
     }
 
     #[test]

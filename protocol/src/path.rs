@@ -7,6 +7,8 @@
 //! `K₂` the curvature `T′` in the `e` axes the volume element is `(1 − K₁X − K₂Y) dA ds` and the
 //! side element `√(a²|b′|² + φ′²(b·b′)²) dt ds`, where `a = 1 − K₁X − K₂Y` along the boundary `b`.
 
+use std::f64::consts::FRAC_PI_4;
+
 use crate::profile::Profile;
 
 use crate::model::spline_point;
@@ -174,13 +176,16 @@ fn arc(path: &PathCurve, a: f64, b: f64) -> f64 {
 }
 
 impl PathSweep {
-    /// The stations, 64 Gauss pieces to each span, and the frame carried through them in order.
+    /// The stations, 64 Gauss pieces to each span, or more where the profile turns through more
+    /// than an eighth of a turn in a piece, and the frame carried through them in order.
     pub fn new(path: &PathCurve, profile: &Profile, twist: f64) -> PathSweep {
         let breaks = path.breaks();
         let mut raw: Vec<(f64, f64, f64)> = Vec::new();
         let mut s0 = 0.0;
+        // Five Gauss points integrate the turning profile's moments well over an eighth of a
+        // turn, and badly over several turns.
+        let pieces = 64.max((twist.abs() / FRAC_PI_4).ceil() as usize);
         for w in breaks.windows(2) {
-            let pieces = 64;
             for k in 0..pieces {
                 let a = w[0] + (w[1] - w[0]) * k as f64 / pieces as f64;
                 let b = w[0] + (w[1] - w[0]) * (k + 1) as f64 / pieces as f64;
@@ -255,12 +260,16 @@ impl PathSweep {
     /// The side, and the two end caps.
     pub fn area(&self) -> f64 {
         let dphi = self.twist / self.length;
+        // Twisted hard, the side's stretch turns sharply where the profile's boundary runs
+        // straight out from the path, over a stretch about 1/(dphi·reach) long: the pieces are
+        // cut that fine.
+        let finer = (2.0 * dphi.abs() * self.reach).ceil().max(1.0) as usize;
         let side: f64 = self
             .stations
             .iter()
             .map(|st| {
                 st.ds
-                    * self.profile.boundary_integral(|b, d| {
+                    * self.profile.boundary_integral_by(finer, |b, d| {
                         let a = 1.0 - st.k[0] * b[0] - st.k[1] * b[1];
                         let bb = b[0] * d[0] + b[1] * d[1];
                         (a * a * (d[0] * d[0] + d[1] * d[1]) + dphi * dphi * bb * bb).sqrt()
