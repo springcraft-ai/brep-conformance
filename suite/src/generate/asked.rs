@@ -52,7 +52,7 @@ fn sectioned(
 }
 
 /// A plane lying in a face cuts the part of the plane the solid holds: a 10 × 20 × 30 box at its
-/// bottom or top, the 20 × 20 rectangle of 60 round; a step, 20 × 20 × 5 under 10 × 20 × 5, at the
+/// bottom or top, the 10 × 20 rectangle of 60 round; a step, 20 × 20 × 5 under 10 × 20 × 5, at the
 /// ledge, the whole 20 × 20 outline and not the ledge alone or the upper block's section; a
 /// cylinder of radius 5 and height 10 through its axis, the rectangle 2r × h.
 pub(super) fn section_in_face(r: &mut Rng) -> Drawn {

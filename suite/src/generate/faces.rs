@@ -393,8 +393,10 @@ pub(super) fn thicken_bores(r: &mut Rng) -> FeatureDraw {
 /// Faces deleted so that the surfaces round them run on over a whole turn or past the deleted
 /// face's edges, each giving back the primitive they were cut from: a ball of radius 5 cut flat at
 /// z = 3, a spheroid (oblate, prolate or round) halved at its equator, a shaft of radius 5 with
-/// flats at |x| = 4, an elliptic cylinder 5 × 3 cut flat at x = 4, and a 4 × 3 × 2 block with a
-/// nick 1 wide and 1 deep across one side.
+/// flats at |x| = 4, an elliptic cylinder 5 × 3 cut flat at x = 4, a 4 × 3 × 2 block with a
+/// nick 1 wide and 1 deep across one side, and a box 8 × 6 under the sloping top z = 1.8 − 0.2x
+/// with its high top edge chamfered 0.5, restored to `6·∫₀⁸(1.8 − 0.2x) dx = 48` whatever the
+/// chamfer.
 pub(super) fn delete_closing(r: &mut Rng) -> FeatureDraw {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
@@ -406,7 +408,7 @@ pub(super) fn delete_closing(r: &mut Rng) -> FeatureDraw {
         profile: Profile { loops: vec![lp] },
         angle: TAU,
     };
-    let (base, points, want) = match pick(r, 5) {
+    let (base, points, want) = match pick(r, 6) {
         0 => {
             let rho = (25.0f64 - 9.0).sqrt();
             let start = -FRAC_PI_2;
@@ -488,7 +490,7 @@ pub(super) fn delete_closing(r: &mut Rng) -> FeatureDraw {
             let want = prism(f, whole, 6.0);
             (base, vec![at(&f, [4.0, 0.5, 3.0])], want)
         }
-        _ => {
+        4 => {
             let pts = [
                 [0.0, 0.0],
                 [4.0, 0.0],
@@ -511,6 +513,41 @@ pub(super) fn delete_closing(r: &mut Rng) -> FeatureDraw {
                 at(&f, [1.5, 2.5, 1.0]),
             ];
             (base, points, frame_box(&f, [0.0; 3], [4.0, 3.0, 2.0]))
+        }
+        _ => {
+            // The section across y, in x and up, extruded 6 along −y from y = 6.
+            let across = within(
+                &f,
+                Frame {
+                    origin: [0.0, 6.0, 0.0],
+                    x: [1.0, 0.0, 0.0],
+                    y: [0.0, 0.0, 1.0],
+                    z: [0.0, -1.0, 0.0],
+                },
+            );
+            let leg = 0.5;
+            let run = leg / 1.04f64.sqrt();
+            let pts = [
+                [0.0, 0.0],
+                [8.0, 0.0],
+                [8.0, 0.2],
+                [run, 1.8 - 0.2 * run],
+                [0.0, 1.8 - leg],
+            ];
+            let n = pts.len();
+            let base = prism(
+                across,
+                (0..n).map(|i| line(pts[i], pts[(i + 1) % n])).collect(),
+                6.0,
+            );
+            let sharp = [[0.0, 0.0], [8.0, 0.0], [8.0, 0.2], [0.0, 1.8]];
+            let want = prism(
+                across,
+                (0..4).map(|i| line(sharp[i], sharp[(i + 1) % 4])).collect(),
+                6.0,
+            );
+            let mid = [0.5 * run, 0.5 * (1.8 - 0.2 * run + 1.8 - leg)];
+            (base, vec![at(&f, [mid[0], 3.0, mid[1]])], want)
         }
     };
     let exact = Exact {
@@ -571,14 +608,20 @@ pub(super) fn shrink_chamfered_box(r: &mut Rng) -> FeatureDraw {
 
 /// Faces moved until a face or a gap closes: two holes of radius 3 10 apart in a 40 × 30 × 8 plate
 /// widened to radius 6, so they merge, `8·(1200 − 72(π − α) − 10√11)` with `α = acos(5/6)`; a ball
-/// of radius 5 cut flat at z = 4.5 whose skin moves in by 1, so the flat goes and a ball of radius
-/// 4 is left; and a 40 × 30 × 10 block's top and the round of radius 3 on one of its top edges
-/// moved 6 up, `40·30·16 − (1 − π/4)·9·40`.
+/// of radius 5 cut flat at z = 4.5 whose spherical face alone moves in by 1, so it no longer
+/// reaches the flat, which goes, and a ball of radius 4 is left; a 40 × 30 × 10 block's top and
+/// the round of radius 3 on one of its top edges moved 6 up, `40·30·16 − (1 − π/4)·9·40`; and
+/// every face of a turned or extruded part moved, closing a round or a face, in
+/// [`every_face_moved`].
 pub(super) fn faces_past_closing(r: &mut Rng) -> FeatureDraw {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let variant = Some("modify/offset-faces-past-a-closing");
-    match pick(r, 3) {
+    let k = pick(r, 10);
+    if k >= 3 {
+        return every_face_moved(f, k - 3);
+    }
+    match k {
         0 => {
             let (w, d, h) = (40.0, 30.0, 8.0);
             let rect = vec![
@@ -719,9 +762,220 @@ pub(super) fn faces_past_closing(r: &mut Rng) -> FeatureDraw {
     }
 }
 
+/// Every face of a part moved by d, until a round or a face closes:
+///
+/// 0. A plate of radius 8, 4 thick, under a coaxial post of radius 3 standing 8 above it, a round
+///    of radius 2 at the post's foot; +3: the concave round drops out, `π(11²·10 + 6²·8)`.
+/// 1. and 2. A puck of radius 6, 10 thick, both rims rounded 2; −2 and −3: the rounds close and the
+///    puck is sharp, `π·4²·6` and `π·3²·4`.
+/// 3. A cylinder of radius 3 from z = 1 under a dome on the sphere of radius 4 about (0, 0, 9); +1:
+///    the side, now of radius 4, runs on to meet the sphere of radius 5 at z = 12, a cylinder
+///    under a cap 2 high, `16π·12 + π·2²·13/3 = 192π + 52π/3`.
+/// 4. The ring turned from (1, 0), (6, 0), (2.25, 5), (1, 5); −1: its top, moved down to z = 4,
+///    lies above where the bore and the cone now meet, at (2, 11/3), so it goes and the triangle
+///    (2, 1), (4, 1), (2, 11/3) is left, `2π·(8/3)·(8/3) = 2π·64/9` by Pappus.
+/// 5. A plate 9 × 7, 5 thick, its upright corners rounded 1; −1: the rounds close, `7·5·3 = 105`.
+/// 6. A ball of radius 5 cut flat at z = 4.5; −1: the ball of radius 4 still reaches the flat, now
+///    at z = 3.5 and of radius √3.75, `256π/3 − 23π/24`.
+///
+/// The draft gives the figures, not the parts; the parts here are readings that give them.
+fn every_face_moved(f: Frame, k: usize) -> FeatureDraw {
+    let variant = Some("modify/offset-faces-past-a-closing");
+    let revolve = |lp: Vec<Seg>| Primitive::Revolve {
+        frame: f,
+        profile: Profile { loops: vec![lp] },
+        angle: TAU,
+    };
+    let polyline = |pts: &[[f64; 2]]| -> Vec<Seg> {
+        let n = pts.len();
+        (0..n).map(|i| line(pts[i], pts[(i + 1) % n])).collect()
+    };
+    let on = |rho: f64, z: f64| at(&f, [rho, 0.0, z]);
+    let s2 = std::f64::consts::FRAC_1_SQRT_2;
+    let (base, points, d, want): (Primitive, Vec<Vec3>, f64, Primitive) = match k {
+        0 => {
+            let base = revolve(vec![
+                line([0.0, 0.0], [8.0, 0.0]),
+                line([8.0, 0.0], [8.0, 4.0]),
+                line([8.0, 4.0], [5.0, 4.0]),
+                Seg::Arc {
+                    center: [5.0, 6.0],
+                    radius: 2.0,
+                    start: -FRAC_PI_2,
+                    sweep: -FRAC_PI_2,
+                },
+                line([3.0, 6.0], [3.0, 12.0]),
+                line([3.0, 12.0], [0.0, 12.0]),
+                line([0.0, 12.0], [0.0, 0.0]),
+            ]);
+            let points = vec![
+                on(4.0, 0.0),
+                on(8.0, 2.0),
+                on(6.5, 4.0),
+                on(5.0 - 2.0 * s2, 6.0 - 2.0 * s2),
+                on(3.0, 9.0),
+                on(1.5, 12.0),
+            ];
+            let want = revolve(polyline(&[
+                [0.0, -3.0],
+                [11.0, -3.0],
+                [11.0, 7.0],
+                [6.0, 7.0],
+                [6.0, 15.0],
+                [0.0, 15.0],
+            ]));
+            (base, points, 3.0, want)
+        }
+        1 | 2 => {
+            let d = if k == 1 { 2.0 } else { 3.0 };
+            let base = revolve(vec![
+                line([0.0, 0.0], [4.0, 0.0]),
+                Seg::Arc {
+                    center: [4.0, 2.0],
+                    radius: 2.0,
+                    start: -FRAC_PI_2,
+                    sweep: FRAC_PI_2,
+                },
+                line([6.0, 2.0], [6.0, 8.0]),
+                Seg::Arc {
+                    center: [4.0, 8.0],
+                    radius: 2.0,
+                    start: 0.0,
+                    sweep: FRAC_PI_2,
+                },
+                line([4.0, 10.0], [0.0, 10.0]),
+                line([0.0, 10.0], [0.0, 0.0]),
+            ]);
+            let points = vec![
+                on(2.0, 0.0),
+                on(4.0 + 2.0 * s2, 2.0 - 2.0 * s2),
+                on(6.0, 5.0),
+                on(4.0 + 2.0 * s2, 8.0 + 2.0 * s2),
+                on(2.0, 10.0),
+            ];
+            let want = Primitive::Cylinder {
+                frame: shifted(&f, [0.0, 0.0, d]),
+                radius: 6.0 - d,
+                height: 10.0 - 2.0 * d,
+            };
+            (base, points, -d, want)
+        }
+        3 => {
+            let meet = 9.0 + 7f64.sqrt();
+            let from = 7f64.sqrt().patan2(3.0);
+            let base = revolve(vec![
+                line([0.0, 1.0], [3.0, 1.0]),
+                line([3.0, 1.0], [3.0, meet]),
+                Seg::Arc {
+                    center: [0.0, 9.0],
+                    radius: 4.0,
+                    start: from,
+                    sweep: FRAC_PI_2 - from,
+                },
+                line([0.0, 13.0], [0.0, 1.0]),
+            ]);
+            let mid = 0.5 * (from + FRAC_PI_2);
+            let (sm, cm) = mid.psin_cos();
+            let points = vec![on(1.5, 1.0), on(3.0, 5.0), on(4.0 * cm, 9.0 + 4.0 * sm)];
+            let to = 3f64.patan2(4.0);
+            let want = revolve(vec![
+                line([0.0, 0.0], [4.0, 0.0]),
+                line([4.0, 0.0], [4.0, 12.0]),
+                Seg::Arc {
+                    center: [0.0, 9.0],
+                    radius: 5.0,
+                    start: to,
+                    sweep: FRAC_PI_2 - to,
+                },
+                line([0.0, 14.0], [0.0, 0.0]),
+            ]);
+            (base, points, 1.0, want)
+        }
+        4 => {
+            let base = revolve(polyline(&[[1.0, 0.0], [6.0, 0.0], [2.25, 5.0], [1.0, 5.0]]));
+            let points = vec![on(3.0, 0.0), on(4.125, 2.5), on(1.6, 5.0), on(1.0, 2.5)];
+            let want = revolve(polyline(&[[2.0, 1.0], [4.0, 1.0], [2.0, 11.0 / 3.0]]));
+            (base, points, -1.0, want)
+        }
+        6 => {
+            let cut = |radius: f64, z: f64| {
+                let rho = (radius * radius - z * z).sqrt();
+                let start = -FRAC_PI_2;
+                revolve(vec![
+                    Seg::Arc {
+                        center: [0.0, 0.0],
+                        radius,
+                        start,
+                        sweep: z.patan2(rho) - start,
+                    },
+                    line([rho, z], [0.0, z]),
+                    line([0.0, z], [0.0, -radius]),
+                ])
+            };
+            let points = vec![on(5.0, 0.0), on(1.0, 4.5)];
+            (cut(5.0, 4.5), points, -1.0, cut(4.0, 3.5))
+        }
+        _ => {
+            let c = [[0.0, 0.0], [9.0, 0.0], [9.0, 7.0], [0.0, 7.0]];
+            let base = prism(f, rounded(&c, &[1.0; 4]), 5.0);
+            let q = 1.0 - s2;
+            let points = vec![
+                at(&f, [4.5, 3.5, 0.0]),
+                at(&f, [4.5, 3.5, 5.0]),
+                at(&f, [4.5, 0.0, 2.5]),
+                at(&f, [9.0, 3.5, 2.5]),
+                at(&f, [4.5, 7.0, 2.5]),
+                at(&f, [0.0, 3.5, 2.5]),
+                at(&f, [q, q, 2.5]),
+                at(&f, [9.0 - q, q, 2.5]),
+                at(&f, [9.0 - q, 7.0 - q, 2.5]),
+                at(&f, [q, 7.0 - q, 2.5]),
+            ];
+            (base, points, -1.0, frame_box(&f, [1.0; 3], [8.0, 6.0, 4.0]))
+        }
+    };
+    let exact = Exact {
+        variant,
+        ..Default::default()
+    };
+    (base, act(Act::OffsetFaces, points, d), want.into(), exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_face_moved_gives_the_drafts_figures() {
+        let f = Frame::at([0.0; 3]);
+        let want = [
+            PI * (121.0 * 10.0 + 36.0 * 8.0),
+            PI * 16.0 * 6.0,
+            PI * 9.0 * 4.0,
+            192.0 * PI + 52.0 * PI / 3.0,
+            TAU * 64.0 / 9.0,
+            105.0,
+            256.0 * PI / 3.0 - 23.0 * PI / 24.0,
+        ];
+        for (k, w) in want.iter().enumerate() {
+            let (base, feature, b, _) = every_face_moved(f, k);
+            let Shape::Prim(p) = b else { unreachable!() };
+            assert!((p.volume() - w).abs() < 1e-9 * w, "{k}: {} {w}", p.volume());
+            // Each point is on the base's boundary: points a hair from it on each axis fall
+            // both in and out.
+            let base: Shape = base.into();
+            for q in &feature.points {
+                let near: Vec<bool> = (0..6)
+                    .map(|j| {
+                        let mut p = *q;
+                        p[j / 2] += if j % 2 == 0 { 1e-6 } else { -1e-6 };
+                        crate::oracle::contains(&base, p)
+                    })
+                    .collect();
+                assert!(near.contains(&true) && near.contains(&false), "{k}: {q:?}");
+            }
+        }
+    }
 
     #[test]
     fn an_elliptic_arc_passes_through_the_ellipse() {

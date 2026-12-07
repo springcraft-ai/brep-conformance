@@ -1489,8 +1489,8 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "delete-closing",
-        version: 1,
-        count: 15,
+        version: 2,
+        count: 18,
         draw: faces::delete_closing,
     },
     FeatureFamily {
@@ -1501,8 +1501,8 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "faces-past-closing",
-        version: 1,
-        count: 9,
+        version: 2,
+        count: 20,
         draw: faces::faces_past_closing,
     },
 ];
@@ -8409,13 +8409,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "85860bf9d80c103a" {
+        if got != "85fc6bf9945398da" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "85860bf9d80c103a");
+        assert_eq!(got, "85fc6bf9945398da");
     }
 
     #[test]
