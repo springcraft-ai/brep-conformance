@@ -350,13 +350,22 @@ impl Spine {
 
     /// Each place along the spine where the plane square to it passes through `p`: the point
     /// there, the spine's direction and the two sides, with the sides made square to it again.
-    fn feet(&self, p: Vec3) -> Vec<(Vec3, Vec3, [Vec3; 2])> {
+    fn feet(&self, p: Vec3, within: f64) -> Vec<(Vec3, Vec3, [Vec3; 2])> {
         let g = |i: usize, u: f64| {
             let (q, d, _) = self.at(i, u);
             dot(sub(p, q), d)
         };
+        let n = self.points.len();
         let mut out = Vec::new();
         for i in 0..self.pieces() {
+            // The piece strays from its nearer end by no more than its larger tangent, as in
+            // `Sweep::bounds`: farther than `within` past that, it has no foot near enough.
+            let j = (i + 1) % n;
+            let stray = norm(self.tangents[i]).max(norm(self.tangents[j]));
+            let near = norm(sub(p, self.points[i])).min(norm(sub(p, self.points[j])));
+            if near > within + stray {
+                continue;
+            }
             let (a, b) = (g(i, 0.0), g(i, 1.0));
             // A foot at a sample is found once, in the piece that starts there.
             if (a == 0.0 || ((a > 0.0) != (b > 0.0) && b != 0.0))
@@ -416,30 +425,32 @@ pub struct Sweep {
 impl Sweep {
     /// Whether the region this blend sweeps holds `p`.
     pub fn holds(&self, p: Vec3) -> bool {
-        self.spine.feet(p).into_iter().any(|(q, _, [x, y])| {
-            let d = sub(p, q);
-            match self.section {
-                Section::Round { radius, reach } => {
-                    let r = norm(d);
-                    let (a, b) = coords(d, x, y);
-                    r > radius && r <= reach && a >= 0.0 && b >= 0.0
+        self.spine
+            .feet(p, self.reach())
+            .into_iter()
+            .any(|(q, _, [x, y])| {
+                let d = sub(p, q);
+                match self.section {
+                    Section::Round { radius, reach } => {
+                        let r = norm(d);
+                        let (a, b) = coords(d, x, y);
+                        r > radius && r <= reach && a >= 0.0 && b >= 0.0
+                    }
+                    Section::Ruled => {
+                        let (a, b) = coords(d, x, y);
+                        a >= 0.0 && b >= 0.0 && a + b <= 1.0
+                    }
+                    Section::Chord { reach } => {
+                        let (a, b) = coords(d, x, y);
+                        a + b <= 1.0 && norm(d) <= reach
+                    }
                 }
-                Section::Ruled => {
-                    let (a, b) = coords(d, x, y);
-                    a >= 0.0 && b >= 0.0 && a + b <= 1.0
-                }
-                Section::Chord { reach } => {
-                    let (a, b) = coords(d, x, y);
-                    a + b <= 1.0 && norm(d) <= reach
-                }
-            }
-        })
+            })
     }
 
-    /// A box round the region: the spine's samples, grown by the section's farthest reach and by
-    /// what the interpolant may stray between them.
-    fn bounds(&self) -> Bounds {
-        let reach = match self.section {
+    /// The farthest the region reaches from its spine.
+    fn reach(&self) -> f64 {
+        match self.section {
             Section::Round { reach, .. } | Section::Chord { reach } => reach,
             Section::Ruled => self
                 .spine
@@ -448,7 +459,13 @@ impl Sweep {
                 .flatten()
                 .map(|&v| norm(v))
                 .fold(0.0, f64::max),
-        };
+        }
+    }
+
+    /// A box round the region: the spine's samples, grown by the section's farthest reach and by
+    /// what the interpolant may stray between them.
+    fn bounds(&self) -> Bounds {
+        let reach = self.reach();
         let stray = self
             .spine
             .tangents
