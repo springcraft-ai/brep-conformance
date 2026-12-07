@@ -1058,6 +1058,22 @@ fn act<K: Kernel>(k: &mut K, s: &K::Solid, f: &Feature) -> Result<K::Solid, Refu
     }
 }
 
+/// A box round the solid a case must give: its `truth` where it has one, else `b`.
+fn want_bounds(c: &Case) -> Option<oracle::Bounds> {
+    match &c.exact.truth {
+        Some(t) => t.bounds(),
+        None => oracle::bounds(&c.b),
+    }
+}
+
+/// Whether the solid a case must give holds `p`: by its `truth` where it has one, else by `b`.
+fn want_holds(c: &Case, p: Vec3) -> bool {
+    match &c.exact.truth {
+        Some(t) => t.contains(p),
+        None => oracle::contains(&c.b, p),
+    }
+}
+
 fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Feature) -> Value {
     if let Some(sound) = &c.exact.sound {
         return run_sound(k, c, f, sound);
@@ -1178,11 +1194,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     };
     let area = base.area() + want_area;
     let vb = volume_bound(area, base.volume() + want_volume);
-    let want_bounds = match &c.exact.truth {
-        Some(t) => t.bounds(),
-        None => oracle::bounds(&c.b),
-    };
-    let bx = oracle::bounds(&c.a).zip(want_bounds);
+    let bx = oracle::bounds(&c.a).zip(want_bounds(c));
     let reach = bx
         .map(|(x, y)| {
             [x.0, x.1, y.0, y.1]
@@ -1214,10 +1226,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             let lo = [0, 1, 2].map(|i| x.0[i].min(y.0[i]));
             let hi = [0, 1, 2].map(|i| x.1[i].max(y.1[i]));
             let pts = oracle::samples((lo, hi), SAMPLES);
-            let truth: Vec<bool> = match &c.exact.truth {
-                Some(t) => pts.iter().map(|&p| t.contains(p)).collect(),
-                None => pts.iter().map(|&p| oracle::contains(&c.b, p)).collect(),
-            };
+            let truth: Vec<bool> = pts.iter().map(|&p| want_holds(c, p)).collect();
             let blended = attempt(|| act(k, &a, f)).ok();
             match blended.and_then(|s| placed(k, &s, &pts)) {
                 Some(Ok(gotten)) => {
@@ -2177,14 +2186,14 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         }
         checks.push(record("B14", ok, detail));
     }
-    if let Some(bx) = oracle::bounds(&c.b) {
+    if let Some(bx) = want_bounds(c) {
         let pts = oracle::samples(bx, SAMPLES);
         match placed(k, &s, &pts) {
             Some(Ok(placed)) => {
                 let off = pts
                     .iter()
                     .zip(&placed)
-                    .filter(|(q, g)| oracle::contains(&c.b, **q) != **g)
+                    .filter(|(q, g)| want_holds(c, **q) != **g)
                     .count();
                 checks.push(record(
                     "B15",
@@ -4742,8 +4751,8 @@ mod tests {
                 }
             }
             // A feature's stated result volume, against the sample of the shape it names.
-            if let (Some(want), Some(bx)) = (c.exact.result_volume, oracle::bounds(&c.b)) {
-                let (est, allow, _, _) = sampled_n(bx, 4096, |q| oracle::contains(&c.b, q));
+            if let (Some(want), Some(bx)) = (c.exact.result_volume, want_bounds(&c)) {
+                let (est, allow, _, _) = sampled_n(bx, 4096, |q| want_holds(&c, q));
                 if (est - want).abs() > allow + 1e-9 * want {
                     bad.push(format!("{} result: {want} against {est} ± {allow}", c.id));
                 }
