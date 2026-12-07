@@ -11,7 +11,7 @@
 
 use super::rolling::blend;
 use super::*;
-use crate::swept::{self, Section, Spine, Sweep, Truth, brent, integrate, newton};
+use crate::swept::{self, Section, Spine, Sweep, Truth, brent, integrate, integrate2, newton};
 use std::f64::consts::SQRT_2;
 
 type P2 = [f64; 2];
@@ -2145,6 +2145,510 @@ pub(super) fn ends_on_a_curved_spline_face(r: &mut Rng) -> Drawn {
     (base, want, exact)
 }
 
+// ---------------------------------------------------------------------------------------------
+// fillets/curved-slab-top-with-boss-and-hole
+
+/// A piece of a plane section's boundary: `λ ↦ (point, derivative)` for λ over [0, 1].
+type Piece<'a> = Box<dyn Fn(f64) -> (Vec3, Vec3) + 'a>;
+
+/// The area and the first moment about `pole` of the plane region whose boundary runs through
+/// `pieces` in turn, in the plane square to `t`: the fan of triangles from the pole, `A = ½∮ (p ×
+/// p′)·t` and `M = ⅓∮ p (p × p′)·t` with `p` measured from the pole (Green's theorem). Turned to a
+/// positive area whichever way round the pieces run. Eight-point Gauss–Legendre on `panels`
+/// panels along each piece.
+fn green(pole: Vec3, t: Vec3, pieces: &[Piece], panels: usize) -> (f64, Vec3) {
+    let mut sum = [0.0; 4];
+    for piece in pieces {
+        let part = gauss4(
+            &|l| {
+                let (q, d) = piece(l);
+                let p = sub3(q, pole);
+                let w = dot3(cross3(p, d), t);
+                [0.5 * w, p[0] * w / 3.0, p[1] * w / 3.0, p[2] * w / 3.0]
+            },
+            0.0,
+            1.0,
+            panels,
+        );
+        for k in 0..4 {
+            sum[k] += part[k];
+        }
+    }
+    let s = sum[0].signum();
+    (s * sum[0], [s * sum[1], s * sum[2], s * sum[3]])
+}
+
+/// The trace of the face `face` (a function negative on one side of it and its gradient) in the
+/// plane square to `t`, from `from` to `to`, both on the face and in that plane: over the chord
+/// between them, the point a distance μ across it, square to it in the plane, where the face
+/// is, by Brent's method; its derivative from `F(chord + μ·across) = 0`, `μ′ = −∇F·(to −
+/// from) / ∇F·across`. The trace must cross each line across the chord once within half the
+/// chord's length.
+fn trace<'a>(
+    face: &'a (dyn Fn(Vec3) -> (f64, Vec3) + 'a),
+    from: Vec3,
+    to: Vec3,
+    t: Vec3,
+) -> Piece<'a> {
+    let chord = sub3(to, from);
+    let across = unit3(cross3(t, chord));
+    let w = 0.5 * dot3(chord, chord).sqrt();
+    Box::new(move |l: f64| {
+        let base = add3(from, mul3(chord, l));
+        let at = |mu: f64| face(add3(base, mul3(across, mu))).0;
+        let mu = brent(at, -w, w, 1e-15).expect("the face crosses the line across the chord");
+        let p = add3(base, mul3(across, mu));
+        let g = face(p).1;
+        let dmu = -dot3(g, chord) / dot3(g, across);
+        (p, add3(chord, mul3(across, dmu)))
+    })
+}
+
+/// The straight piece from `a` to `b`.
+fn segment<'a>(a: Vec3, b: Vec3) -> Piece<'a> {
+    Box::new(move |l: f64| (add3(a, mul3(sub3(b, a), l)), sub3(b, a)))
+}
+
+/// The arc of the circle about `c` through `a` and `b`, both `r` from it, the short way.
+fn arc<'a>(c: Vec3, r: f64, a: Vec3, b: Vec3) -> Piece<'a> {
+    let u = unit3(sub3(a, c));
+    let q = sub3(b, c);
+    let v = unit3(sub3(q, mul3(u, dot3(q, u))));
+    let angle = dot3(q, v).patan2(dot3(q, u));
+    Box::new(move |l: f64| {
+        let (s, co) = (angle * l).psin_cos();
+        (
+            add3(c, mul3(add3(mul3(u, co), mul3(v, s)), r)),
+            mul3(add3(mul3(u, -s), mul3(v, co)), r * angle),
+        )
+    })
+}
+
+/// The radius of the boss and the hole.
+const RIM: f64 = 3.0;
+
+/// The slab of `curved-slab-top-with-boss-and-hole`: a single bicubic span whose first two
+/// columns of heights along x are equal, and its last two, so the top is level along x at the
+/// side faces, and curves both ways between.
+const LEVEL_ENDS: [[f64; 4]; 4] = [
+    [5.0, 6.5, 7.0, 6.5],
+    [5.0, 6.5, 7.0, 6.5],
+    [6.0, 7.5, 7.0, 6.0],
+    [6.0, 7.5, 7.0, 6.0],
+];
+
+fn level_ends_slab() -> KnotSlab {
+    KnotSlab {
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        heights: LEVEL_ENDS.to_vec(),
+    }
+}
+
+/// An upright cylinder of radius [`RIM`] about `axis` meeting the slab's top: a boss standing
+/// through it from z = 1 to 12 (its foot a concave edge), or a hole through the slab (its rim a
+/// convex one).
+#[derive(Clone, Copy, Debug)]
+struct Rim {
+    axis: P2,
+    boss: bool,
+}
+
+/// The boss's axis and the hole's.
+const BOSS_AT: P2 = [5.5, 13.0];
+const HOLE_AT: P2 = [14.5, 9.0];
+
+/// The round's ball at one place round a rim: its centre and that curve's first two
+/// derivatives, its contacts with the cylinder and the top.
+#[derive(Clone, Copy, Debug)]
+struct RimBall {
+    centre: [Vec3; 3],
+    on_cylinder: Vec3,
+    on_top: Vec3,
+}
+
+impl Rim {
+    /// +1 where the ball rolls above the top (the boss's foot, outside the solid), −1 below it
+    /// (the hole's rim, inside).
+    fn sigma(&self) -> f64 {
+        if self.boss { 1.0 } else { -1.0 }
+    }
+
+    fn primitive(&self) -> Primitive {
+        let (z0, z1) = if self.boss { (1.0, 12.0) } else { (-1.0, 10.0) };
+        rod(
+            [self.axis[0], self.axis[1], z0],
+            [self.axis[0], self.axis[1], z1],
+            RIM,
+        )
+    }
+
+    /// The cylinder as a face: the distance from its axis less its radius, and its gradient.
+    fn cylinder(&self, p: Vec3) -> (f64, Vec3) {
+        let (dx, dy) = (p[0] - self.axis[0], p[1] - self.axis[1]);
+        let l = dx.hypot(dy);
+        (l - RIM, [dx / l, dy / l, 0.0])
+    }
+
+    /// The edge's point at azimuth `phi` and its first two derivatives in `phi`.
+    fn edge(&self, slab: &KnotSlab, phi: f64) -> [Vec3; 3] {
+        let (s, c) = phi.psin_cos();
+        let (x, y) = (self.axis[0] + RIM * c, self.axis[1] + RIM * s);
+        let f = slab.top(x, y);
+        let (dx, dy) = (-RIM * s, RIM * c);
+        [
+            [x, y, f[0]],
+            [dx, dy, f[1] * dx + f[2] * dy],
+            [
+                -RIM * c,
+                -RIM * s,
+                f[3] * dx * dx + 2.0 * f[4] * dx * dy + f[5] * dy * dy
+                    - f[1] * RIM * c
+                    - f[2] * RIM * s,
+            ],
+        ]
+    }
+
+    /// The ball of radius `r` whose centre lies at azimuth `psi`, `RIM + r` from the axis, and `r`
+    /// from the top along its normal, above it or below as [`Rim::sigma`] says: the top's contact
+    /// `(x, y)` by Newton's method. The centre's derivatives in closed form: its plan is a circle,
+    /// and its height's derivative is `f_x x_c′ + f_y y_c′`, since the curve runs square to the
+    /// top's normal at the contact; the contact's own derivative, which the second derivative
+    /// needs, from differentiating `(x, y) + σr g(x, y) = centre's plan` with `g` the normal's
+    /// plan, `−(f_x, f_y)/√(1 + f_x² + f_y²)`.
+    fn ball(&self, slab: &KnotSlab, r: f64, psi: f64) -> RimBall {
+        let sg = self.sigma();
+        let rho = RIM + r;
+        let (s, c) = psi.psin_cos();
+        let plan = [self.axis[0] + rho * c, self.axis[1] + rho * s];
+        let d1 = [-rho * s, rho * c];
+        let d2 = [-rho * c, -rho * s];
+        let offset = |w: [f64; 2]| {
+            let f = slab.top(w[0], w[1]);
+            let n = (1.0 + f[1] * f[1] + f[2] * f[2]).sqrt();
+            [
+                w[0] - sg * r * f[1] / n - plan[0],
+                w[1] - sg * r * f[2] / n - plan[1],
+            ]
+        };
+        let [x, y] = newton(offset, plan, 1e-13).expect("the ball touches the top");
+        let f = slab.top(x, y);
+        let n = (1.0 + f[1] * f[1] + f[2] * f[2]).sqrt();
+        let lean = (f[1] * f[3] + f[2] * f[4], f[1] * f[4] + f[2] * f[5]);
+        // ∂g/∂x and ∂g/∂y.
+        let gx = [
+            -f[3] / n + f[1] * lean.0 / n.powi(3),
+            -f[4] / n + f[2] * lean.0 / n.powi(3),
+        ];
+        let gy = [
+            -f[4] / n + f[1] * lean.1 / n.powi(3),
+            -f[5] / n + f[2] * lean.1 / n.powi(3),
+        ];
+        let j = [
+            [1.0 + sg * r * gx[0], sg * r * gy[0]],
+            [sg * r * gx[1], 1.0 + sg * r * gy[1]],
+        ];
+        let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+        let xp = (j[1][1] * d1[0] - j[0][1] * d1[1]) / det;
+        let yp = (j[0][0] * d1[1] - j[1][0] * d1[0]) / det;
+        let z = f[0] + sg * r / n;
+        let zp = f[1] * d1[0] + f[2] * d1[1];
+        let zpp = (f[3] * xp + f[4] * yp) * d1[0]
+            + (f[4] * xp + f[5] * yp) * d1[1]
+            + f[1] * d2[0]
+            + f[2] * d2[1];
+        RimBall {
+            centre: [
+                [plan[0], plan[1], z],
+                [d1[0], d1[1], zp],
+                [d2[0], d2[1], zpp],
+            ],
+            on_cylinder: [self.axis[0] + RIM * c, self.axis[1] + RIM * s, z],
+            on_top: [x, y, f[0]],
+        }
+    }
+
+    /// The edge's azimuth where it crosses the plane through `c` square to `t`, near `psi`.
+    fn edge_in_plane(&self, slab: &KnotSlab, c: Vec3, t: Vec3, psi: f64) -> f64 {
+        brent(
+            |phi| dot3(sub3(self.edge(slab, phi)[0], c), t),
+            psi - 0.5,
+            psi + 0.5,
+            1e-15,
+        )
+        .expect("the section plane meets the edge")
+    }
+
+    /// The chamfer's contacts at the edge's point at azimuth `phi`, `d[0]` along the cylinder
+    /// (up the boss, down the hole) and `d[1]` along the top, each straight from the edge in the
+    /// plane square to it, by Newton's method. `(edge, on the cylinder, on the top)`.
+    fn chamfer_contacts(&self, slab: &KnotSlab, phi: f64, d: [f64; 2]) -> (Vec3, Vec3, Vec3) {
+        let [e, t, _] = self.edge(slab, phi);
+        let on_cylinder = |w: [f64; 2]| {
+            let (s, c) = w[0].psin_cos();
+            [self.axis[0] + RIM * c, self.axis[1] + RIM * s, w[1]]
+        };
+        let p = newton(
+            |w| {
+                let v = sub3(on_cylinder(w), e);
+                [dot3(v, t), dot3(v, v).sqrt() - d[0]]
+            },
+            [phi, e[2] + self.sigma() * d[0]],
+            1e-13,
+        )
+        .expect("the chamfer's cylinder contact is found");
+        let on_top = |w: [f64; 2]| [w[0], w[1], slab.top(w[0], w[1])[0]];
+        let (s, c) = phi.psin_cos();
+        let q = newton(
+            |w| {
+                let v = sub3(on_top(w), e);
+                [dot3(v, t), dot3(v, v).sqrt() - d[1]]
+            },
+            [e[0] + d[1] * c, e[1] + d[1] * s],
+            1e-13,
+        )
+        .expect("the chamfer's top contact is found");
+        (e, on_cylinder(p), on_top(q))
+    }
+
+    /// The section `cut` takes or fills at the spine's place `at` (the ball's azimuth for a
+    /// round, the edge's for a chamfer): the spine's first two derivatives, the section's area
+    /// and its first moment about the spine, by [`green`] round its boundary: from the edge along
+    /// the cylinder's trace to its contact, across the ball or the chord to the top's, and back
+    /// along the top's trace.
+    fn section(
+        &self,
+        slab: &KnotSlab,
+        cut: Cut,
+        at: f64,
+        panels: usize,
+    ) -> (Vec3, Vec3, f64, Vec3) {
+        let cylinder = |p: Vec3| self.cylinder(p);
+        let top = |p: Vec3| {
+            let f = slab.top(p[0], p[1]);
+            (p[2] - f[0], [-f[1], -f[2], 1.0])
+        };
+        match cut {
+            Cut::Round(r) => {
+                let b = self.ball(slab, r, at);
+                let [c, d1, d2] = b.centre;
+                let t = unit3(d1);
+                let e = self.edge(slab, self.edge_in_plane(slab, c, t, at))[0];
+                let pieces = [
+                    trace(&cylinder, e, b.on_cylinder, t),
+                    arc(c, r, b.on_cylinder, b.on_top),
+                    trace(&top, b.on_top, e, t),
+                ];
+                let (area, moment) = green(c, t, &pieces, panels);
+                (d1, d2, area, moment)
+            }
+            Cut::Chamfer(dc, dt) => {
+                let [_, d1, d2] = self.edge(slab, at);
+                let t = unit3(d1);
+                let (e, p, q) = self.chamfer_contacts(slab, at, [dc, dt]);
+                let pieces = [
+                    trace(&cylinder, e, p, t),
+                    segment(p, q),
+                    trace(&top, q, e, t),
+                ];
+                let (area, moment) = green(e, t, &pieces, panels);
+                (d1, d2, area, moment)
+            }
+        }
+    }
+
+    /// The volume `cut` takes off the hole's rim or adds to the boss's foot, all the way round:
+    /// the tube formula along the spine, a closed curve, by the trapezoidal rule on `steps`
+    /// equal steps of its azimuth, which for a smooth periodic integrand converges geometrically
+    /// (P. J. Davis and P. Rabinowitz, *Methods of Numerical Integration*, 2nd ed., 1984, §2.9).
+    fn blend_volume(&self, slab: &KnotSlab, cut: Cut, steps: usize, panels: usize) -> f64 {
+        let h = TAU / steps as f64;
+        (0..steps)
+            .map(|k| {
+                let (d1, d2, area, moment) = self.section(slab, cut, h * k as f64, panels);
+                let speed = dot3(d1, d1).sqrt();
+                area * speed - dot3(moment, d2) / speed
+            })
+            .sum::<f64>()
+            * h
+    }
+
+    /// The volume between the top and the boss's top, z = 12, over the boss's disc, or under the
+    /// top over the hole's: in polar coordinates about the axis, to rounding.
+    fn plug_volume(&self, slab: &KnotSlab) -> f64 {
+        integrate2(
+            |rho, phi| {
+                let (s, c) = phi.psin_cos();
+                let f = slab.top(self.axis[0] + rho * c, self.axis[1] + rho * s)[0];
+                rho * if self.boss { 12.0 - f } else { f }
+            },
+            [0.0, RIM],
+            [0.0, TAU],
+        )
+    }
+
+    /// The blend round the rim as a sweep along its spine.
+    fn sweep(&self, slab: &KnotSlab, cut: Cut) -> Sweep {
+        let pieces = 256;
+        match cut {
+            Cut::Round(r) => {
+                let far = 1.05
+                    * (0..64)
+                        .map(|k| {
+                            let psi = TAU * k as f64 / 64.0;
+                            let c = self.ball(slab, r, psi).centre;
+                            let e = self
+                                .edge(slab, self.edge_in_plane(slab, c[0], unit3(c[1]), psi))[0];
+                            dot3(sub3(e, c[0]), sub3(e, c[0])).sqrt()
+                        })
+                        .fold(r, f64::max);
+                Sweep {
+                    spine: Spine::sample(
+                        |psi| {
+                            let b = self.ball(slab, r, psi);
+                            let c = b.centre[0];
+                            (
+                                c,
+                                b.centre[1],
+                                [unit3(sub3(b.on_cylinder, c)), unit3(sub3(b.on_top, c))],
+                            )
+                        },
+                        0.0,
+                        TAU,
+                        pieces,
+                        true,
+                    ),
+                    section: Section::Round {
+                        radius: r,
+                        reach: far,
+                    },
+                    fill: self.boss,
+                }
+            }
+            Cut::Chamfer(dc, dt) => Sweep {
+                spine: Spine::sample(
+                    |phi| {
+                        let (e, p, q) = self.chamfer_contacts(slab, phi, [dc, dt]);
+                        (e, self.edge(slab, phi)[1], [sub3(p, e), sub3(q, e)])
+                    },
+                    0.0,
+                    TAU,
+                    pieces,
+                    true,
+                ),
+                section: Section::Chord {
+                    reach: 1.05 * dc.max(dt),
+                },
+                fill: self.boss,
+            },
+        }
+    }
+}
+
+/// The case's base: the slab with the boss standing through its top and the hole through it.
+fn boss_and_hole_base(slab: &KnotSlab) -> Shape {
+    let boss = Rim {
+        axis: BOSS_AT,
+        boss: true,
+    };
+    let hole = Rim {
+        axis: HOLE_AT,
+        boss: false,
+    };
+    Shape::bool(
+        Op::Difference,
+        Shape::bool(Op::Union, slab.primitive(), boss.primitive()),
+        hole.primitive(),
+    )
+}
+
+/// A slab 20 × 20 whose top curves both ways (level along x at its side faces), a cylinder r 3
+/// standing through its top as a boss, and a hole r 3 through it. The boss's foot is a concave
+/// spline–cylinder edge, the hole's rim a convex one, and the slab's front top edge a spline–plane
+/// edge, which runs on at its ends and is cut by the side faces. One of them, or all three in one
+/// call, rounded 1 or chamfered 1; or one chamfered 1 along the named face and 0.5 along the other.
+/// Round each rim the volume is the tube formula along the ball's centre curve (or the edge, for a
+/// chamfer), a closed curve, by the trapezoidal rule; each section by Green's theorem round its
+/// boundary, the faces' traces found by root-finding. The front edge's as in
+/// `across-a-repeated-knot`. Judged by the truth.
+pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
+    let slab = level_ends_slab();
+    let rims = [
+        Rim {
+            axis: BOSS_AT,
+            boss: true,
+        },
+        Rim {
+            axis: HOLE_AT,
+            boss: false,
+        },
+    ];
+    let kind = r.next_u64() % 3;
+    // Which edges: the boss's foot (0), the hole's rim (1), the front edge (2), or all three (3,
+    // not for chamfer_two, which takes one edge).
+    let which = (r.next_u64() % if kind == 2 { 3 } else { 4 }) as usize;
+    let named_first = r.next_u64().is_multiple_of(2);
+    // The first distance runs along the cylinder or the front face, the second along the top.
+    let (cut, act) = match kind {
+        0 => (Cut::Round(1.0), Act::Fillet),
+        1 => (Cut::Chamfer(1.0, 1.0), Act::Chamfer),
+        _ if named_first => (Cut::Chamfer(1.0, 0.5), Act::ChamferTwo),
+        _ => (Cut::Chamfer(0.5, 1.0), Act::ChamferTwo),
+    };
+    let edges: Vec<usize> = if which == 3 {
+        vec![0, 1, 2]
+    } else {
+        vec![which]
+    };
+    let base = boss_and_hole_base(&slab);
+    let mut volume = slab.volume() + rims[0].plug_volume(&slab) - rims[1].plug_volume(&slab);
+    let mut sweeps = vec![];
+    let mut points = vec![];
+    for &e in &edges {
+        if e == 2 {
+            volume -= slab.blend_volume(cut, 4);
+            sweeps.extend(slab.sweeps(cut));
+            let x = r.range(2.0, 18.0);
+            points.push([x, 0.0, slab.top(x, 0.0)[0]]);
+        } else {
+            let rim = rims[e];
+            let v = rim.blend_volume(&slab, cut, 64, 2);
+            volume += if rim.boss { v } else { -v };
+            sweeps.push(rim.sweep(&slab, cut));
+            points.push(rim.edge(&slab, r.range(0.0, TAU))[0]);
+        }
+    }
+    let radii = if kind == 2 {
+        // A point on the face the first distance runs along, far from the edge: the cylinder or
+        // the front face, or else the top.
+        let x = r.range(3.0, 17.0);
+        let phi = r.range(0.0, TAU);
+        let (s, c) = phi.psin_cos();
+        let point = match (edges[0], named_first) {
+            (2, true) => [x, 0.0, 2.0],
+            (0, true) => [BOSS_AT[0] + RIM * c, BOSS_AT[1] + RIM * s, 11.0],
+            (1, true) => [HOLE_AT[0] + RIM * c, HOLE_AT[1] + RIM * s, 2.0],
+            _ => [10.0, 4.0, slab.top(10.0, 4.0)[0]],
+        };
+        points.push(point);
+        vec![0.5]
+    } else {
+        vec![]
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(act, points, 1.0, radii))]),
+        truth: Some(Truth {
+            base: base.clone(),
+            sweeps,
+            cut: vec![],
+            join: vec![],
+        }),
+        variant: Some("fillets/curved-slab-top-with-boss-and-hole"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2654,5 +3158,131 @@ mod tests {
         assert!((p[2] - slab.top(p[0], p[1])[0]).abs() < 1e-12);
         // Its top's middle is at z = 15.
         assert!((post.at(2.0, 2.0, post.length)[2] - 15.0).abs() < 1e-12);
+    }
+    #[test]
+    fn the_rims_balls_touch_the_cylinder_and_the_top() {
+        let slab = level_ends_slab();
+        for boss in [true, false] {
+            let rim = Rim {
+                axis: if boss { BOSS_AT } else { HOLE_AT },
+                boss,
+            };
+            for k in 0..7 {
+                let psi = 0.9 * k as f64;
+                let b = rim.ball(&slab, 1.0, psi);
+                let [c, d1, d2] = b.centre;
+                // One from the cylinder, outside it, and one from the top along its normal.
+                assert!((rim.cylinder(c).0 - 1.0).abs() < 1e-12);
+                let v = sub3(c, b.on_top);
+                assert!((dot3(v, v).sqrt() - 1.0).abs() < 1e-12);
+                let n = slab.normal_in(3, b.on_top[0], b.on_top[1]);
+                assert!((dot3(v, n) - rim.sigma()).abs() < 1e-12);
+                // The derivatives against central differences of the centre.
+                let h = 1e-4;
+                let (up, down) = (rim.ball(&slab, 1.0, psi + h), rim.ball(&slab, 1.0, psi - h));
+                for i in 0..3 {
+                    let fd = (up.centre[0][i] - down.centre[0][i]) / (2.0 * h);
+                    assert!((d1[i] - fd).abs() < 1e-7, "{i}: {} against {fd}", d1[i]);
+                    let fd2 = (up.centre[1][i] - down.centre[1][i]) / (2.0 * h);
+                    assert!((d2[i] - fd2).abs() < 1e-7, "{i}: {} against {fd2}", d2[i]);
+                }
+                // The spine runs square to both contacts.
+                assert!(dot3(d1, sub3(b.on_cylinder, c)).abs() < 1e-10);
+                assert!(dot3(d1, v).abs() < 1e-10);
+                // The edge's derivatives likewise.
+                let [_, e1, e2] = rim.edge(&slab, psi);
+                let (eu, ed) = (rim.edge(&slab, psi + h), rim.edge(&slab, psi - h));
+                for i in 0..3 {
+                    assert!((e1[i] - (eu[0][i] - ed[0][i]) / (2.0 * h)).abs() < 1e-7);
+                    assert!((e2[i] - (eu[1][i] - ed[1][i]) / (2.0 * h)).abs() < 1e-7);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn green_gives_a_triangles_and_a_quarter_discs_area_and_moment() {
+        let t = [0.0, 0.0, 1.0];
+        let (o, a, b) = ([1.0, 2.0, 3.0], [4.0, 2.0, 3.0], [1.0, 6.0, 3.0]);
+        let pieces = [segment(o, a), segment(a, b), segment(b, o)];
+        let (area, m) = green(o, t, &pieces, 1);
+        assert!((area - 6.0).abs() < 1e-13);
+        // The centroid (1, 4/3) from o, times the area.
+        assert!((m[0] - 6.0).abs() < 1e-13 && (m[1] - 8.0).abs() < 1e-13 && m[2].abs() < 1e-13);
+        let pieces = [
+            segment(o, a),
+            arc(o, 3.0, a, [1.0, 5.0, 3.0]),
+            segment([1.0, 5.0, 3.0], o),
+        ];
+        let (area, m) = green(o, t, &pieces, 4);
+        assert!((area - 2.25 * PI).abs() < 1e-13, "{area}");
+        assert!(
+            (m[0] - 9.0).abs() < 1e-13 && (m[1] - 9.0).abs() < 1e-13,
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn the_rims_volumes_have_converged() {
+        // Twice the steps round the rim and twice the panels along each piece of the section
+        // move the volume by no more than rounding.
+        let slab = level_ends_slab();
+        for boss in [true, false] {
+            let rim = Rim {
+                axis: if boss { BOSS_AT } else { HOLE_AT },
+                boss,
+            };
+            for cut in [
+                Cut::Round(1.0),
+                Cut::Chamfer(1.0, 1.0),
+                Cut::Chamfer(0.5, 1.0),
+            ] {
+                let coarse = rim.blend_volume(&slab, cut, 64, 2);
+                let fine = rim.blend_volume(&slab, cut, 128, 4);
+                assert!(
+                    (coarse - fine).abs() < 1e-11 * coarse,
+                    "{boss} {cut:?}: {coarse} against {fine}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_rims_truth_takes_what_its_volume_says() {
+        // A grid over the ring the blend can reach, against the tube formula.
+        let slab = level_ends_slab();
+        let base = boss_and_hole_base(&slab);
+        for boss in [true, false] {
+            let rim = Rim {
+                axis: if boss { BOSS_AT } else { HOLE_AT },
+                boss,
+            };
+            for cut in [Cut::Round(1.0), Cut::Chamfer(1.0, 0.5)] {
+                let sweep = rim.sweep(&slab, cut);
+                let want = rim.blend_volume(&slab, cut, 64, 2);
+                let a = rim.axis;
+                let (lo, hi) = ([a[0] - 4.5, a[1] - 4.5, 3.5], [a[0] + 4.5, a[1] + 4.5, 9.0]);
+                let n = [90, 90, 55];
+                let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
+                let mut sum = 0.0;
+                for i in 0..n[0] {
+                    for j in 0..n[1] {
+                        for k in 0..n[2] {
+                            let idx = [i, j, k];
+                            let p = [0, 1, 2].map(|d| {
+                                lo[d] + (hi[d] - lo[d]) * (idx[d] as f64 + 0.5) / n[d] as f64
+                            });
+                            if crate::oracle::contains(&base, p) != boss && sweep.holds(p) {
+                                sum += cell;
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    (sum - want).abs() < 0.03 * want,
+                    "{boss} {cut:?}: {want} against {sum}"
+                );
+            }
+        }
     }
 }
