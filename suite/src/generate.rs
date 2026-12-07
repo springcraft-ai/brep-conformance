@@ -14,6 +14,7 @@ mod curved;
 mod drawing;
 mod edits;
 mod hard;
+mod matrix;
 mod pairs;
 mod parts;
 mod paths;
@@ -2034,6 +2035,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 3,
         draw: pairs::analytic_pairs_ring_ring,
+    },
+    Family {
+        name: "fillet-surface-pair-matrix",
+        version: 1,
+        count: 12,
+        draw: matrix::surface_pair_matrix,
     },
     Family {
         name: "chain-after-union-l",
@@ -8187,13 +8194,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "d718c31e51947b8b" {
+        if got != "ff8528a0d03e5724" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "d718c31e51947b8b");
+        assert_eq!(got, "ff8528a0d03e5724");
     }
 
     #[test]

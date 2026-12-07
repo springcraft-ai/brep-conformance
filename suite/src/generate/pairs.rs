@@ -11,23 +11,23 @@ use crate::swept::{self, Section, Spine, Sweep, Truth};
 use std::cell::RefCell;
 use std::f64::consts::{PI, TAU};
 
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn add(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-fn mul(a: Vec3, s: f64) -> Vec3 {
+pub(super) fn mul(a: Vec3, s: f64) -> Vec3 {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 
-fn dot(a: Vec3, b: Vec3) -> f64 {
+pub(super) fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -35,22 +35,24 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
     ]
 }
 
-fn norm(a: Vec3) -> f64 {
+pub(super) fn norm(a: Vec3) -> f64 {
     dot(a, a).sqrt()
 }
 
-fn unit(a: Vec3) -> Vec3 {
+pub(super) fn unit(a: Vec3) -> Vec3 {
     mul(a, 1.0 / norm(a))
 }
 
 /// The part of `d` square to unit `a`.
-fn off_axis(d: Vec3, a: Vec3) -> Vec3 {
+pub(super) fn off_axis(d: Vec3, a: Vec3) -> Vec3 {
     sub(d, mul(a, dot(d, a)))
 }
 
 /// An analytic face, as the boundary of the solid it bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surf {
+    /// The half-space below the plane through `o` with outward unit normal `n`.
+    Plane { o: Vec3, n: Vec3 },
     /// The ball of `radius` about `o`.
     Sphere { o: Vec3, radius: f64 },
     /// The infinite cylinder of `radius` about the line through `o` along unit `a`.
@@ -70,6 +72,7 @@ impl Surf {
     /// The exact signed distance, negative inside.
     pub fn dist(&self, p: Vec3) -> f64 {
         match *self {
+            Surf::Plane { o, n } => swept::distance::plane(p, o, n),
             Surf::Sphere { o, radius } => swept::distance::sphere(p, o, radius),
             Surf::Cylinder { o, a, radius } => swept::distance::cylinder(p, o, a, radius),
             Surf::Cone { o, a, half } => swept::distance::cone(p, o, a, half),
@@ -80,6 +83,7 @@ impl Surf {
     /// The signed distance's gradient: the outward unit normal of the nearest point.
     pub fn grad(&self, p: Vec3) -> Vec3 {
         match *self {
+            Surf::Plane { n, .. } => n,
             Surf::Sphere { o, .. } => unit(sub(p, o)),
             Surf::Cylinder { o, a, .. } => unit(off_axis(sub(p, o), a)),
             Surf::Cone { o, a, half } => {
@@ -106,7 +110,7 @@ impl Surf {
     }
 
     /// Where the ray `p + t u`, `t` in (0, `far`], crosses the face, in order.
-    fn crossings(&self, p: Vec3, u: Vec3, far: f64) -> Vec<f64> {
+    pub(super) fn crossings(&self, p: Vec3, u: Vec3, far: f64) -> Vec<f64> {
         // From a point on the face the constant term is zero but for rounding, and is dropped,
         // so a ray grazing the face finds its other crossing to rounding.
         let on_face = self.dist(p).abs() < 1e-9;
@@ -132,6 +136,7 @@ impl Surf {
             r
         };
         let roots = match *self {
+            Surf::Plane { o, n } => quad(0.0, dot(u, n), dot(sub(p, o), n)),
             Surf::Sphere { o, radius } => {
                 let d = sub(p, o);
                 quad(dot(u, u), 2.0 * dot(d, u), dot(d, d) - radius * radius)
@@ -247,7 +252,7 @@ impl Pair {
 
     /// The curve at `r` from both faces on the blend's side (the edge itself at 0), sampled by
     /// continuation round the line, to start Newton's method anywhere.
-    fn table(&self, r: f64) -> Vec<[f64; 2]> {
+    pub(super) fn table(&self, r: f64) -> Vec<[f64; 2]> {
         let (sa, sb) = self.signs();
         let n = 512;
         let mut out = Vec::with_capacity(n + 1);
@@ -275,7 +280,7 @@ impl Pair {
     }
 
     /// The point at angle `t` and its first and second derivatives in `t`.
-    fn curve(&self, t: f64, r: f64, table: &[[f64; 2]]) -> (Vec3, Vec3, Vec3) {
+    pub(super) fn curve(&self, t: f64, r: f64, table: &[[f64; 2]]) -> (Vec3, Vec3, Vec3) {
         let (sa, sb) = self.signs();
         let n = table.len() - 1;
         let k = ((t.rem_euclid(TAU) / TAU * n as f64).round() as usize).min(n);
@@ -1255,7 +1260,7 @@ fn poly_roots(c: &[f64], lo: f64, hi: f64) -> Vec<f64> {
 /// ∫ g over [a, b] to `density` times its width, by eight-point Gauss–Legendre on panels no
 /// wider than `widest`, halved again wherever a panel and its two halves disagree: a kink the
 /// section's split missed costs a few panels about it, not a finer grid everywhere.
-fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, density: f64) -> f64 {
+pub(super) fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, density: f64) -> f64 {
     fn step(g: &impl Fn(f64) -> f64, a: f64, b: f64, whole: f64, w: [f64; 2], depth: u32) -> f64 {
         let [widest, density] = w;
         let m = 0.5 * (a + b);
