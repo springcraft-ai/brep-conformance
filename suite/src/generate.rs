@@ -18,6 +18,7 @@ mod pairs;
 mod parts;
 mod paths;
 mod plane;
+mod ride;
 mod robust;
 mod rolling;
 
@@ -2010,6 +2011,24 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: curved::rides_a_hole_rim,
+    },
+    Family {
+        name: "fillet-tangent-run-on-into-other-convexity",
+        version: 1,
+        count: 4,
+        draw: ride::tangent_run_on,
+    },
+    Family {
+        name: "fillet-rim-round-ending-at-a-cusp",
+        version: 1,
+        count: 4,
+        draw: ride::rim_round_ending_at_a_cusp,
+    },
+    Family {
+        name: "fillet-rides-a-leaning-hole-rim",
+        version: 1,
+        count: 4,
+        draw: ride::rides_a_leaning_hole_rim,
     },
     Family {
         name: "fillet-edge-turning-convex-to-concave",
@@ -8187,13 +8206,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "d076a7fc981261de" {
+        if got != "21488818e049040b" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "d076a7fc981261de");
+        assert_eq!(got, "21488818e049040b");
     }
 
     #[test]
