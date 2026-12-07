@@ -1203,10 +1203,11 @@ measured in the geometry: the largest distance any point of the solid, or of the
 if the input were put exactly onto the limit. For an angle, that is the angle times the distance
 from its pivot; for a ratio, it is the length the ratio sets. An input within that margin of a
 limit, on either side, may be built or refused. A refusal there is not marked down, and a build is
-judged against what the definition gives at the limit, where it says. Where the result pinches to a
-point there, as a horn torus does at its centre, its Betti numbers may be those of the closed set or
-of its interior. The input is the number as sent: a float a little below π/2 is below π/2. Outside
-the margin, this table and the definitions decide.
+judged against what the definition gives for the input as sent or at the limit, and passes if it
+meets either: the two differ by no more than the margin. Where the result pinches to a point there,
+as a horn torus does at its centre, its Betti numbers may be those of the closed set or of its
+interior. The input is the number as sent: a float a little below π/2 is below π/2. Outside the
+margin, this table and the definitions decide.
 
 A row of the table holds where the function's construction breaks: where a surface it makes would
 fold, cross itself or turn inside out, where no ball or cut can sit on its faces, or where the
