@@ -717,6 +717,7 @@ mod tests {
             wall: 12.0,
             r: 1.5,
             hole: 2.5,
+            tall: 2.5,
             mid: 6.0,
             high: 3.25,
         };
@@ -1168,16 +1169,95 @@ pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// [`pipe_tee_junction`] chamfered: the saddle edge where the stem meets the bar, or the bore's
+/// upper rim, chamfered 1, or 1 along the bar and 0.5 along the stem, by the general pair solver.
+/// Judged by the truth; the volume by the tube formula over the chamfer's ruled section.
+pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
+    use super::pairs::{Blend, Join, Pair, Surf, case};
+    let union = r.next_u64().is_multiple_of(2);
+    let ratios: &[f64] = if union { &[0.3, 0.5, 0.8] } else { &[0.3, 0.5] };
+    let ratio = ratios[(r.next_u64() % ratios.len() as u64) as usize];
+    let tee = Tee {
+        big: 6.0,
+        rho: 6.0 * ratio,
+        r: 1.0,
+        union,
+    };
+    let blend = if r.next_u64().is_multiple_of(2) {
+        Blend::Chamfer(1.0, 1.0)
+    } else {
+        Blend::Chamfer(1.0, 0.5)
+    };
+    let seam = match r.next_u64() % 3 {
+        0 => FRAC_PI_2,
+        1 => -FRAC_PI_2,
+        _ => r.range(0.0, TAU),
+    };
+    let (len, top) = (30.0, 14.0);
+    let bar = seamed_cylinder([-len / 2.0, 0.0, 0.0], [1.0, 0.0, 0.0], tee.big, len, seam);
+    let stem_turn = r.range(0.0, TAU);
+    let shared = tee.shared_half();
+    let bar_volume = PI * tee.big * tee.big * len;
+    let (base, base_volume) = if union {
+        let stem = seamed_cylinder([0.0; 3], [0.0, 0.0, 1.0], tee.rho, top, stem_turn);
+        let v = bar_volume + PI * tee.rho * tee.rho * top - shared;
+        (Shape::bool(Op::Union, bar, stem), v)
+    } else {
+        let bore = seamed_cylinder(
+            [0.0, 0.0, -top],
+            [0.0, 0.0, 1.0],
+            tee.rho,
+            2.0 * top,
+            stem_turn,
+        );
+        (
+            Shape::bool(Op::Difference, bar, bore),
+            bar_volume - 2.0 * shared,
+        )
+    };
+    let pair = Pair {
+        a: Surf::Cylinder {
+            o: [0.0; 3],
+            a: [1.0, 0.0, 0.0],
+            radius: tee.big,
+        },
+        b: Surf::Cylinder {
+            o: [0.0; 3],
+            a: [0.0, 0.0, 1.0],
+            radius: tee.rho,
+        },
+        join: if union { Join::Union } else { Join::Difference },
+        o: [0.0; 3],
+        e1: [1.0, 0.0, 0.0],
+        e2: [0.0, 1.0, 0.0],
+        e3: [0.0, 0.0, 1.0],
+        start: [tee.rho, tee.big],
+        mirror: true,
+    };
+    let t = r.range(0.0, TAU);
+    case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        [10.0, 0.0, tee.big],
+        "chamfers/pipe-tee-junction",
+    )
+}
+
 /// A floor round of radius `r` along the foot of a wall `x = wall` that a round hole of radius
 /// `hole` pierces about the line `y = mid`, `z = high` along x, its lowest point under the ball's
 /// centre height. Away from the hole the ball's centre runs at `(wall − r, y, r)`; where the wall's
 /// contact would fall in the hole the ball rides the hole's rim, its centre `r` from the floor and
-/// `r` from the rim's nearest point.
+/// `r` from the rim's nearest point. A hole that leans through the wall in the xz plane meets it in
+/// an ellipse, `hole` across in y and `tall` in z; a square hole has `tall = hole`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct HoleRim {
     pub wall: f64,
     pub r: f64,
     pub hole: f64,
+    pub tall: f64,
     pub mid: f64,
     pub high: f64,
 }
@@ -1187,18 +1267,59 @@ impl HoleRim {
     /// lies in the hole.
     pub(super) fn half_span(&self) -> f64 {
         let dz = self.high - self.r;
+        if self.tall != self.hole {
+            return self.hole * (1.0 - (dz / self.tall).powi(2)).sqrt();
+        }
         (self.hole * self.hole - dz * dz).sqrt()
+    }
+
+    /// For an elliptic rim, the parameter `t` of its point `(mid + hole·cos t, high + tall·sin t)`
+    /// nearest `(y, r)` in the wall's plane, by Newton's method on `(P − Q)·Q′ = 0` from the
+    /// point's own angle; that point; and `t′(y)` by implicit differentiation.
+    fn ellipse_foot(&self, y: f64) -> (f64, [f64; 2], f64) {
+        let (a, b) = (self.hole, self.tall);
+        let p = [y - self.mid, self.r - self.high];
+        let f = |t: f64| {
+            let (s, c) = t.psin_cos();
+            let (q, d, dd) = ([a * c, b * s], [-a * s, b * c], [-a * c, -b * s]);
+            let e = [p[0] - q[0], p[1] - q[1]];
+            let g = e[0] * d[0] + e[1] * d[1];
+            let dg = -(d[0] * d[0] + d[1] * d[1]) + e[0] * dd[0] + e[1] * dd[1];
+            (g, dg, q, d)
+        };
+        let mut t = (p[1] / b).patan2(p[0] / a);
+        for _ in 0..60 {
+            let (g, dg, ..) = f(t);
+            let step = g / dg;
+            t -= step;
+            if step.abs() < 1e-15 {
+                break;
+            }
+        }
+        let (_, dg, q, d) = f(t);
+        // ∂/∂y of (P − Q)·Q′ is Q′'s y part.
+        (t, [self.mid + q[0], self.high + q[1]], -d[0] / dg)
     }
 
     /// The ball's centre's x at `y` within the rim's span, and its first and second derivatives:
     /// `wall − √(r² − g²)`, `g = hole − √((y − mid)² + (high − r)²)` the rim's distance from the
     /// wall's contact point.
+    /// For an elliptic rim `g` is the distance to its nearest point Q: `g′ = (y − Q_y)/g` and
+    /// `g″ = (1 − Q_y′)/g − (y − Q_y)·g′/g²`, with `Q_y′ = −hole·sin t · t′`.
     pub(super) fn centre_x(&self, y: f64) -> (f64, f64, f64) {
-        let (dy, dz) = (y - self.mid, self.high - self.r);
-        let p = dy.hypot(dz);
-        let (p1, p2) = (dy / p, dz * dz / (p * p * p));
-        let g = self.hole - p;
-        let (g1, g2) = (-p1, -p2);
+        let (g, g1, g2) = if self.tall != self.hole {
+            let (t, q, t1) = self.ellipse_foot(y);
+            let e = [y - q[0], self.r - q[1]];
+            let g = e[0].hypot(e[1]);
+            let g1 = e[0] / g;
+            let qy1 = -self.hole * t.psin() * t1;
+            (g, g1, (1.0 - qy1) / g - e[0] * g1 / (g * g))
+        } else {
+            let (dy, dz) = (y - self.mid, self.high - self.r);
+            let p = dy.hypot(dz);
+            let (p1, p2) = (dy / p, dz * dz / (p * p * p));
+            (self.hole - p, -p1, -p2)
+        };
         let w = (self.r * self.r - g * g).sqrt();
         let w1 = -g * g1 / w;
         let w2 = -(g1 * g1 + g * g2) / w - (g * g1).powi(2) / (w * w * w);
@@ -1206,7 +1327,11 @@ impl HoleRim {
     }
 
     /// The point of the rim nearest the ball's centre at `y`.
-    fn rim_point(&self, y: f64) -> Vec3 {
+    pub(super) fn rim_point(&self, y: f64) -> Vec3 {
+        if self.tall != self.hole {
+            let (_, q, _) = self.ellipse_foot(y);
+            return [self.wall, q[0], q[1]];
+        }
         let (dy, dz) = (y - self.mid, self.r - self.high);
         let p = dy.hypot(dz);
         [
@@ -1217,7 +1342,7 @@ impl HoleRim {
     }
 
     /// The ball's centre and its derivatives in y, and the unit directions to its two contacts.
-    fn spine(&self, y: f64) -> (Vec3, Vec3, Vec3, [Vec3; 2]) {
+    pub(super) fn spine(&self, y: f64) -> (Vec3, Vec3, Vec3, [Vec3; 2]) {
         let down = [0.0, 0.0, -1.0];
         if (y - self.mid).abs() >= self.half_span() {
             let c = [self.wall - self.r, y, self.r];
@@ -1291,7 +1416,7 @@ impl HoleRim {
         plain + 2.0 * ride
     }
 
-    fn truth(&self, base: Shape, len: f64, fill: bool) -> crate::swept::Truth {
+    pub(super) fn truth(&self, base: Shape, len: f64, fill: bool) -> crate::swept::Truth {
         let spine = crate::swept::Spine::sample(
             |y| {
                 let (c, d1, _, s) = self.spine(y);
@@ -1331,6 +1456,7 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
         wall: 12.0,
         r: 1.5,
         hole: 2.5,
+        tall: 2.5,
         mid: 6.0,
         high: 3.25,
     };

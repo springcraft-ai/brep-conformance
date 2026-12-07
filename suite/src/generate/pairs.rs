@@ -9,7 +9,7 @@ use crate::model::{Shape, Vec3};
 use crate::portable::Portable;
 use crate::swept::{self, Section, Spine, Sweep, Truth};
 use std::cell::RefCell;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -395,7 +395,7 @@ impl Pair {
                 if next != last {
                     // Bisect to the change.
                     let (mut l, mut h) = (lo, hi);
-                    for _ in 0..60 {
+                    for _ in 0..44 {
                         let mid = 0.5 * (l + h);
                         if count(mid) == last {
                             l = mid;
@@ -494,7 +494,7 @@ impl Pair {
     /// to graze a face or a crossing passes a ray's end, and the integrand's curvature jumps.
     fn tube(&self, f: impl Fn(f64) -> (Vec3, Vec3, f64, Vec3, usize)) -> f64 {
         let (end, times) = self.span();
-        let n = 64;
+        let n = 32;
         let at = |i: usize| end * i as f64 / n as f64;
         let pieces = |t: f64| f(t).4;
         let mut breaks = vec![0.0];
@@ -503,7 +503,8 @@ impl Pair {
             let next = pieces(at(i));
             if next != last {
                 let (mut l, mut h) = (at(i - 1), at(i));
-                for _ in 0..60 {
+                // Near is enough: the adaptive rule closes in on a kink left inside a piece.
+                for _ in 0..20 {
                     let mid = 0.5 * (l + h);
                     if pieces(mid) == last {
                         l = mid;
@@ -516,30 +517,19 @@ impl Pair {
             last = next;
         }
         breaks.push(end);
+        let g = |t: f64| {
+            let (d1, d2, a, m, _) = f(t);
+            let speed = norm(d1);
+            a * speed - dot(m, d2) / speed
+        };
+        // To 10⁻⁹ of the volume, or of 1 mm³: ten-thousandths of what the suite's tolerance
+        // moves it by.
+        let size = end * g(0.5 * end).abs();
+        let density = 1e-9 * size.max(1.0) / end;
         times
             * breaks
                 .windows(2)
-                .map(|w| {
-                    // Gray's tube formula, as `swept::tube_volume`, to 10⁻¹⁰ mm³ or of the
-                    // volume: a hundred-thousandth of what the suite's tolerance moves it by, where
-                    // the sections' own quadrature leaves rounding noise near 10⁻¹¹.
-                    let g = |t: f64| {
-                        let (d1, d2, a, m, _) = f(t);
-                        let speed = norm(d1);
-                        a * speed - dot(m, d2) / speed
-                    };
-                    let mut n = 8;
-                    let mut last = swept::gauss(&g, w[0], w[1], n);
-                    loop {
-                        n *= 2;
-                        let next = swept::gauss(&g, w[0], w[1], n);
-                        if (next - last).abs() <= 1e-10 * next.abs().max(1.0) {
-                            break next;
-                        }
-                        assert!(n < 1 << 14, "the tube formula did not converge: {next}");
-                        last = next;
-                    }
-                })
+                .map(|w| adaptive(&g, w[0], w[1], end / 8.0, density))
                 .sum::<f64>()
     }
 
@@ -693,13 +683,13 @@ fn integrate4(f: impl Fn(f64) -> [f64; 4], a: f64, b: f64) -> [f64; 4] {
         }
         sum
     };
-    let mut n = 4;
+    let mut n = 1;
     let mut last = run(n);
     while n < 1 << 12 {
         n *= 2;
         let next = run(n);
         let scale = next.iter().fold(b - a, |m, v| m.max(v.abs()));
-        if (0..4).all(|k| (next[k] - last[k]).abs() <= 1e-12 * scale) {
+        if (0..4).all(|k| (next[k] - last[k]).abs() <= 1e-11 * scale) {
             return next;
         }
         last = next;
@@ -752,6 +742,51 @@ mod tests {
     }
 
     /// The pipe tee by the general solver against the tee's own closed-form spine.
+    /// A rod of radius ρ through a ball of radius R on its axis, its rim chamfered d along each
+    /// face: the section is the triangle on the edge and the two contacts, less (united) or with
+    /// (bored) the ball's circular segment under the chord along its face; Pappus turns it.
+    #[test]
+    fn a_coaxial_rod_and_ball_chamfer_as_pappus_says() {
+        let (big, rho, d) = (10.0f64, 4.0f64, 1.5f64);
+        let h = (big * big - rho * rho).sqrt();
+        let phi = h.patan2(rho);
+        let theta = 2.0 * (d / (2.0 * big)).pasin();
+        let pa = [big * (phi - theta).pcos(), big * (phi - theta).psin()];
+        let seg = 0.5 * big * big * (theta - theta.psin());
+        // The segment's centroid lies on the bisector of its arc, this far from the centre.
+        let rc = 4.0 * big * (0.5 * theta).psin().powi(3) / (3.0 * (theta - theta.psin()));
+        let seg_x = rc * (phi - 0.5 * theta).pcos();
+        for (join, up) in [(Join::Union, 1.0), (Join::Difference, -1.0)] {
+            let pb = [rho, h + up * d];
+            let tri = 0.5 * ((pa[0] - rho) * (pb[1] - h) - (pb[0] - rho) * (pa[1] - h)).abs();
+            let tri_x = (rho + pa[0] + pb[0]) / 3.0;
+            let want = TAU * (tri * tri_x - up * seg * seg_x);
+            let pair = Pair {
+                a: Surf::Sphere {
+                    o: [0.0; 3],
+                    radius: big,
+                },
+                b: Surf::Cylinder {
+                    o: [0.0; 3],
+                    a: Z,
+                    radius: rho,
+                },
+                join,
+                o: [0.0; 3],
+                e1: X,
+                e2: Y,
+                e3: Z,
+                start: [rho, h],
+                mirror: true,
+            };
+            let v = pair.chamfer_volume(d, d);
+            assert!(
+                (v - want).abs() < 1e-8 * want,
+                "{join:?}: {v} against {want}"
+            );
+        }
+    }
+
     #[test]
     fn the_general_solver_keeps_the_tee() {
         for (rho, union) in [(1.8, true), (3.0, false)] {
@@ -789,7 +824,7 @@ mod tests {
 
 /// What a case of a pair blends: a round of `r`, or a chamfer `d` along A and `d2` along B.
 #[derive(Clone, Copy, Debug)]
-enum Blend {
+pub(super) enum Blend {
     Round(f64),
     Chamfer(f64, f64),
 }
@@ -842,7 +877,7 @@ fn blended(
 }
 
 /// A drawn case: the base, the truth, the result's volume and the feature as a one-step chain.
-fn case(
+pub(super) fn case(
     pair: &Pair,
     base: Shape,
     base_volume: f64,
@@ -884,9 +919,9 @@ fn over_disc(f: impl Fn(f64, f64) -> f64, cx: f64, rad: f64) -> f64 {
 /// Curved faces against curved faces, off any common axis, by the draft's placements: a rod of
 /// radius 3 through a ball of radius 10, its axis 4 from the centre, and a rod of radius 2 through
 /// the tube of a ring (major 10, minor 3) square to its plane; each united (concave) or bored
-/// (convex), its upper edge rounded 1, chamfered 1 or chamfered 1 along the ball and 0.5 along the
-/// rod; the ring's edge rounded only, the bore through it at 0.3, which leaves the ball room in
-/// the tube. Judged by the truth; the volume by the tube formula.
+/// (convex), its upper edge rounded 1, chamfered 1 or chamfered 1 along the ball or ring and 0.5
+/// along the rod; the bore through the ring at 0.3 of those, which leaves the ball room in the
+/// tube. Judged by the truth; the volume by the tube formula.
 pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
     use crate::generate::{Op, Primitive};
     use crate::model::Frame;
@@ -952,10 +987,6 @@ pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::ge
     if !union && cx == 10.0 {
         // The bore's offset by r stays inside the tube's by r only while 2 + r < 3 − r.
         blend = scaled(0.3, pick);
-    }
-    if cx == 10.0 && pick != 0 {
-        // The ring's chamfers take half a minute of quadrature in a debug build: rounded only.
-        blend = Blend::Round(if union { 1.0 } else { 0.3 });
     }
     let pair = Pair {
         a,
@@ -1076,6 +1107,14 @@ fn poly_roots(c: &[f64], lo: f64, hi: f64) -> Vec<f64> {
     if c.len() < 2 {
         return vec![];
     }
+    if c.len() == 2 {
+        let t = -c[0] / c[1];
+        return if c[1] != 0.0 && t > lo && t <= hi {
+            vec![t]
+        } else {
+            vec![]
+        };
+    }
     let deriv: Vec<f64> = c[1..]
         .iter()
         .enumerate()
@@ -1098,4 +1137,170 @@ fn poly_roots(c: &[f64], lo: f64, hi: f64) -> Vec<f64> {
         }
     }
     out
+}
+
+/// ∫ g over [a, b] to `density` times its width, by eight-point Gauss–Legendre on panels no
+/// wider than `widest`, halved again wherever a panel and its two halves disagree: a kink the
+/// section's split missed costs a few panels about it, not a finer grid everywhere.
+fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, density: f64) -> f64 {
+    fn step(g: &impl Fn(f64) -> f64, a: f64, b: f64, whole: f64, w: [f64; 2], depth: u32) -> f64 {
+        let [widest, density] = w;
+        let m = 0.5 * (a + b);
+        let (l, r) = (swept::gauss(g, a, m, 1), swept::gauss(g, m, b, 1));
+        // A panel a ten-billionth wide about a square-root edge is done: what it can still be
+        // off by is its width times the integrand.
+        let tiny = b - a <= 1e-10 * (1.0 + a.abs().max(b.abs()));
+        if ((l + r - whole).abs() <= density * (b - a) || tiny) && b - a <= widest {
+            return l + r;
+        }
+        assert!(
+            depth > 0,
+            "the tube formula did not converge over [{a}, {b}]"
+        );
+        step(g, a, m, l, w, depth - 1) + step(g, m, b, r, w, depth - 1)
+    }
+    step(g, a, b, swept::gauss(g, a, b, 1), [widest, density], 48)
+}
+
+/// Two rings, by the draft's placement: one (major 10, minor 3) in the xy plane about the origin,
+/// the other the same in the xz plane about (16, 0, 0), whose centre circle passes (6, 0, 0), 4
+/// from the first's, so the tubes cross there in one loop. United (concave) or the second cut from
+/// the first (convex); rounded 1, chamfered 1 or chamfered 1 along the first and 0.5 along the
+/// second. The tubes' shared volume is the suite's own integral, along lines parallel to x through
+/// the loop's shadow on the yz plane; the blend's by the tube formula round the line through
+/// (8, 0, 0) along x, which meets each half-plane about it once.
+pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
+    use crate::generate::{Op, Primitive};
+    use crate::model::Frame;
+    let union = r.next_u64().is_multiple_of(2);
+    let blend = match r.next_u64() % 3 {
+        0 => Blend::Round(1.0),
+        1 => Blend::Chamfer(1.0, 1.0),
+        _ => Blend::Chamfer(1.0, 0.5),
+    };
+    let t = r.range(0.0, TAU);
+    let (major, minor) = (10.0, 3.0);
+    let a = Surf::Torus {
+        o: [0.0; 3],
+        a: [0.0, 0.0, 1.0],
+        major,
+        minor,
+    };
+    let b = Surf::Torus {
+        o: [16.0, 0.0, 0.0],
+        a: [0.0, 1.0, 0.0],
+        major,
+        minor,
+    };
+    let first = Primitive::Torus {
+        frame: Frame::at([0.0; 3]),
+        major,
+        minor,
+    };
+    let second = Primitive::Torus {
+        frame: Frame {
+            origin: [16.0, 0.0, 0.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 0.0, -1.0],
+            z: [0.0, 1.0, 0.0],
+        },
+        major,
+        minor,
+    };
+    let shared = rings_shared(a, b);
+    let ring = 2.0 * PI * PI * major * minor * minor;
+    let (base, base_volume) = if union {
+        (Shape::bool(Op::Union, first, second), 2.0 * ring - shared)
+    } else {
+        (Shape::bool(Op::Difference, first, second), ring - shared)
+    };
+    let pair = Pair {
+        a,
+        b,
+        join: if union { Join::Union } else { Join::Difference },
+        o: [8.0, 0.0, 0.0],
+        e1: [0.0, 1.0, 0.0],
+        e2: [0.0, 0.0, 1.0],
+        e3: [1.0, 0.0, 0.0],
+        // Near the edge at angle 0, as if the tubes were straight there: Newton's method finds it.
+        start: [8f64.sqrt(), -1.0],
+        mirror: true,
+    };
+    case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        [-13.0, 0.0, 0.0],
+        "fillets/analytic-pairs-off-axis",
+    )
+}
+
+/// The volume two solids bounded by `a` and `b` share near the origin side of x = 16: over the
+/// loop's shadow on the yz plane, within |y|, |z| ≤ 3, the length of each line parallel to x,
+/// from x = 0 to 16, that both hold. Nested quadrature, each level over the span where its
+/// integrand is not zero, found by bisection; there the integrand rises from its ends as a square
+/// root, which t = 3s² − 2s³ smooths.
+fn rings_shared(a: Surf, b: Surf) -> f64 {
+    let inside = |s: Surf, p: Vec3| s.dist(p) <= 0.0;
+    let length = |y: f64, z: f64| {
+        let p = [0.0, y, z];
+        let u = [1.0, 0.0, 0.0];
+        let mut cuts = vec![0.0];
+        cuts.extend(a.crossings(p, u, 16.0));
+        cuts.extend(b.crossings(p, u, 16.0));
+        cuts.push(16.0);
+        cuts.sort_by(f64::total_cmp);
+        cuts.windows(2)
+            .filter(|w| {
+                let m = add(p, mul(u, 0.5 * (w[0] + w[1])));
+                inside(a, m) && inside(b, m)
+            })
+            .map(|w| w[1] - w[0])
+            .sum::<f64>()
+    };
+    let inner = |z: f64| smoothed_over_support(&|y| length(y, z), 3.0, 1e-9);
+    smoothed_over_support(&inner, 3.0, 1e-8)
+}
+
+/// ∫ f over [−half, half], where f is zero outside one span and rises from its ends as a square
+/// root: the span's ends by bisection from a coarse scan, then t = y0 + (y1 − y0)(3s² − 2s³).
+fn smoothed_over_support(f: &impl Fn(f64) -> f64, half: f64, density: f64) -> f64 {
+    let n = 16;
+    let at = |i: usize| -half + 2.0 * half * i as f64 / n as f64;
+    let inside: Vec<usize> = (0..=n).filter(|&i| f(at(i)) > 0.0).collect();
+    let (Some(&first), Some(&last)) = (inside.first(), inside.last()) else {
+        return 0.0;
+    };
+    let edge = |out: f64, inn: f64| {
+        let (mut o, mut i) = (out, inn);
+        for _ in 0..32 {
+            let m = 0.5 * (o + i);
+            if f(m) > 0.0 {
+                i = m;
+            } else {
+                o = m;
+            }
+        }
+        0.5 * (o + i)
+    };
+    let y0 = if first == 0 {
+        -half
+    } else {
+        edge(at(first - 1), at(first))
+    };
+    let y1 = if last == n {
+        half
+    } else {
+        edge(at(last + 1), at(last))
+    };
+    let h = y1 - y0;
+    adaptive(
+        &|s: f64| f(y0 + h * s * s * (3.0 - 2.0 * s)) * h * 6.0 * s * (1.0 - s),
+        0.0,
+        1.0,
+        0.25,
+        density,
+    )
 }

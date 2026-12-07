@@ -11,6 +11,7 @@ use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 mod asked;
 mod bends;
 mod blends;
+mod bodies;
 mod chains;
 mod conics;
 mod curved;
@@ -26,8 +27,11 @@ mod pairs;
 mod parts;
 mod paths;
 mod plane;
+mod ride;
+mod rims;
 mod robust;
 mod rolling;
+mod slant;
 mod tight;
 
 pub use paths::{DIRS, test_path};
@@ -1093,6 +1097,18 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
         draw: tight::plate_past_half_thickness,
     },
     FeatureFamily {
+        name: "chamfer-elliptic-rim-past-the-curvature",
+        version: 1,
+        count: 3,
+        draw: rims::elliptic_chamfer_past_the_curvature,
+    },
+    FeatureFamily {
+        name: "fillet-every-edge-past-the-widest",
+        version: 1,
+        count: 3,
+        draw: bodies::every_edge_past_the_widest,
+    },
+    FeatureFamily {
         name: "invalid-acts",
         version: 4,
         count: 18,
@@ -1208,6 +1224,36 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 2,
         count: 16,
         draw: tight::plate_all_edges_at_half_thickness,
+    },
+    FeatureFamily {
+        name: "blend-elliptic-prism-rim",
+        version: 2,
+        count: 12,
+        draw: rims::elliptic_prism_rim,
+    },
+    FeatureFamily {
+        name: "fillet-every-edge-of-a-curved-solid",
+        version: 1,
+        count: 12,
+        draw: bodies::every_edge_of_a_curved_solid,
+    },
+    FeatureFamily {
+        name: "chamfer-half-cylinder-straight-distances",
+        version: 1,
+        count: 8,
+        draw: bodies::half_cylinder_chamfers,
+    },
+    FeatureFamily {
+        name: "chamfer-bored-ball-upper-rim",
+        version: 1,
+        count: 4,
+        draw: bodies::bored_ball_chamfer,
+    },
+    FeatureFamily {
+        name: "fillet-groove-mouth",
+        version: 1,
+        count: 6,
+        draw: bodies::groove_mouth,
     },
     FeatureFamily {
         name: "rounded-boxes",
@@ -2386,10 +2432,64 @@ pub const FAMILIES: &[Family] = &[
         draw: curved::pipe_tee_junction,
     },
     Family {
+        name: "chamfer-pipe-tee-junction",
+        version: 1,
+        count: 6,
+        draw: curved::pipe_tee_chamfers,
+    },
+    Family {
         name: "fillet-rides-a-hole-rim",
         version: 1,
         count: 6,
         draw: curved::rides_a_hole_rim,
+    },
+    Family {
+        name: "fillet-tangent-run-on-into-other-convexity",
+        version: 1,
+        count: 4,
+        draw: ride::tangent_run_on,
+    },
+    Family {
+        name: "fillet-rim-round-ending-at-a-cusp",
+        version: 1,
+        count: 4,
+        draw: ride::rim_round_ending_at_a_cusp,
+    },
+    Family {
+        name: "fillet-foot-through-a-valley-round",
+        version: 2,
+        count: 8,
+        draw: bodies::foot_through_a_valley_round,
+    },
+    Family {
+        name: "fillet-rides-a-hole-rim-in-a-turned-wall",
+        version: 1,
+        count: 4,
+        draw: ride::rides_a_hole_rim_turned,
+    },
+    Family {
+        name: "blend-elliptic-foot-and-hole",
+        version: 1,
+        count: 8,
+        draw: rims::elliptic_foot_and_hole,
+    },
+    Family {
+        name: "fillet-leaning-cylinder-foot",
+        version: 1,
+        count: 6,
+        draw: slant::leaning_cylinder_foot,
+    },
+    Family {
+        name: "fillet-slant-cut-cylinder-rim",
+        version: 1,
+        count: 4,
+        draw: slant::slant_cut_cylinder_rim,
+    },
+    Family {
+        name: "fillet-rides-a-leaning-hole-rim",
+        version: 1,
+        count: 4,
+        draw: ride::rides_a_leaning_hole_rim,
     },
     Family {
         name: "fillet-edge-turning-convex-to-concave",
@@ -2406,8 +2506,14 @@ pub const FAMILIES: &[Family] = &[
     Family {
         name: "fillet-analytic-pairs-off-axis",
         version: 1,
-        count: 4,
+        count: 6,
         draw: pairs::analytic_pairs_off_axis,
+    },
+    Family {
+        name: "fillet-analytic-pairs-ring-ring",
+        version: 1,
+        count: 3,
+        draw: pairs::analytic_pairs_ring_ring,
     },
     Family {
         name: "chain-after-union-l",
@@ -8891,13 +8997,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "088c7ed0b2bad5af" {
+        if got != "c6597c91da912e69" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "088c7ed0b2bad5af");
+        assert_eq!(got, "c6597c91da912e69");
     }
 
     #[test]
