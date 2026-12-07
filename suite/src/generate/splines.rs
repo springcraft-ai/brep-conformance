@@ -2591,6 +2591,54 @@ struct RimBall {
     on_top_d: Vec3,
 }
 
+/// How a chamfer's contact `x = X(w)` moves along its edge `e`, where it solves `(x − e)·e′ = 0`
+/// and `|x − e| = d`: `dw` by implicit differentiation of the two, with `xw` the partial
+/// derivatives of `X` and `e1`, `e2` the edge's first two derivatives.
+fn contact_motion(x: Vec3, xw: [Vec3; 2], e: Vec3, e1: Vec3, e2: Vec3) -> [f64; 2] {
+    let v = sub3(x, e);
+    let rho = dot3(v, v).sqrt();
+    let j = [
+        [dot3(xw[0], e1), dot3(xw[1], e1)],
+        [dot3(v, xw[0]) / rho, dot3(v, xw[1]) / rho],
+    ];
+    let f = [-dot3(e1, e1) + dot3(v, e2), -dot3(v, e1) / rho];
+    let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+    [
+        -(j[1][1] * f[0] - j[0][1] * f[1]) / det,
+        -(-j[1][0] * f[0] + j[0][0] * f[1]) / det,
+    ]
+}
+
+/// A round's face, per unit of its centre curve's parameter: the arc of the ball of radius `r`
+/// from the unit `a` to the unit `m` (both square to `c1`) swept along the centre curve with
+/// derivatives `c1`, `c2`. Its area element is `r (|c′| − r w·c″/|c′|) dθ` for the unit `w` from
+/// the centre square to `c′` (the tube's, A. Gray, *Tubes*, 2nd ed., 2004, ch. 3), and `∫w dθ`
+/// over the arc is `sin Θ a + (1 − cos Θ) n`, `n` the unit square to `a` toward `m`.
+fn round_face(r: f64, a: Vec3, m: Vec3, c1: Vec3, c2: Vec3) -> f64 {
+    let theta = dot3(cross3(a, m), cross3(a, m)).sqrt().patan2(dot3(a, m));
+    let n = unit3(sub3(m, mul3(a, dot3(m, a))));
+    let (sn, cs) = theta.psin_cos();
+    let w = add3(mul3(a, sn), mul3(n, 1.0 - cs));
+    let speed = dot3(c1, c1).sqrt();
+    r * theta * speed - r * r * dot3(w, c2) / speed
+}
+
+/// A chamfer's ruled face from `p` to `q`, per unit of the edge's parameter, with the contacts'
+/// derivatives `dp`, `dq`: `∫₀¹ |(p′ + s(q′ − p′)) × (q − p)| ds`, by Gauss–Legendre on
+/// `panels` panels.
+fn ruled_face(p: Vec3, q: Vec3, dp: Vec3, dq: Vec3, panels: usize) -> f64 {
+    let pq = sub3(q, p);
+    swept::gauss(
+        &|u| {
+            let n = cross3(add3(dp, mul3(sub3(dq, dp), u)), pq);
+            dot3(n, n).sqrt()
+        },
+        0.0,
+        1.0,
+        panels,
+    )
+}
+
 impl Rim {
     /// +1 where the ball rolls above the top (the boss's foot, outside the solid), −1 below it
     /// (the hole's rim, inside).
@@ -2804,30 +2852,15 @@ impl Rim {
     /// by implicit differentiation of the two.
     fn chamfer_motion(&self, slab: &KnotSlab, phi: f64, d: [f64; 2]) -> [Vec3; 5] {
         let [e, e1, e2] = self.edge(slab, phi);
-        let (e, p, q) = {
-            let (e0, p, q) = self.chamfer_contacts(slab, phi, d);
-            debug_assert!(dot3(sub3(e0, e), sub3(e0, e)) < 1e-24);
-            (e, p, q)
-        };
-        let motion = |x: Vec3, xw: [Vec3; 2]| {
-            let v = sub3(x, e);
-            let rho = dot3(v, v).sqrt();
-            let j = [
-                [dot3(xw[0], e1), dot3(xw[1], e1)],
-                [dot3(v, xw[0]) / rho, dot3(v, xw[1]) / rho],
-            ];
-            let f = [-dot3(e1, e1) + dot3(v, e2), -dot3(v, e1) / rho];
-            let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
-            let w = [
-                -(j[1][1] * f[0] - j[0][1] * f[1]) / det,
-                -(-j[1][0] * f[0] + j[0][0] * f[1]) / det,
-            ];
+        let (_, p, q) = self.chamfer_contacts(slab, phi, d);
+        let along = |x: Vec3, xw: [Vec3; 2]| {
+            let w = contact_motion(x, xw, e, e1, e2);
             add3(mul3(xw[0], w[0]), mul3(xw[1], w[1]))
         };
         let (dx, dy) = (p[0] - self.axis[0], p[1] - self.axis[1]);
-        let dp = motion(p, [[-dy, dx, 0.0], [0.0, 0.0, 1.0]]);
+        let dp = along(p, [[-dy, dx, 0.0], [0.0, 0.0, 1.0]]);
         let g = slab.top(q[0], q[1]);
-        let dq = motion(q, [[1.0, 0.0, g[1]], [0.0, 1.0, g[2]]]);
+        let dq = along(q, [[1.0, 0.0, g[1]], [0.0, 1.0, g[2]]]);
         [e, p, q, dp, dq]
     }
 
@@ -2874,12 +2907,7 @@ impl Rim {
                     let [c, d1, d2] = b.centre;
                     let a = unit3(sub3(b.on_cylinder, c));
                     let m = unit3(sub3(b.on_top, c));
-                    let theta = dot3(cross3(a, m), cross3(a, m)).sqrt().patan2(dot3(a, m));
-                    let n = unit3(sub3(m, mul3(a, dot3(m, a))));
-                    let (sn, cs) = theta.psin_cos();
-                    let w = add3(mul3(a, sn), mul3(n, 1.0 - cs));
-                    let speed = dot3(d1, d1).sqrt();
-                    face += r * theta * speed - r * r * dot3(w, d2) / speed;
+                    face += round_face(r, a, m, d1, d2);
                     // The cylinder's contact is at the ball's own azimuth.
                     contact_z += c[2];
                     let dq = b.on_top_d;
@@ -2887,16 +2915,7 @@ impl Rim {
                 }
                 Cut::Chamfer(dc, dt) => {
                     let [_, p, q, dp, dq] = self.chamfer_motion(slab, at, [dc, dt]);
-                    let pq = sub3(q, p);
-                    face += swept::gauss(
-                        &|u| {
-                            let n = cross3(add3(dp, mul3(sub3(dq, dp), u)), pq);
-                            dot3(n, n).sqrt()
-                        },
-                        0.0,
-                        1.0,
-                        panels,
-                    );
+                    face += ruled_face(p, q, dp, dq, panels);
                     let (dx, dy) = (p[0] - self.axis[0], p[1] - self.axis[1]);
                     contact_z += p[2] * cross2([dx, dy], [dp[0], dp[1]]) / (RIM * RIM);
                     top += self.top_strip(slab, q, [dq[0], dq[1]], panels);
@@ -3443,6 +3462,114 @@ impl LoftRim {
             .sum()
     }
 
+    /// The places along the rim where `cut`'s integrals bend: each knot of the bean, and where
+    /// the far end of the section's trace crosses a knot's ruling.
+    fn splits(&self, bean: &Loop, cut: Cut) -> Vec<f64> {
+        let far = |t: f64| self.far(bean, cut, t);
+        let mut ends = vec![];
+        for k in 0..10 {
+            let (a, b) = (k as f64, k as f64 + 1.0);
+            let (fa, fb) = (far(a), far(b));
+            ends.push(a);
+            let mut j = fa.min(fb).floor() + 1.0;
+            while j < fa.max(fb) {
+                if let Some(x) = brent(|t| far(t) - j, a, b, 1e-15) {
+                    ends.push(x);
+                }
+                j += 1.0;
+            }
+        }
+        ends.push(10.0);
+        ends.sort_by(f64::total_cmp);
+        ends
+    }
+
+    /// The side's area element per unit of the bean's parameter and of level: the side is
+    /// `A + l(Q(τ) − A)`, so its partials are `Q − A` and `l Q′`, and the element is `l |ν(τ)|`
+    /// with `ν = (Q − A) × Q′`.
+    fn side_element(bean: &Loop, tau: f64) -> f64 {
+        let [q, d, _] = bean.at(tau);
+        let nu = cross3([q[0], q[1], -APEX], [d[0], d[1], 0.0]);
+        dot3(nu, nu).sqrt()
+    }
+
+    /// The loft's area: its foot, its top (0.36 of the foot), and its side, `(1 − 0.36)/2 ∫|ν|`.
+    /// On the plate, the plate's area less the foot in place of the foot.
+    fn base_area(bean: &Loop, convex: bool) -> f64 {
+        let foot = bean.area_term(0.0, bean.n());
+        let s = LOFT_SCALE;
+        let side = (1.0 - s * s) / 2.0 * bean.along(|t| LoftRim::side_element(bean, t), 0.0, 10.0);
+        let loft = foot * (1.0 + s * s) + side;
+        if convex {
+            loft
+        } else {
+            loft - 2.0 * foot + 2.0 * (40.0 * 40.0 + 2.0 * 40.0 * 3.0)
+        }
+    }
+
+    /// The chamfer's contacts at the rim's point over `t` with their derivatives in `t`, as
+    /// [`LoftRim::chamfer_contacts`]: the plane's from the rim's turning, the side's by implicit
+    /// differentiation in the side's own coordinates `(τ, l)`. `([edge, on the plane, on the side,
+    /// d plane/dt, d side/dt], [τ, l, dτ/dt])`.
+    fn chamfer_motion(&self, bean: &Loop, t: f64, d: [f64; 2]) -> ([Vec3; 5], [f64; 3]) {
+        let [e, e1, e2] = self.edge(bean, t);
+        let (_, p, s, l) = self.chamfer_contacts(bean, t, d);
+        let tau = self.far(bean, Cut::Chamfer(d[0], d[1]), t);
+        let speed = dot3(e1, e1).sqrt();
+        let tt = mul3(e1, 1.0 / speed);
+        let dtt = mul3(sub3(e2, mul3(tt, dot3(e2, tt))), 1.0 / speed);
+        let into = if self.convex { 1.0 } else { -1.0 };
+        let dp = add3(e1, mul3([-dtt[1], dtt[0], 0.0], into * d[0]));
+        let [q, dq, _] = bean.at(tau);
+        let xw = [[l * dq[0], l * dq[1], 0.0], [q[0], q[1], -APEX]];
+        let w = contact_motion(s, xw, e, e1, e2);
+        let ds = add3(mul3(xw[0], w[0]), mul3(xw[1], w[1]));
+        ([e, p, s, dp, ds], [tau, l, w[0]])
+    }
+
+    /// What `cut` round the whole rim does to the area: the blend's face added, and the strips of
+    /// the cap's plane (or the plate's top) and of the side between the rim and the contacts
+    /// taken away. The plane's strip by Green's theorem, between the rim, `l²` times the bean, and
+    /// the contact's curve; the side's by `∫ τ′ ∫ l|ν(τ)| dl dt` between the rim's level and the
+    /// contact's, for the contact on the ruling `τ` at level `l` (for a round, `τ = t`). By
+    /// Gauss–Legendre on `panels` panels between [`LoftRim::splits`].
+    fn blend_area(&self, bean: &Loop, cut: Cut, panels: usize) -> f64 {
+        let l0 = self.level();
+        let g = |t: f64| -> [f64; 3] {
+            match cut {
+                Cut::Round(r) => {
+                    let b = self.ball(bean, r, t);
+                    let [c, c1, c2] = b.centre;
+                    let a = unit3(sub3(b.on_plane, c));
+                    let m = unit3(sub3(b.on_side, c));
+                    let l = (APEX - b.on_side[2]) / APEX;
+                    [
+                        round_face(r, a, m, c1, c2),
+                        0.5 * (c[0] * c1[1] - c[1] * c1[0]),
+                        LoftRim::side_element(bean, t) * (l0 * l0 - l * l) / 2.0,
+                    ]
+                }
+                Cut::Chamfer(dp, ds) => {
+                    let ([_, p, s, p1, s1], [tau, l, tau1]) =
+                        self.chamfer_motion(bean, t, [dp, ds]);
+                    [
+                        ruled_face(p, s, p1, s1, panels),
+                        0.5 * (p[0] * p1[1] - p[1] * p1[0]),
+                        tau1 * LoftRim::side_element(bean, tau) * (l0 * l0 - l * l) / 2.0,
+                    ]
+                }
+            }
+        };
+        let mut sum = [0.0; 3];
+        for w in self.splits(bean, cut).windows(2) {
+            for (k, x) in sum.iter_mut().enumerate() {
+                *x += swept::gauss(&|t| g(t)[k], w[0], w[1], panels);
+            }
+        }
+        let rim = l0 * l0 * bean.area_term(0.0, bean.n());
+        sum[0] - (rim - sum[1]).abs() - sum[2].abs()
+    }
+
     /// The blend round the rim as a sweep, sampled 64 times a knot span so that its samples
     /// fall on the knots, where the spine's curvature jumps.
     fn sweep(&self, bean: &Loop, cut: Cut) -> Sweep {
@@ -3534,7 +3661,7 @@ fn loft_plate() -> Primitive {
 /// over the bean from the apex (0, 0, 25), so the ball's centre is where three planes meet, in
 /// closed form with its derivatives. The volume by the tube formula along the ball's centre
 /// curve (or the rim), each section by Green's theorem round its boundary, the side's trace in
-/// it found ruling by ruling. Judged by the truth.
+/// it found ruling by ruling. The area as [`LoftRim::blend_area`] works it. Judged by the truth.
 pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
     let bean = Loop::bean();
     let convex = !r.next_u64().is_multiple_of(3);
@@ -3558,11 +3685,13 @@ pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
         ],
     };
     let (base, mut volume) = loft_base(&bean, convex);
+    let mut area = LoftRim::base_area(&bean, convex);
     let mut sweeps = vec![];
     let mut points = vec![];
     for rim in &rims {
         let v = rim.blend_volume(&bean, cut, 4);
         volume += if convex { -v } else { v };
+        area += rim.blend_area(&bean, cut, 4);
         sweeps.push(rim.sweep(&bean, cut));
         points.push(rim.edge(&bean, r.range(0.0, 10.0))[0]);
     }
@@ -3582,6 +3711,7 @@ pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, points, 0.5, radii))]),
         truth: Some(Truth {
             base: base.clone(),
@@ -5459,6 +5589,100 @@ mod tests {
                 assert!(dot3(d, tt).abs() < 1e-10);
             }
         }
+    }
+
+    /// The area `cut` round a loft's rim adds, from flat triangles on the blend's face and the
+    /// side's strip and the polygons of the plane's, on `n` steps round the rim and `m` across.
+    fn loft_blend_area_by_mesh(bean: &Loop, rim: LoftRim, cut: Cut, n: usize, m: usize) -> f64 {
+        let (mut face, mut side) = (Vec::new(), Vec::new());
+        let (mut edge, mut contact) = (Vec::new(), Vec::new());
+        let l0 = rim.level();
+        for i in 0..=n {
+            let t = 10.0 * i as f64 / n as f64;
+            let (across, p, tau, l) = match cut {
+                Cut::Round(r) => {
+                    let b = rim.ball(bean, r, t);
+                    let c = b.centre[0];
+                    let a = unit3(sub3(b.on_plane, c));
+                    let mm = unit3(sub3(b.on_side, c));
+                    let theta = dot3(a, mm).acos();
+                    let w = unit3(sub3(mm, mul3(a, dot3(mm, a))));
+                    let arc = (0..=m)
+                        .map(|j| {
+                            let (sn, cs) = (theta * j as f64 / m as f64).sin_cos();
+                            add3(c, mul3(add3(mul3(a, cs), mul3(w, sn)), r))
+                        })
+                        .collect::<Vec<_>>();
+                    (arc, b.on_plane, t, (APEX - b.on_side[2]) / APEX)
+                }
+                Cut::Chamfer(dp, ds) => {
+                    let (_, p, q, l) = rim.chamfer_contacts(bean, t, [dp, ds]);
+                    let rule = (0..=m)
+                        .map(|j| add3(p, mul3(sub3(q, p), j as f64 / m as f64)))
+                        .collect::<Vec<_>>();
+                    (rule, p, rim.far(bean, cut, t), l)
+                }
+            };
+            face.push(across);
+            side.push(
+                (0..=m)
+                    .map(|j| LoftRim::on_ruling(bean, tau, l0 + (l - l0) * j as f64 / m as f64))
+                    .collect::<Vec<_>>(),
+            );
+            edge.push(rim.edge(bean, t)[0]);
+            contact.push(p);
+        }
+        let shoelace = |pts: &[Vec3]| {
+            0.5 * pts
+                .windows(2)
+                .map(|w| w[0][0] * w[1][1] - w[0][1] * w[1][0])
+                .sum::<f64>()
+        };
+        let plane = (shoelace(&edge) - shoelace(&contact)).abs();
+        mesh_area(&face) - mesh_area(&side) - plane
+    }
+
+    #[test]
+    fn the_lofts_areas_meet_a_mesh_of_the_faces() {
+        let bean = Loop::bean();
+        for rim in LOFT_RIMS {
+            for cut in [
+                Cut::Round(0.5),
+                Cut::Chamfer(0.5, 0.5),
+                Cut::Chamfer(0.25, 0.5),
+            ] {
+                let ours = rim.blend_area(&bean, cut, 4);
+                let finer = rim.blend_area(&bean, cut, 8);
+                assert!(
+                    (ours - finer).abs() < 1e-10,
+                    "{rim:?} {cut:?}: {ours} against {finer}"
+                );
+                let (coarse, along, fine) = (
+                    loft_blend_area_by_mesh(&bean, rim, cut, 1600, 16),
+                    loft_blend_area_by_mesh(&bean, rim, cut, 3200, 16),
+                    loft_blend_area_by_mesh(&bean, rim, cut, 3200, 32),
+                );
+                let by_mesh = fine + (along - coarse) / 3.0 + (fine - along) / 3.0;
+                assert!(
+                    (ours - by_mesh).abs() < 1e-5,
+                    "{rim:?} {cut:?}: {ours} against {by_mesh} ({coarse}, {along}, {fine})"
+                );
+            }
+        }
+        // The loft's own area: the side against a mesh of its rulings.
+        let rows = (0..=2000)
+            .map(|i| {
+                let t = 10.0 * i as f64 / 2000.0;
+                vec![
+                    LoftRim::on_ruling(&bean, t, 1.0),
+                    LoftRim::on_ruling(&bean, t, LOFT_SCALE),
+                ]
+            })
+            .collect::<Vec<_>>();
+        let foot = bean.area_term(0.0, 10.0);
+        let want = mesh_area(&rows) + foot * (1.0 + LOFT_SCALE * LOFT_SCALE);
+        let ours = LoftRim::base_area(&bean, true);
+        assert!((ours - want).abs() < 1e-3, "{ours} against {want}");
     }
 
     #[test]
