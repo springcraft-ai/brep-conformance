@@ -32,10 +32,11 @@ a chain tighter than the ball, and the side of a loft).
   narrows to nothing and carries on; where the convexity changes at a vertex, the chain stops there.
   The end rule decides only where a round ends: along its run the ball rides any rim it can touch.
   Where a chain turns tighter than the ball, the fillet follows the trimmed path of centres, and the
-  corner where that path turns sharply is open within limits, between `s` and the ball pivoting
-  there. Smooth edges and earlier rounds are faces like any other to the ball. A fillet changes
-  nothing farther than the ball's contacts, in place of twice the radius, which was false at knife
-  edges.
+  corner where that path turns sharply is open within limits: within a ball about the turn of radius
+  `radius·(1 + 1/sin(α/2))`, α the angle between the path's two branches, the result lies between
+  `s` and what `s` becomes when the ball pivots there, with no crease. Smooth edges and earlier
+  rounds are faces like any other to the ball. A fillet changes nothing farther than the ball's
+  contacts, in place of twice the radius, which was false at knife edges.
 
 - [`chamfer`](doc/api.md#chamfer), [`chamfer_two`](doc/api.md#chamfer_two) and
   [`fillet_conic`](doc/api.md#fillet_conic) measure their distances straight from the edge, in the

@@ -717,10 +717,10 @@ its run, wherever a face the ball touches ends within the ball's reach, the ball
 where it ends, as at a rim, if it can touch that edge, and otherwise runs straight on. Where a chain
 turns more tightly than the ball can follow, the fillet is the envelope of the balls whose centres
 follow the path of centres with its self-crossing cut away. Where that path turns sharply, the
-corner is open within limits: within a cube of side `4·radius` centred on the turn, the result lies,
-point for point, between `s` and what `s` becomes when the ball pivots there, leaving part of a
-sphere. Outside that cube the fillet is as specified. The corner joins the fillets and faces it
-meets with no crease.
+corner is open within limits: within a ball centred on the turn, of radius `radius·(1 + 1/sin(α/2))`
+where α is the angle between the path's two branches there, the result lies, point for point,
+between `s` and what `s` becomes when the ball pivots there, leaving part of a sphere. Outside that
+ball the fillet is as specified. The corner joins the fillets and faces it meets with no crease.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets. Where
 the boundary of the result is not the boundary of `s`, the boundary of the result has a tangent
