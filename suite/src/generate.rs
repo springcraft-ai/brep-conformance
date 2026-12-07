@@ -10,6 +10,7 @@ use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod blends;
 mod chains;
+mod curved;
 mod drawing;
 mod edits;
 mod hard;
@@ -1332,6 +1333,18 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: rolling::rim_after_a_concave_round_at_once,
     },
     FeatureFamily {
+        name: "fillet-analytic-pairs-sphere-sphere",
+        version: 1,
+        count: 8,
+        draw: curved::analytic_pairs_sphere_sphere,
+    },
+    FeatureFamily {
+        name: "fillet-edge-of-a-slab-top",
+        version: 1,
+        count: 8,
+        draw: curved::edge_of_a_slab_top,
+    },
+    FeatureFamily {
         name: "full-rounds",
         version: 1,
         count: 20,
@@ -1954,6 +1967,18 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 12,
         draw: rolling::sharp_chain_mixed_corners,
+    },
+    Family {
+        name: "fillet-ends-on-a-spline-face",
+        version: 1,
+        count: 12,
+        draw: curved::ends_on_a_spline_face,
+    },
+    Family {
+        name: "fillet-straight-edge-plane-and-bore",
+        version: 1,
+        count: 6,
+        draw: curved::straight_edge_plane_and_bore,
     },
     Family {
         name: "chain-after-union-l",
@@ -8107,13 +8132,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "40ad904a6c80cc04" {
+        if got != "f6f65606878ff062" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "40ad904a6c80cc04");
+        assert_eq!(got, "f6f65606878ff062");
     }
 
     #[test]
