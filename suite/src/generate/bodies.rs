@@ -1,7 +1,7 @@
 //! Rounds and chamfers of solids with curved faces whose result is still a boolean of primitives:
 //! every edge of a convex prism on a curved outline, whose result is the union of the balls inside
 //! it, measured by Steiner's formula; chamfers measured by straight distance on curved faces; and
-//! the round at a turned groove's mouth.
+//! the round at a turned groove's mouth; and a wall's foot through a valley round.
 
 use super::rolling::blend;
 use super::*;
@@ -582,6 +582,226 @@ pub(super) fn groove_mouth(r: &mut Rng) -> FeatureDraw {
     )
 }
 
+/// The foot of `foot-through-a-valley-round`: a floor whose section in xz is flat to x = 0, then a
+/// valley round of radius `rho` (or, for the ridge, a convex round) turning 30°, then a ramp 8
+/// long ending square to itself, with an upright wall along y ≤ 0. Each is drawn as a profile in
+/// xz extruded along y. The floor's top's points: the round's end `p1` and the ramp's end `p2`,
+/// the ramp's direction `t` and the floor's upward normal along it `n`.
+struct Valley {
+    rho: f64,
+    ridge: bool,
+}
+
+const RAMP: f64 = 8.0;
+
+impl Valley {
+    fn sign(&self) -> f64 {
+        if self.ridge { -1.0 } else { 1.0 }
+    }
+
+    /// The ramp's start, its direction and its upward normal, in xz.
+    fn ramp(&self) -> ([f64; 2], [f64; 2], [f64; 2]) {
+        let k = self.sign();
+        let (s, c) = (0.5, 0.75f64.sqrt());
+        (
+            [self.rho * s, k * self.rho * (1.0 - c)],
+            [c, k * s],
+            [-k * s, c],
+        )
+    }
+
+    /// The profile in xz up to `top` (the floor's own top where `top` is `None`), from z = −10.
+    fn profile(&self, top: Option<f64>) -> Vec<Seg> {
+        let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+        let (p1, t, n) = self.ramp();
+        let p2 = [p1[0] + RAMP * t[0], p1[1] + RAMP * t[1]];
+        let low = -10.0;
+        // The square end through p2, down to the bottom and up to `top`.
+        let at = |z: f64| [p2[0] + (z - p2[1]) / n[1] * n[0], z];
+        let mut lp = vec![line([-10.0, low], at(low))];
+        match top {
+            Some(h) => lp.extend([line(at(low), at(h)), line(at(h), [-10.0, h])]),
+            None => {
+                let k = self.sign();
+                lp.extend([
+                    line(at(low), p2),
+                    line(p2, p1),
+                    Seg::Arc {
+                        center: [0.0, k * self.rho],
+                        radius: self.rho,
+                        start: -k * FRAC_PI_2 + k * PI / 6.0,
+                        sweep: -k * PI / 6.0,
+                    },
+                    line([0.0, 0.0], [-10.0, 0.0]),
+                ]);
+            }
+        }
+        let first = match lp.last().unwrap() {
+            Seg::Line { b, .. } => *b,
+            _ => unreachable!(),
+        };
+        lp.push(line(first, [-10.0, low]));
+        lp
+    }
+}
+
+/// A floor in xz extruded along y from `y0` by `w` (toward −y where `w` is negative).
+fn along_y(lp: Vec<Seg>, y0: f64, w: f64) -> Primitive {
+    let (y0, w, z) = if w > 0.0 {
+        (y0 + w, w, [0.0, -1.0, 0.0])
+    } else {
+        (y0, -w, [0.0, -1.0, 0.0])
+    };
+    Primitive::Extrude {
+        frame: Frame {
+            origin: [0.0, y0, 0.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 0.0, 1.0],
+            z,
+        },
+        profile: Profile { loops: vec![lp] },
+        height: w,
+    }
+}
+
+/// The square spandrel of a round of radius `r` between the wall y = 0 and a floor through `from`
+/// along unit `t` in xz, `len` long, its upward normal `n`: the box on the corner less the
+/// cylinder about the ball's centre line.
+fn spandrel(from: [f64; 2], t: [f64; 2], n: [f64; 2], len: f64, r: f64) -> Shape {
+    let o = [from[0], 0.0, from[1]];
+    let tt = [t[0], 0.0, t[1]];
+    let nn = [n[0], 0.0, n[1]];
+    let corner = Primitive::Box {
+        frame: Frame {
+            origin: o,
+            x: tt,
+            y: [0.0, 1.0, 0.0],
+            z: nn,
+        },
+        size: [len, r, r],
+    };
+    let c = [o[0] + r * nn[0], r, o[2] + r * nn[2]];
+    let ball = rod(
+        [c[0] - tt[0], c[1], c[2] - tt[2]],
+        [c[0] + (len + 1.0) * tt[0], c[1], c[2] + (len + 1.0) * tt[2]],
+        r,
+    );
+    Shape::bool(Op::Difference, corner, ball)
+}
+
+/// The foot of a wall on a floor that runs flat, through a valley round of radius `rho` (or a
+/// ridge) turning 30°, and up (or down) a ramp, rounded `r`: one tangent chain. The wall is square
+/// to the floor everywhere and the ends are square to the foot, so the fill is the square
+/// spandrel `A = r²(1 − π/4)` along the flat and the ramp and turned about the round's axis
+/// through 30°, where Pappus gives `(π/6)(ρA ∓ M)`, `M = r³(5/6 − π/4)` its moment from the floor:
+/// added `A·L ∓ (π/6)·M`, L the foot's length. The ball fits the valley up to `r = ρ`, where its
+/// centre's path closes to a point; drawn at 0.5ρ, ρ(1 − 10⁻⁶) and ρ, and between.
+pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
+    let ridge = r.next_u64().is_multiple_of(3);
+    let rho = 1.0;
+    let rad = match r.next_u64() % 4 {
+        0 => 0.5 * rho,
+        1 if !ridge => rho * (1.0 - 1e-6),
+        2 if !ridge => rho,
+        _ => rho * r.range(0.2, if ridge { 2.0 } else { 0.95 }),
+    };
+    let v = Valley { rho, ridge };
+    let floor = along_y(v.profile(None), 0.0, 6.0);
+    let wall = along_y(v.profile(Some(12.0)), 0.0, -5.0);
+    let base = Shape::bool(Op::Union, floor.clone(), wall.clone());
+    let a = rad * rad * (1.0 - FRAC_PI_4);
+    let m = rad.ppowi(3) * (5.0 / 6.0 - FRAC_PI_4);
+    let k = v.sign();
+    let len = 10.0 + rho * PI / 6.0 + RAMP;
+    let fill = a * len - k * PI / 6.0 * m;
+    // The floor's and the wall's own volumes: the floor's profile over 6, and the wall's over 5.
+    let volume = floor.volume() + wall.volume() + fill;
+    let (p1, t, n) = v.ramp();
+    // The turned piece, about the round's axis along y, from the floor point at x = 0 to p1.
+    let (x_axis, z_axis, section) = if ridge {
+        (
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            vec![
+                Seg::Line {
+                    a: [rho, 0.0],
+                    b: [rho + rad, 0.0],
+                },
+                Seg::Arc {
+                    center: [rho + rad, rad],
+                    radius: rad,
+                    start: -FRAC_PI_2,
+                    sweep: -FRAC_PI_2,
+                },
+                Seg::Line {
+                    a: [rho, rad],
+                    b: [rho, 0.0],
+                },
+            ],
+        )
+    } else {
+        (
+            [0.0, 0.0, -1.0],
+            [0.0, -1.0, 0.0],
+            vec![
+                Seg::Line {
+                    a: [rho, 0.0],
+                    b: [rho - rad, 0.0],
+                },
+                Seg::Arc {
+                    center: [rho - rad, -rad],
+                    radius: rad,
+                    start: FRAC_PI_2,
+                    sweep: -FRAC_PI_2,
+                },
+                Seg::Line {
+                    a: [rho, -rad],
+                    b: [rho, 0.0],
+                },
+            ],
+        )
+    };
+    let cross = |a: Vec3, b: Vec3| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let turned = Primitive::Revolve {
+        frame: Frame {
+            origin: [0.0, 0.0, k * rho],
+            x: x_axis,
+            y: cross(z_axis, x_axis),
+            z: z_axis,
+        },
+        profile: Profile {
+            loops: vec![section],
+        },
+        angle: PI / 6.0,
+    };
+    let pieces = [
+        spandrel([-10.0, 0.0], [1.0, 0.0], [0.0, 1.0], 10.0, rad),
+        turned.into(),
+        spandrel(p1, t, n, RAMP, rad),
+    ];
+    let want = pieces
+        .into_iter()
+        .fold(base.clone(), |s, p| Shape::bool(Op::Union, s, p));
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(blend(
+            Act::Fillet,
+            vec![[r.range(-9.0, -1.0), 0.0, 0.0]],
+            rad,
+            vec![],
+        ))]),
+        variant: Some("fillets/foot-through-a-valley-round"),
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,6 +938,48 @@ mod tests {
             let on_ball = f.radii[0];
             assert!(((a[0] - rim[0]).hypot(a[1] - rim[1]) - on_ball).abs() < 1e-12);
             assert!((a[0].hypot(a[1]) - 5.0).abs() < 1e-12);
+        }
+    }
+
+    /// The valley's fill against a jittered sample of the shape it names, near the round.
+    #[test]
+    fn a_valleys_foot_fills_its_closed_form() {
+        let mut rng = Rng::new(8);
+        let mut jitter = Rng::new(9);
+        for _ in 0..4 {
+            let (base, want, exact) = foot_through_a_valley_round(&mut rng);
+            let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
+                unreachable!()
+            };
+            let r = f.size;
+            let base_v = match &base {
+                Shape::Bool(_, a, b) => match (&**a, &**b) {
+                    (Shape::Prim(a), Shape::Prim(b)) => a.volume() + b.volume(),
+                    _ => unreachable!(),
+                },
+                _ => unreachable!(),
+            };
+            let fill = exact.result_volume.unwrap() - base_v;
+            // Sample the box by the foot: x in [−10, 10], y in [0, r], z in [−6, 6].
+            let (lo, hi) = ([-10.0, 0.0, -6.0], [10.0, r, 6.0]);
+            let n = [160, 16, 96];
+            let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
+            let mut got = 0.0;
+            for i in 0..n[0] {
+                for j in 0..n[1] {
+                    for k in 0..n[2] {
+                        let q = [i, j, k].map(|x| x as f64 + jitter.range(0.0, 1.0));
+                        let q = [0, 1, 2].map(|a| lo[a] + q[a] * (hi[a] - lo[a]) / n[a] as f64);
+                        if crate::oracle::contains(&want, q) && !crate::oracle::contains(&base, q) {
+                            got += cell;
+                        }
+                    }
+                }
+            }
+            assert!(
+                (got - fill).abs() < 0.03 * fill + 2.0 * cell,
+                "{got} {fill} {r}"
+            );
         }
     }
 }
