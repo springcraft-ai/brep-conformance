@@ -18,6 +18,7 @@ mod drawing;
 mod edits;
 mod faces;
 mod files;
+mod hair;
 mod hard;
 mod parts;
 mod paths;
@@ -1853,6 +1854,18 @@ pub const FAMILIES: &[Family] = &[
         draw: equal_sections_loft,
     },
     Family {
+        name: "lofts-equal-holed-sections",
+        version: 1,
+        count: 8,
+        draw: bends::holed_equal_lofts,
+    },
+    Family {
+        name: "lofts-equal-curved-sections",
+        version: 1,
+        count: 8,
+        draw: bends::curved_equal_lofts,
+    },
+    Family {
         name: "mirror-joins",
         version: 1,
         count: 32,
@@ -2564,6 +2577,24 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: cuts::shaft_off_bore,
+    },
+    Family {
+        name: "key-in-pocket",
+        version: 1,
+        count: 14,
+        draw: hair::key_in_pocket,
+    },
+    Family {
+        name: "plane-along-tilted-hole",
+        version: 1,
+        count: 3,
+        draw: hair::plane_along_tilted_hole,
+    },
+    Family {
+        name: "spline-prisms-low-degree",
+        version: 1,
+        count: 9,
+        draw: hair::spline_prisms,
     },
     Family {
         name: "spheroids",
@@ -8378,13 +8409,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5512ad3c11c87fd5" {
+        if got != "85860bf9d80c103a" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5512ad3c11c87fd5");
+        assert_eq!(got, "85860bf9d80c103a");
     }
 
     #[test]

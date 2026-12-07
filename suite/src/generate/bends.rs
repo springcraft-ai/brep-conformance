@@ -1,7 +1,9 @@
 //! Sweeps: a disc carried round a bend as tight as it can take, or tighter, which must be refused,
-//! and a profile off a straight path twisted through many turns.
+//! and a profile off a straight path twisted through many turns. Lofts through equal sections,
+//! with holes and curved outlines, which leave one answer: their prism.
 
 use super::cuts::frame_box;
+use super::faces::ellipse_arc;
 use super::*;
 
 fn pick(r: &mut Rng, n: usize) -> usize {
@@ -105,6 +107,102 @@ pub(super) fn twisted_sweep(r: &mut Rng) -> Drawn {
     (a.into(), around.into(), exact)
 }
 
+fn square(half: f64, start: usize) -> Vec<Seg> {
+    let c = [[-half, -half], [half, -half], [half, half], [-half, half]];
+    let mut segs: Vec<Seg> = (0..4)
+        .map(|i| Seg::Line {
+            a: c[i],
+            b: c[(i + 1) % 4],
+        })
+        .collect();
+    segs.rotate_left(start % 4);
+    segs
+}
+
+/// A loft through `n` equal sections from `outline(k)`, 3 to 5 apart, whose one answer is the
+/// prism of the first.
+fn equal_loft(r: &mut Rng, outline: impl Fn(usize) -> Profile, test: &'static str) -> Drawn {
+    let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
+    let frame = turned_frame(r, origin);
+    let n = 3 + pick(r, 2);
+    let (mut heights, mut profiles, mut h) = (Vec::new(), Vec::new(), 0.0);
+    for k in 0..n {
+        profiles.push(outline(k));
+        heights.push(h);
+        if k + 1 < n {
+            h += r.range(3.0, 5.0);
+        }
+    }
+    let prism = Primitive::Extrude {
+        frame,
+        profile: outline(0),
+        height: h,
+    };
+    let exact = Exact {
+        loft: Some(LoftThrough {
+            frame,
+            profiles,
+            heights,
+            outline: Vec::new(),
+        }),
+        loft_is_b: true,
+        variant: Some(test),
+        ..Default::default()
+    };
+    (prism.clone().into(), prism.into(), exact)
+}
+
+/// A smooth loft through equal sections with holes is the holed prism, `(A − a)·h`, whatever
+/// order each section lists its loops in: a square of 24 with a hole of radius 6, the hole listed
+/// first in every other section, or with two holes of radius 3 listed in opposite orders, so a
+/// kernel pairing holes by their place in the list crosses them.
+pub(super) fn holed_equal_lofts(r: &mut Rng) -> Drawn {
+    let two = pick(r, 2) == 1;
+    let start = pick(r, 4);
+    let outline = move |k: usize| {
+        let outer = square(12.0, start + k);
+        let mut loops = if two {
+            vec![
+                outer,
+                circle([-6.0, 0.0], 3.0, false),
+                circle([6.0, 0.0], 3.0, false),
+            ]
+        } else {
+            vec![outer, circle([0.0, 0.0], 6.0, false)]
+        };
+        if k % 2 == 1 {
+            loops.reverse();
+        }
+        Profile { loops }
+    };
+    equal_loft(r, outline, "constructions/loft-through-sections-with-holes")
+}
+
+/// A smooth loft through equal circles of radius 5 is the cylinder, and through equal ellipses of
+/// semi-axes 6 and 3, each starting a quarter turn on from the one below, the elliptic cylinder.
+pub(super) fn curved_equal_lofts(r: &mut Rng) -> Drawn {
+    let ellipse = pick(r, 2) == 1;
+    let outline = move |k: usize| {
+        let lp = if ellipse {
+            let t0 = FRAC_PI_2 * k as f64;
+            (0..4)
+                .map(|i| {
+                    let t = t0 + FRAC_PI_2 * i as f64;
+                    ellipse_arc(6.0, 3.0, t, t + FRAC_PI_2)
+                })
+                .collect()
+        } else {
+            circle([0.0, 0.0], 5.0, true)
+        };
+        Profile { loops: vec![lp] }
+    };
+    equal_loft(
+        r,
+        outline,
+        "constructions/loft-through-ellipses-and-rounded-rectangles",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +215,28 @@ mod tests {
             let (v, s) = (e.intersection_volume.unwrap(), e.intersection_area.unwrap());
             assert!((v - p.volume()).abs() < 1e-6 * v, "{v} {}", p.volume());
             assert!((s - p.area()).abs() < 1e-9 * s, "{s} {}", p.area());
+        }
+    }
+
+    #[test]
+    fn an_equal_loft_is_its_prism_by_area() {
+        for seed in 0..8 {
+            for draw in [holed_equal_lofts, curved_equal_lofts] {
+                let (_, b, e) = draw(&mut Rng::new(seed));
+                let Shape::Prim(Primitive::Extrude { profile, .. }) = b else {
+                    unreachable!()
+                };
+                for p in &e.loft.unwrap().profiles {
+                    assert!((p.area() - profile.area()).abs() < 1e-12 * profile.area());
+                }
+                let want = [
+                    24.0 * 24.0 - 36.0 * PI,
+                    24.0 * 24.0 - 18.0 * PI,
+                    25.0 * PI,
+                    18.0 * PI,
+                ];
+                assert!(want.iter().any(|w| (w - profile.area()).abs() < 1e-9));
+            }
         }
     }
 
