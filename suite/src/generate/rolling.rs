@@ -785,9 +785,499 @@ pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
     )
 }
 
+/// The balls of radius `r` about a disc of radius `eps` square to z at `centre`: turned, the
+/// meridian's rectangle `eps` wide and `2r` high and the half disc beside it. With `eps` under
+/// `r` this is a spindle torus's outer part, which no torus primitive is; at zero, a ball.
+fn balls_about_a_disc(centre: Vec3, eps: f64, r: f64) -> Primitive {
+    if eps == 0.0 {
+        return sphere(centre, r);
+    }
+    Primitive::Revolve {
+        frame: Frame::at(centre),
+        profile: one_loop(vec![
+            Seg::Line {
+                a: [0.0, -r],
+                b: [eps, -r],
+            },
+            Seg::Arc {
+                center: [eps, 0.0],
+                radius: r,
+                start: -FRAC_PI_2,
+                sweep: PI,
+            },
+            Seg::Line {
+                a: [eps, r],
+                b: [0.0, r],
+            },
+            Seg::Line {
+                a: [0.0, r],
+                b: [0.0, -r],
+            },
+        ]),
+        angle: TAU,
+    }
+}
+
+/// A prism on a convex polygon with every corner rounded by ρ, its top loop filleted at `r = ρ`,
+/// or a part in a million or a thousand under it, which the chain families never draw. At `r = ρ`
+/// the ball's centre stands still at each corner, which closes with a ball. The result is the
+/// prism to `h − r` and the inset prism, of corner radius `ρ − r`, swelled by `r` above it:
+/// `V = A(h − r) + A′r + πr²L′/4 + 2πr³/3`, `S = A + L(h − r) + A′ + πrL′/2 + 2πr²`.
+pub(super) fn corner_radius_equals_round(r: &mut Rng) -> FeatureDraw {
+    let pts = convex_polygon(r);
+    let n = pts.len();
+    let rho = round_limit(&pts) * r.range(0.4, 1.0);
+    let rad = rho
+        * match r.next_u64() % 3 {
+            0 => 1.0,
+            1 => 1.0 - 1e-6,
+            _ => 1.0 - 1e-3,
+        };
+    let eps = rho - rad;
+    let h = r.range(2.0 * rho + 1.0, 2.0 * rho + 8.0);
+    let outer = one_loop(rounded(&pts, &vec![rho; n]));
+    let core = inset(&pts, rad);
+    let inner_loop = rounded(&core, &vec![eps; n]);
+    let inner = one_loop(inner_loop.clone());
+    let z = h - rad;
+    let mut shape = Shape::bool(
+        Op::Union,
+        extruded(outer.loops[0].clone(), z),
+        extruded(inner_loop.clone(), h),
+    );
+    // The inset loop's straight runs carry rods, its corners the balls about each corner's disc.
+    for c in inset(&pts, rho) {
+        shape = Shape::bool(
+            Op::Union,
+            shape,
+            balls_about_a_disc([c[0], c[1], z], eps, rad),
+        );
+    }
+    for seg in &inner_loop {
+        if let Seg::Line { a, b } = *seg
+            && (b[0] - a[0]).phypot(b[1] - a[1]) > 1e-9
+        {
+            shape = Shape::bool(Op::Union, shape, rod([a[0], a[1], z], [b[0], b[1], z], rad));
+        }
+    }
+    let i = (r.next_u64() % n as u64) as usize;
+    let (p, q) = (pts[i], pts[(i + 1) % n]);
+    let feature = blend(
+        Act::Fillet,
+        vec![[(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, h]],
+        rad,
+        vec![],
+    );
+    let (a, l) = (outer.area(), outer.perimeter());
+    let (ai, li) = (inner.area(), inner.perimeter());
+    let exact = Exact {
+        result_volume: Some(
+            a * z + ai * rad + PI * rad * rad / 4.0 * li + TAU / 3.0 * rad.ppowi(3),
+        ),
+        result_area: Some(a + l * z + ai + FRAC_PI_2 * rad * li + TAU * rad * rad),
+        variant: Some("fillets/corner-radius-equals-round"),
+        ..Default::default()
+    };
+    (extruded(outer.loops[0].clone(), h), feature, shape, exact)
+}
+
+/// The core polygon `core` swelled by a frustum: between heights `z0` and `z1` the balls of radius
+/// running evenly from `r0` to `r1` about it. Its prism, a cone at each corner and a trapezoid
+/// prism along each side; the Minkowski sum of a convex polygon and a frustum.
+fn swelled_by_a_frustum(core: &[[f64; 2]], z0: f64, z1: f64, r0: f64, r1: f64) -> Shape {
+    let n = core.len();
+    let rise = z1 - z0;
+    let mut shape: Shape = Primitive::Extrude {
+        frame: Frame::at([0.0, 0.0, z0]),
+        profile: polygon(core),
+        height: rise,
+    }
+    .into();
+    for i in 0..n {
+        let (p, q) = (core[i], core[(i + 1) % n]);
+        let tip = cone(Frame::at([p[0], p[1], z0]), r0, r1, rise);
+        shape = Shape::bool(Op::Union, shape, tip);
+        let len = (q[0] - p[0]).phypot(q[1] - p[1]);
+        let u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len, 0.0];
+        let frame = Frame {
+            origin: [p[0], p[1], z0],
+            x: [-u[1], u[0], 0.0],
+            y: [0.0, 0.0, 1.0],
+            z: u,
+        };
+        let section = if r1 <= 1e-12 * r0 {
+            polygon(&[[-r0, 0.0], [r0, 0.0], [0.0, rise]])
+        } else {
+            polygon(&[[-r0, 0.0], [r0, 0.0], [r1, rise], [-r1, rise]])
+        };
+        let side = Primitive::Extrude {
+            frame,
+            profile: section,
+            height: len,
+        };
+        shape = Shape::bool(Op::Union, shape, side);
+    }
+    shape
+}
+
+/// The top loop of a prism on a convex polygon with every corner rounded by ρ, chamfered by
+/// `d < ρ` or at `d = ρ`, where each corner's cone runs to its apex on the corner's axis. The top
+/// at depth `s` is the core polygon swelled by `ρ − s`, so
+/// `V = A·h − (d²/2)(L + 2π(ρ − d/3))`, `L` the core's perimeter, the straight run; or a rounded
+/// pocket through a plate, its rim chamfered, `V = V₀ − (d²/2)(L + 2π(ρ + d/3))`.
+pub(super) fn chamfered_top_loop(r: &mut Rng) -> FeatureDraw {
+    let variant = Some("chamfers/top-loop-of-a-rounded-prism");
+    let root2 = SQRT_2;
+    if r.next_u64().is_multiple_of(3) {
+        let (w, dp, t) = (60.0, 40.0, 10.0);
+        let (cw, cd) = (r.range(18.0, 28.0), r.range(4.0, 8.0));
+        let rho = r.range(2.0, 4.0);
+        let d = r.range(0.5, 1.5);
+        let c = [w / 2.0, dp / 2.0];
+        let core = rect(
+            [c[0] - cw / 2.0, c[1] - cd / 2.0],
+            [c[0] + cw / 2.0, c[1] + cd / 2.0],
+        );
+        let hole: Vec<Seg> = rounded(&inset(&core, -rho), &[rho; 4])
+            .into_iter()
+            .rev()
+            .map(|s| match s {
+                Seg::Line { a, b } => Seg::Line { a: b, b: a },
+                Seg::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => Seg::Arc {
+                    center,
+                    radius,
+                    start: start + sweep,
+                    sweep: -sweep,
+                },
+                other => other,
+            })
+            .collect();
+        let plate = Primitive::Extrude {
+            frame: Frame::at([0.0; 3]),
+            profile: Profile {
+                loops: vec![plane::sharp(&rect([0.0, 0.0], [w, dp])), hole],
+            },
+            height: t,
+        };
+        let (per, round_len) = (2.0 * (cw + cd), TAU * rho);
+        let a_hole = cw * cd + per * rho + PI * rho * rho;
+        let v0 = (w * dp - a_hole) * t;
+        let s0 = 2.0 * (w * dp - a_hole) + 2.0 * (w + dp) * t + (per + round_len) * t;
+        let volume = v0 - d * d / 2.0 * (per + TAU * (rho + d / 3.0));
+        let ring = per * d + PI * ((rho + d).ppowi(2) - rho * rho);
+        let cut = root2 * d * per + PI * (2.0 * rho + d) * root2 * d;
+        let area = s0 - ring - (per + round_len) * d + cut;
+        let flare = swelled_by_a_frustum(&core, t - d, t, rho, rho + d);
+        let point = [c[0], c[1] - cd / 2.0 - rho, t];
+        let exact = Exact {
+            result_volume: Some(volume),
+            result_area: Some(area),
+            variant,
+            ..Default::default()
+        };
+        let want = Shape::bool(Op::Difference, plate.clone(), flare);
+        return (
+            plate,
+            blend(Act::Chamfer, vec![point], d, vec![]),
+            want,
+            exact,
+        );
+    }
+    let pts = convex_polygon(r);
+    let n = pts.len();
+    let rho = round_limit(&pts) * r.range(0.4, 1.0);
+    let d = if r.next_u64().is_multiple_of(2) {
+        rho
+    } else {
+        rho * r.range(0.2, 0.9)
+    };
+    let h = r.range(d + 1.0, d + 8.0);
+    let outer = one_loop(rounded(&pts, &vec![rho; n]));
+    let core = inset(&pts, rho);
+    let core_profile = polygon(&core);
+    let (ac, per) = (core_profile.area(), core_profile.perimeter());
+    let (a, l) = (outer.area(), outer.perimeter());
+    let top = ac + per * (rho - d) + PI * (rho - d).ppowi(2);
+    let volume = a * h - d * d / 2.0 * (per + TAU * (rho - d / 3.0));
+    let cut = root2 * d * per + PI * (2.0 * rho - d) * root2 * d;
+    let area = a + top + l * (h - d) + cut;
+    let want = Shape::bool(
+        Op::Union,
+        extruded(outer.loops[0].clone(), h - d),
+        swelled_by_a_frustum(&core, h - d, h, rho, rho - d),
+    );
+    let i = (r.next_u64() % n as u64) as usize;
+    let (p, q) = (pts[i], pts[(i + 1) % n]);
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant,
+        ..Default::default()
+    };
+    let point = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, h];
+    (
+        extruded(outer.loops[0].clone(), h),
+        blend(Act::Chamfer, vec![point], d, vec![]),
+        want,
+        exact,
+    )
+}
+
+fn dot3(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub3(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn unit_3(v: Vec3) -> Vec3 {
+    let l = dot3(v, v).sqrt();
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
+/// A convex polyhedron as the half-spaces `n·x ≤ c`, `n` unit: its corners, and each face's
+/// corners in order counter-clockwise seen from outside, with the face's plane; a face that has
+/// shrunk to an edge or a point is left out.
+struct Polytope {
+    corners: Vec<Vec3>,
+    faces: Vec<(usize, Vec<usize>)>,
+}
+
+impl Polytope {
+    fn of(planes: &[(Vec3, f64)]) -> Polytope {
+        let size = planes.iter().map(|p| p.1.abs()).fold(1.0, f64::max);
+        let tol = 1e-9 * size;
+        let mut corners: Vec<Vec3> = Vec::new();
+        let n = planes.len();
+        for i in 0..n {
+            for j in i + 1..n {
+                for k in j + 1..n {
+                    let (a, b, c) = (planes[i].0, planes[j].0, planes[k].0);
+                    let bc = cross3(b, c);
+                    let det = dot3(a, bc);
+                    if det.abs() < 1e-12 {
+                        continue;
+                    }
+                    // Cramer's rule: x = (cₐ (b × c) + c_b (c × a) + c_c (a × b)) / det.
+                    let (ca, ab) = (cross3(c, a), cross3(a, b));
+                    let x = [0, 1, 2].map(|m| {
+                        (planes[i].1 * bc[m] + planes[j].1 * ca[m] + planes[k].1 * ab[m]) / det
+                    });
+                    let inside = planes.iter().all(|&(nn, cc)| dot3(nn, x) <= cc + tol);
+                    if inside
+                        && !corners
+                            .iter()
+                            .any(|q| dot3(sub3(*q, x), sub3(*q, x)) < tol * tol)
+                    {
+                        corners.push(x);
+                    }
+                }
+            }
+        }
+        let mut faces = Vec::new();
+        for (f, &(nn, cc)) in planes.iter().enumerate() {
+            let on: Vec<usize> = (0..corners.len())
+                .filter(|&v| (dot3(nn, corners[v]) - cc).abs() <= tol)
+                .collect();
+            if on.len() < 3 {
+                continue;
+            }
+            let mid = on.iter().fold([0.0; 3], |m, &v| {
+                [0, 1, 2].map(|k| m[k] + corners[v][k] / on.len() as f64)
+            });
+            let x = unit_3(sub3(corners[on[0]], mid));
+            let y = cross3(nn, x);
+            let mut ring = on.clone();
+            ring.sort_by(|&a, &b| {
+                let (da, db) = (sub3(corners[a], mid), sub3(corners[b], mid));
+                let ta = dot3(da, y).patan2(dot3(da, x));
+                let tb = dot3(db, y).patan2(dot3(db, x));
+                ta.total_cmp(&tb)
+            });
+            faces.push((f, ring));
+        }
+        Polytope { corners, faces }
+    }
+
+    /// Each edge once: its two corners and the planes of the two faces that meet there.
+    fn edges(&self) -> Vec<(usize, usize, usize, usize)> {
+        let mut out = Vec::new();
+        for (fi, (pa, ring)) in self.faces.iter().enumerate() {
+            for k in 0..ring.len() {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                for (pb, other) in &self.faces[fi + 1..] {
+                    let m = other.len();
+                    if (0..m).any(|l| other[l] == b && other[(l + 1) % m] == a) {
+                        out.push((a, b, *pa, *pb));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Volume and area, by the divergence theorem over the faces.
+    fn measure(&self, planes: &[(Vec3, f64)]) -> (f64, f64) {
+        let (mut v, mut s) = (0.0, 0.0);
+        for (f, ring) in &self.faces {
+            let p0 = self.corners[ring[0]];
+            let mut a = 0.0;
+            for k in 1..ring.len() - 1 {
+                let (p1, p2) = (self.corners[ring[k]], self.corners[ring[k + 1]]);
+                a += dot3(cross3(sub3(p1, p0), sub3(p2, p0)), planes[*f].0) / 2.0;
+            }
+            s += a;
+            v += a * planes[*f].1 / 3.0;
+        }
+        (v, s)
+    }
+}
+
+/// A convex polyhedron with every edge filleted by `r` in one call: the union of the balls of
+/// radius `r` inside it, which is its core, the polyhedron shrunk by `r`, swelled by `r` again:
+/// the core, a prism `r` high on each face, a rod along each edge and a ball at each corner. By
+/// Steiner's formula, `V = V′ + S′r + M′r² + 4πr³/3` and `S = S′ + 2M′r + 4πr²`, with `M′` the sum
+/// over the core's edges of their length times half the angle between their faces' normals (J.
+/// Steiner, 1840; see R. Schneider, *Convex Bodies: The Brunn–Minkowski Theory*, 2nd ed., 2014,
+/// §4.2). The octahedron `|x| + |y| + |z| ≤ 10`, four faces at a corner; a pyramid whose apex no
+/// ball fits, so its core is a hip roof; and a parallelepiped with no square corner.
+pub(super) fn every_edge_of_a_convex_polyhedron(r: &mut Rng) -> Drawn {
+    let plane_through = |n: Vec3, p: Vec3| {
+        let n = unit_3(n);
+        (n, dot3(n, p))
+    };
+    let (planes, rad): (Vec<(Vec3, f64)>, f64) = match r.next_u64() % 3 {
+        0 => {
+            let a = r.range(8.0, 12.0);
+            let mut out = Vec::new();
+            for k in 0..8 {
+                let n = [0, 1, 2].map(|m| if k & (1 << m) == 0 { 1.0 } else { -1.0 });
+                out.push(plane_through(n, [n[0] * a, 0.0, 0.0]));
+            }
+            (out, a * r.range(0.1, 0.25))
+        }
+        1 => {
+            let (w, d, h) = (r.range(8.0, 12.0), r.range(5.0, 7.0), r.range(10.0, 14.0));
+            let apex = [0.0, 0.0, h];
+            let out = vec![
+                ([0.0, 0.0, -1.0], 0.0),
+                plane_through([h, 0.0, w], apex),
+                plane_through([-h, 0.0, w], apex),
+                plane_through([0.0, h, d], apex),
+                plane_through([0.0, -h, d], apex),
+            ];
+            (out, r.range(1.0, 2.0))
+        }
+        _ => {
+            let a = [r.range(7.0, 9.0), 0.0, 0.0];
+            let b = [r.range(-1.0, 1.0), r.range(3.5, 4.5), 0.0];
+            let c = [r.range(6.0, 9.0), r.range(4.0, 6.0), r.range(2.5, 3.5)];
+            let mut out = Vec::new();
+            for (u, v, w) in [(a, b, c), (b, c, a), (c, a, b)] {
+                let n = unit_3(cross3(u, v));
+                let n = if dot3(n, w) > 0.0 {
+                    n
+                } else {
+                    [-n[0], -n[1], -n[2]]
+                };
+                // The face through the origin, and its twin through the far corner `w`.
+                out.push(([-n[0], -n[1], -n[2]], 0.0));
+                out.push((n, dot3(n, w)));
+            }
+            (out, r.range(0.3, 0.6))
+        }
+    };
+    let solid = Polytope::of(&planes);
+    let core_planes: Vec<(Vec3, f64)> = planes.iter().map(|&(n, c)| (n, c - rad)).collect();
+    let core = Polytope::of(&core_planes);
+    let halfspaces = |ps: &[(Vec3, f64)]| -> Shape {
+        let mut shape: Option<Shape> = None;
+        for &(n, c) in ps {
+            let y = unit_3(cross3(
+                n,
+                if n[0].abs() < 0.9 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 1.0, 0.0]
+                },
+            ));
+            let h = halfspace([n[0] * c, n[1] * c, n[2] * c], [-n[0], -n[1], -n[2]], y);
+            shape = Some(match shape {
+                None => h.into(),
+                Some(s) => Shape::bool(Op::Intersection, s, h),
+            });
+        }
+        shape.unwrap_or_else(|| unreachable!("a polyhedron has faces"))
+    };
+    let mut want = halfspaces(&core_planes);
+    for (f, ring) in &core.faces {
+        let n = core_planes[*f].0;
+        let o = core.corners[ring[0]];
+        let x = unit_3(sub3(core.corners[ring[1]], o));
+        let y = cross3(n, x);
+        let pts: Vec<[f64; 2]> = ring
+            .iter()
+            .map(|&v| {
+                let d = sub3(core.corners[v], o);
+                [dot3(d, x), dot3(d, y)]
+            })
+            .collect();
+        let prism = Primitive::Extrude {
+            frame: Frame {
+                origin: o,
+                x,
+                y,
+                z: n,
+            },
+            profile: polygon(&pts),
+            height: rad,
+        };
+        want = Shape::bool(Op::Union, want, prism);
+    }
+    let mut bend = 0.0;
+    for (a, b, fa, fb) in core.edges() {
+        let (p, q) = (core.corners[a], core.corners[b]);
+        want = Shape::bool(Op::Union, want, rod(p, q, rad));
+        let turn = dot3(core_planes[fa].0, core_planes[fb].0)
+            .clamp(-1.0, 1.0)
+            .pacos();
+        bend += dot3(sub3(q, p), sub3(q, p)).sqrt() * turn / 2.0;
+    }
+    for &c in &core.corners {
+        want = Shape::bool(Op::Union, want, sphere(c, rad));
+    }
+    let (v0, s0) = core.measure(&core_planes);
+    let volume = v0 + s0 * rad + bend * rad * rad + 4.0 * PI / 3.0 * rad.ppowi(3);
+    let area = s0 + 2.0 * bend * rad + 4.0 * PI * rad * rad;
+    let points = solid
+        .edges()
+        .iter()
+        .map(|&(a, b, _, _)| {
+            let t = r.range(0.3, 0.7);
+            let (p, q) = (solid.corners[a], solid.corners[b]);
+            [0, 1, 2].map(|k| p[k] + t * (q[k] - p[k]))
+        })
+        .collect();
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        chain: Some(vec![Step::Act(blend(Act::Fillet, points, rad, vec![]))]),
+        variant: Some("fillets/every-edge-of-a-convex-polyhedron"),
+        ..Default::default()
+    };
+    (halfspaces(&planes), want, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::oracle;
 
     /// The issue's worked figures: a hemisphere R 10 rounded 2 has its round's centre at (√60, 2);
     /// a quarter tube R 20, r 5 rounded 1 at (20 + √15, 1).
@@ -896,5 +1386,92 @@ mod tests {
             "{} {pappus}",
             disc.volume()
         );
+    }
+
+    /// How far a point lies inside a loop, from its nearest segment; negative outside.
+    fn depth(lp: &[Seg], q: [f64; 2]) -> f64 {
+        let d = lp
+            .iter()
+            .map(|s| plane::distance(s, q))
+            .fold(f64::INFINITY, f64::min);
+        if one_loop(lp.to_vec()).contains(q) {
+            d
+        } else {
+            -d
+        }
+    }
+
+    /// The blended prisms' boolean of primitives holds just the points the blends' definitions
+    /// do: a chamfered top loop, the points at depth `s` below the top at least `d − s` inside the
+    /// outline; a top loop rounded at the corner radius, the points within the ball's reach of
+    /// the inset loop.
+    #[test]
+    fn blended_top_loops_hold_what_their_definitions_do() {
+        let mut rng = Rng::new(11);
+        let mut checked = 0;
+        for k in 0..24 {
+            let (base, f, want, _) = if k % 2 == 0 {
+                chamfered_top_loop(&mut rng)
+            } else {
+                corner_radius_equals_round(&mut rng)
+            };
+            let Primitive::Extrude {
+                profile, height: h, ..
+            } = &base
+            else {
+                unreachable!()
+            };
+            if profile.loops.len() > 1 {
+                continue;
+            }
+            let lp = &profile.loops[0];
+            let size = f.size;
+            let bx = oracle::bounds(&want).unwrap();
+            for p in oracle::samples(bx, 3000) {
+                let inside = depth(lp, [p[0], p[1]]);
+                let below = h - p[2];
+                let held = if f.act == Act::Chamfer {
+                    inside >= 0.0 && below >= 0.0 && p[2] >= 0.0 && inside >= size - below
+                } else {
+                    let up = size - below;
+                    let reach = (size * size - up * up).max(0.0).sqrt();
+                    inside >= 0.0
+                        && below >= 0.0
+                        && p[2] >= 0.0
+                        && (up <= 0.0 || inside - size >= -reach)
+                };
+                let margin = (inside - size).abs().min(below.abs()).min(inside.abs());
+                if margin > 1e-6 {
+                    assert_eq!(oracle::contains(&want, p), held, "{p:?} {f:?}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 30000, "{checked}");
+    }
+
+    /// The octahedron |x| + |y| + |z| ≤ 10 at r = 2: its core is the octahedron of 10 − 2√3,
+    /// whose edges total 12·√2·s and turn by acos(1/3) each.
+    #[test]
+    fn an_octahedrons_core_has_steiners_edge_sum() {
+        let planes: Vec<(Vec3, f64)> = (0..8)
+            .map(|k| {
+                let n = [0, 1, 2].map(|m| if k & (1 << m) == 0 { 1.0 } else { -1.0 });
+                (unit_3(n), 10.0 / 3f64.sqrt() - 2.0)
+            })
+            .collect();
+        let core = Polytope::of(&planes);
+        assert_eq!(core.corners.len(), 6);
+        assert_eq!(core.faces.len(), 8);
+        let s = 10.0 - 2.0 * 3f64.sqrt();
+        let mut bend = 0.0;
+        for (a, b, fa, fb) in core.edges() {
+            let d = sub3(core.corners[a], core.corners[b]);
+            bend += dot3(d, d).sqrt() * dot3(planes[fa].0, planes[fb].0).pacos() / 2.0;
+        }
+        let want = 12.0 * SQRT_2 * s * (1.0f64 / 3.0).pacos() / 2.0;
+        assert!((bend - want).abs() < 1e-12, "{bend} {want}");
+        let (v, _) = core.measure(&planes);
+        assert!((v - 4.0 / 3.0 * s.ppowi(3)).abs() < 1e-11, "{v}");
     }
 }

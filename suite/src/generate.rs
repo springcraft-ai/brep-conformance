@@ -1314,6 +1314,18 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: rolling::rides_a_rim_turned,
     },
     FeatureFamily {
+        name: "fillet-corner-radius-equals-round",
+        version: 1,
+        count: 12,
+        draw: rolling::corner_radius_equals_round,
+    },
+    FeatureFamily {
+        name: "chamfer-top-loop-rounded",
+        version: 1,
+        count: 12,
+        draw: rolling::chamfered_top_loop,
+    },
+    FeatureFamily {
         name: "full-rounds",
         version: 1,
         count: 20,
@@ -1912,6 +1924,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 12,
         draw: rolling::rides_a_rim_along_its_edge,
+    },
+    Family {
+        name: "fillet-every-edge-of-a-convex-polyhedron",
+        version: 1,
+        count: 9,
+        draw: rolling::every_edge_of_a_convex_polyhedron,
     },
     Family {
         name: "chain-after-union-l",
@@ -8065,13 +8083,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "687b2038f55005cf" {
+        if got != "f187879fc2e9ee0e" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "687b2038f55005cf");
+        assert_eq!(got, "f187879fc2e9ee0e");
     }
 
     #[test]
