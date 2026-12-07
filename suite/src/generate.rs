@@ -1832,6 +1832,12 @@ pub const FAMILIES: &[Family] = &[
         draw: |r| pair(limits::slab_inside(r)),
     },
     Family {
+        name: "restarted-extrusions",
+        version: 1,
+        count: 16,
+        draw: |r| pair(restarted_extrusions(r)),
+    },
+    Family {
         name: "horn-tori",
         version: 1,
         count: 8,
@@ -4000,6 +4006,56 @@ fn extrusions(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     };
     let b = crossing(r, [0.0, 0.0, height / 2.0], 6.0);
     (a, b, Exact::default())
+}
+
+/// The extrusions' profiles drawn from another start: each loop's segments turned round so it
+/// begins at another one, and one time in two its outline drawn as two arcs or lines where the
+/// first was one, split at its middle. The point set is the same, so the closed forms are.
+fn restarted_extrusions(r: &mut Rng) -> (Primitive, Primitive, Exact) {
+    let (mut a, b, _) = extrusions(r);
+    if let Primitive::Extrude { profile, .. } = &mut a {
+        for lp in &mut profile.loops {
+            let k = (r.next_u64() % lp.len() as u64) as usize;
+            lp.rotate_left(k);
+        }
+        if r.next_u64().is_multiple_of(2) {
+            let first = profile.loops[0].remove(0);
+            let halves: Vec<Seg> = match first {
+                Seg::Line { a, b } => {
+                    let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                    vec![Seg::Line { a, b: m }, Seg::Line { a: m, b }]
+                }
+                Seg::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => vec![
+                    Seg::Arc {
+                        center,
+                        radius,
+                        start,
+                        sweep: sweep / 2.0,
+                    },
+                    Seg::Arc {
+                        center,
+                        radius,
+                        start: start + sweep / 2.0,
+                        sweep: sweep / 2.0,
+                    },
+                ],
+                other => vec![other],
+            };
+            for (i, h) in halves.into_iter().enumerate() {
+                profile.loops[0].insert(i, h);
+            }
+        }
+    }
+    let exact = Exact {
+        variant: Some("constructions/profile-drawn-from-another-start"),
+        ..Default::default()
+    };
+    (a, b, exact)
 }
 
 /// One primitive of the kind asked for, anywhere and at any tilt, crossed by a second solid: the
@@ -8128,13 +8184,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c11fe5ef347e2ecc" {
+        if got != "3737d7d401f8a8a8" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c11fe5ef347e2ecc");
+        assert_eq!(got, "3737d7d401f8a8a8");
     }
 
     #[test]
@@ -8173,6 +8229,31 @@ mod tests {
             (a - 1.0).abs() < 1e-12 && (l - 4.0).abs() < 1e-12,
             "{a} {l}"
         );
+    }
+
+    #[test]
+    fn a_profile_drawn_from_another_start_holds_the_same_region() {
+        for seed in 0..40 {
+            let (a, _, _) = extrusions(&mut Rng::new(seed));
+            let (b, _, _) = restarted_extrusions(&mut Rng::new(seed));
+            let (Primitive::Extrude { profile: p, .. }, Primitive::Extrude { profile: q, .. }) =
+                (&a, &b)
+            else {
+                panic!("extrusions")
+            };
+            assert!((p.area() - q.area()).abs() < 1e-12 * p.area().abs());
+            assert!((p.perimeter() - q.perimeter()).abs() < 1e-12 * p.perimeter());
+            assert!((a.volume() - b.volume()).abs() < 1e-12 * a.volume());
+            let (lo, hi) = p.bounds();
+            for k in 0..400 {
+                let (u, v) = (
+                    (k as f64 * 0.618_034).fract(),
+                    (k as f64 * 0.754_878).fract(),
+                );
+                let x = [lo[0] + (hi[0] - lo[0]) * u, lo[1] + (hi[1] - lo[1]) * v];
+                assert_eq!(p.contains(x), q.contains(x), "seed {seed} at {x:?}");
+            }
+        }
     }
 
     #[test]
