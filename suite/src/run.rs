@@ -825,9 +825,14 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
     }
     // Q4: outside the corner, each edge is as a fillet of its own radius makes it.
     if let Some(zone) = &sound.zone {
+        // A zone that is a union is taken away a part at a time, so no part need be joined to
+        // another it may not touch.
         let outside = attempt(|| {
-            let zone = construct(k, zone)?;
-            let outside = k.difference(&s, &zone)?;
+            let mut outside = s.clone();
+            for part in united(zone) {
+                let part = build(k, part)?;
+                outside = k.difference(&outside, &part)?;
+            }
             k.volume(&outside)
         });
         match outside {
@@ -892,7 +897,7 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
         let within = sound
             .zone
             .as_ref()
-            .and_then(|z| oracle::bounds(&Shape::Prim(z.clone())))
+            .and_then(oracle::bounds)
             .or_else(|| oracle::bounds(&c.a));
         match within.map(|bx| attempt(|| crate::sound::between(k, &s, limits, bx))) {
             Some(Ok((ok, detail))) => check("Q10", ok, detail),
@@ -919,6 +924,18 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
     );
     let ok = checks.iter().all(|c| c["ok"] == json!(true));
     header(if ok { Outcome::Pass } else { Outcome::Fail }, ops, checks)
+}
+
+/// The parts a shape joins by union, in order: the shape itself where it is no union.
+fn united(s: &Shape) -> Vec<&Shape> {
+    match s {
+        Shape::Bool(Op::Union, a, b) => {
+            let mut parts = united(a);
+            parts.extend(united(b));
+            parts
+        }
+        _ => vec![s],
+    }
 }
 
 /// What the scans across a result's blend find: Q11, no crease; Q12, where a scan asks, no jump

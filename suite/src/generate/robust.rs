@@ -395,7 +395,7 @@ pub(super) fn mixed_corner(r: &mut Rng) -> FeatureDraw {
         .push(upright_mirror([t, t], [0.5f64.sqrt(), 0.5f64.sqrt()]));
     let exact = Exact {
         sound: Some(Sound {
-            zone: Some(zone),
+            zone: Some(zone.into()),
             outside,
             least: outside + inside - 2.0 * strip,
             most: outside + inside + strip,

@@ -257,7 +257,7 @@ pub(super) fn setback_corner(r: &mut Rng, blend: Act) -> FeatureDraw {
     );
     let exact = Exact {
         sound: Some(Sound {
-            zone: Some(zone),
+            zone: Some(zone.into()),
             outside: full - side.ppowi(3) - along(side),
             least: full - along(s) - s.ppowi(3),
             most: full - along(s),

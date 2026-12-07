@@ -373,8 +373,9 @@ pub struct Mirror {
 /// whole volume between the results at the extreme radii.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sound {
-    /// Where the definition leaves the result open, if anywhere short of the whole blend.
-    pub zone: Option<Primitive>,
+    /// Where the definition leaves the result open, if anywhere short of the whole blend: a
+    /// primitive, or a union of them, as the balls about each tight turn of a chain.
+    pub zone: Option<Shape>,
     /// The result's volume outside `zone`.
     pub outside: f64,
     /// The volumes of the results at the largest radius and at the smallest.
@@ -5472,7 +5473,7 @@ fn uneven_blend(r: &mut Rng, act: Act) -> FeatureDraw {
     };
     let exact = Exact {
         sound: Some(Sound {
-            zone: Some(zone),
+            zone: Some(zone.into()),
             outside,
             least: at(hi),
             most: at(lo),

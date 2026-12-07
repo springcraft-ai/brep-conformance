@@ -1705,7 +1705,7 @@ pub(super) fn top_loop_with_tight_corners(r: &mut Rng) -> FeatureDraw {
     let exact = Exact {
         variant: Some("fillets/pocket-floor-loop"),
         sound: Some(Sound {
-            zone: Some(zone),
+            zone: Some(zone.into()),
             outside: tl.outside(),
             least: tl.least(),
             most: tl.most(),
