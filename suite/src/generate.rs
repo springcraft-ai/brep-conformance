@@ -2137,6 +2137,12 @@ pub const FAMILIES: &[Family] = &[
         draw: |_| parts::fasteners::socket_head_screw(parts::fasteners::M12, 60.0),
     },
     Family {
+        name: "chamfered-threaded-rod",
+        version: 1,
+        count: 1,
+        draw: |_| parts::chamfered_threaded_rod(),
+    },
+    Family {
         name: "part-hex-screw-m5x10",
         version: 2,
         count: 1,
@@ -8122,13 +8128,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "ff760aff13080404" {
+        if got != "c11fe5ef347e2ecc" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "ff760aff13080404");
+        assert_eq!(got, "c11fe5ef347e2ecc");
     }
 
     #[test]
