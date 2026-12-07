@@ -502,6 +502,7 @@ fn got<K: Kernel>(k: &mut K, s: &K::Solid) -> Got {
     }
 }
 
+#[derive(Clone)]
 struct Check {
     clause: &'static str,
     ok: bool,
@@ -1334,6 +1335,261 @@ fn step_topology(text: &str) -> [usize; 3] {
     ]
 }
 
+/// What a feature case's result is held to: the shape the act must give, one primitive or a
+/// built shape with its closed forms stated, and the bounds they set.
+struct Wanted<'c> {
+    prim: Option<&'c Primitive>,
+    volume: f64,
+    /// A case whose result has no closed-form area checks its volume alone.
+    area: Option<f64>,
+    vb: Bound,
+    bx: Option<(oracle::Bounds, oracle::Bounds)>,
+    /// How far the base and the result reach from the origin, at most.
+    reach: f64,
+    case: &'c Case,
+}
+
+impl<'c> Wanted<'c> {
+    fn of(c: &'c Case, base: &Primitive) -> Wanted<'c> {
+        let prim = match &c.b {
+            Shape::Prim(p) => Some(p),
+            Shape::Bool(..) => None,
+        };
+        let volume = prim.map_or(c.exact.result_volume.unwrap_or(f64::NAN), |p| p.volume());
+        let area = prim.map(|p| p.area()).or(c.exact.result_area);
+        // Without one, the base's area stands in for the result's in the volume bound: a blend
+        // changes it by little.
+        let both = base.area() + area.unwrap_or(base.area());
+        let vb = volume_bound(both, base.volume() + volume);
+        let bx = oracle::bounds(&c.a).zip(want_bounds(c));
+        let reach = bx
+            .map(|(x, y)| {
+                [x.0, x.1, y.0, y.1]
+                    .iter()
+                    .map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt())
+                    .fold(0.0, f64::max)
+            })
+            .unwrap_or(0.0)
+            * 3f64.sqrt();
+        Wanted {
+            prim,
+            volume,
+            area,
+            vb,
+            bx,
+            reach,
+            case: c,
+        }
+    }
+}
+
+/// A case within `10·ε` of a limit and not on it, as the case it would be with its expected
+/// shape the one the definition gives at the limit. None for any other case.
+fn limit_view(c: &Case) -> Option<Case> {
+    let l = c.exact.limit_shape.as_ref()?;
+    let mut v = c.clone();
+    v.b = l.b.clone();
+    v.exact.result_volume = l.result_volume;
+    v.exact.result_area = l.result_area;
+    v.exact.truth = None;
+    v.exact.limit_shape = None;
+    Some(v)
+}
+
+/// Checks that compare a result with the shape it must be, taken by `judge` against `drawn`, the
+/// shape for the input as sent, and, where the case is within the band of a limit, against
+/// `limit`, the shape at the limit; `judge`'s second argument says which it is given. The contract
+/// passes a build there that meets either. Each clause is held to one shape: the drawn shape where
+/// every one of its records holds there, else the shape at the limit where every one holds there,
+/// else it fails against the drawn shape. Its detail says which.
+fn either_shape(
+    drawn: &Case,
+    limit: Option<&Case>,
+    mut judge: impl FnMut(&Case, bool) -> Vec<Check>,
+) -> Vec<Check> {
+    let Some(limit) = limit else {
+        return judge(drawn, false);
+    };
+    // The worst measure a failed case reports is the one of the shape it was held to.
+    let before = WORST.with(|w| w.replace(0.0));
+    let first = judge(drawn, false);
+    let worst_drawn = WORST.with(|w| w.replace(0.0));
+    let second = judge(limit, true);
+    let worst_limit = WORST.with(|w| w.replace(0.0));
+    let mut clauses: Vec<&'static str> = Vec::new();
+    for ch in first.iter().chain(&second) {
+        if !clauses.contains(&ch.clause) {
+            clauses.push(ch.clause);
+        }
+    }
+    let mut worst = before;
+    let mut out = Vec::new();
+    for clause in clauses {
+        let of = |cs: &[Check]| -> Vec<Check> {
+            cs.iter().filter(|x| x.clause == clause).cloned().collect()
+        };
+        let (a, b) = (of(&first), of(&second));
+        let holds = |cs: &[Check]| !cs.is_empty() && cs.iter().all(|x| x.ok);
+        let (kept, words) = if holds(&a) {
+            (a, "against the shape for the input as sent")
+        } else if holds(&b) {
+            (b, "against the shape at the limit")
+        } else if !a.is_empty() {
+            worst = worst.max(worst_drawn);
+            (
+                a,
+                "meets neither the shape for the input as sent nor the shape at the limit; \
+                 against the first",
+            )
+        } else {
+            worst = worst.max(worst_limit);
+            (b, "against the shape at the limit")
+        };
+        out.extend(kept.into_iter().map(|mut x| {
+            x.detail = if x.detail.is_empty() {
+                words.to_string()
+            } else {
+                format!("{words}: {}", x.detail)
+            };
+            x
+        }));
+    }
+    WORST.with(|w| w.set(worst));
+    out
+}
+
+/// B14, B15, and B41 where the shape's membership is exact: the act's result `g` against `w`.
+fn against_shape<K: Kernel<Solid: Clone + 'static>>(
+    k: &mut K,
+    a: &K::Solid,
+    f: &Feature,
+    w: &Wanted,
+    g: &Got,
+) -> Vec<Check> {
+    let mut checks: Vec<Check> = Vec::new();
+    let mut check = |clause: &'static str, ok: bool, note: String| {
+        checks.push(Check::taken(clause, ok, &note));
+    };
+    let (c, vb, reach) = (w.case, w.vb, w.reach);
+    // B14: the result is the blended solid.
+    let dv = g.volume - w.volume;
+    check(
+        "B14",
+        tiers(|| {
+            within(VOLUME, dv, vb)
+                && w.area
+                    .is_none_or(|a| within(AREA, g.area - a, area_bound(a)))
+        }),
+        String::new(),
+    );
+    if let (Ok(m), Some(want)) = (&g.mass, w.prim) {
+        let (d1, d2) = m.gap(&mass::of(want));
+        check(
+            "B14",
+            tiers(|| within(FIRST, d1, vb * reach) && within(SECOND, d2, vb * reach * reach)),
+            "moments".to_string(),
+        );
+    }
+    // B15: the kernel places sample points as the blended solid holds them.
+    let Some((x, y)) = w.bx else {
+        return checks;
+    };
+    let lo = [0, 1, 2].map(|i| x.0[i].min(y.0[i]));
+    let hi = [0, 1, 2].map(|i| x.1[i].max(y.1[i]));
+    let pts = oracle::samples((lo, hi), SAMPLES);
+    let holds = |p: Vec3| want_holds(c, p);
+    let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
+    let blended = attempt(|| act(k, a, f)).ok();
+    match blended.as_ref().and_then(|s| placed(k, s, &pts)) {
+        Some(Ok(gotten)) => {
+            let (off, excused) = misplaced(&pts, &gotten, &truth, holds);
+            check(
+                "B15",
+                tally("sample points placed wrongly", off, 1),
+                format!(
+                    "{off} of {} sample points against the blended solid{}",
+                    pts.len(),
+                    excused_words(excused)
+                ),
+            );
+        }
+        Some(Err(why)) => check("B15", false, why),
+        None => {}
+    }
+    // B41 over the result: points of its exact boundary are "on" it. They are found by halving
+    // the segment between sample points the exact solid places on either side, where its
+    // membership is exact: primitives of lines and arcs, no swept truth.
+    if c.exact.truth.is_none() && exactly_held(&c.b) {
+        let on = boundary_points(&pts, &truth, holds);
+        if let (Some(s), false) = (&blended, on.is_empty()) {
+            match attempt(|| k.classify(s, &on)) {
+                Ok(sides) => {
+                    let off: Vec<&Vec3> = on
+                        .iter()
+                        .zip(&sides)
+                        .filter(|(_, side)| **side != crate::model::Side::On)
+                        .map(|(p, _)| p)
+                        .collect();
+                    check(
+                        "B41",
+                        tally("boundary points not on it", off.len(), 0) && sides.len() == on.len(),
+                        format!(
+                            "{} of {} points of the boundary not on it{}",
+                            off.len(),
+                            on.len(),
+                            off.first().map_or(String::new(), |p| format!(": {p:?}"))
+                        ),
+                    );
+                }
+                Err(e) if e.outcome() == Outcome::Unsupported => {}
+                Err(e) => check("B41", false, unplaced(&e.message())),
+            }
+        }
+    }
+    checks
+}
+
+/// B31 at `joints`, the places where the expected shape's blend meets a face: smooth where a
+/// fillet meets one, its normal the face's, and a crease where a chamfer or an unblended corner
+/// does. None where the shape has no joints, or the kernel has not built the query for them.
+fn joints_against<K: Kernel<Solid: Clone + 'static>>(
+    k: &mut K,
+    a: &K::Solid,
+    f: &Feature,
+    joints: &[(Vec3, Option<Vec3>)],
+) -> Vec<Check> {
+    if joints.is_empty() {
+        return vec![];
+    }
+    let pts: Vec<Vec3> = joints.iter().map(|j| j.0).collect();
+    match attempt(|| {
+        let s = act(k, a, f)?;
+        k.normal(&s, &pts)
+    }) {
+        Ok(got) => {
+            let off = normals_off(&got, joints);
+            vec![Check::taken(
+                "B31",
+                tally("places off", off.len(), 0),
+                &format!(
+                    "{} of {} joints off: {}",
+                    off.len(),
+                    pts.len(),
+                    off.iter().take(3).cloned().collect::<Vec<_>>().join("; ")
+                ),
+            )]
+        }
+        // A query the kernel has not built for these points leaves its check out.
+        Err(e) if e.outcome() == Outcome::Unsupported => vec![],
+        Err(e) => vec![Check::taken("B31", false, &e.message())],
+    }
+}
+
+/// Records a check of `clause` with verdict `ok`.
+fn take(checks: &mut Vec<Check>, clause: &'static str, ok: bool, note: String) {
+    checks.push(Check::taken(clause, ok, &note));
+}
+
 fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Feature) -> Value {
     if let Some(sound) = &c.exact.sound {
         return run_sound(k, c, f, sound);
@@ -1406,14 +1662,10 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
         let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
         return header(outcome, ops, checks);
     }
-    // The shape the act must give: one primitive, or a built shape with its closed forms stated.
-    let want_prim = match &c.b {
-        Shape::Prim(p) => Some(p),
-        Shape::Bool(..) => None,
-    };
-    let want_volume = want_prim.map_or(c.exact.result_volume.unwrap_or(f64::NAN), |p| p.volume());
-    // A case whose result has no closed-form area checks its volume alone.
-    let want_area = want_prim.map(|p| p.area()).or(c.exact.result_area);
+    // The shape the act must give, and within the band of a limit the shape at the limit, which
+    // a build may meet instead.
+    let limit = limit_view(c);
+    let drawn = Wanted::of(c, base);
     let mut record = |name: &str, r: Result<Got, Ran>, ms: f64| -> Option<Got> {
         let mut o = json!({"op": name, "ms": ms});
         let out = match r {
@@ -1483,102 +1735,18 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     let after = attempt(|| Ok(k.measure(&a)));
 
     let mut checks: Vec<Check> = Vec::new();
-    let mut check = |clause: &'static str, ok: bool, note: String| {
-        checks.push(Check::taken(clause, ok, &note));
-    };
-    // Without one, the base's area stands in for the result's in the volume bound: a blend
-    // changes it by little.
-    let area = base.area() + want_area.unwrap_or(base.area());
-    let vb = volume_bound(area, base.volume() + want_volume);
-    let bx = oracle::bounds(&c.a).zip(want_bounds(c));
-    let reach = bx
-        .map(|(x, y)| {
-            [x.0, x.1, y.0, y.1]
-                .iter()
-                .map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt())
-                .fold(0.0, f64::max)
-        })
-        .unwrap_or(0.0)
-        * 3f64.sqrt();
+    let (vb, bx, reach) = (drawn.vb, drawn.bx, drawn.reach);
     if let Some(g) = &res {
-        check("B1", valid(&g.issues), g.issues.join("; "));
-        // B14: the result is the blended solid.
-        let dv = g.volume - want_volume;
-        check(
-            "B14",
-            tiers(|| {
-                within(VOLUME, dv, vb)
-                    && want_area.is_none_or(|a| within(AREA, g.area - a, area_bound(a)))
-            }),
-            String::new(),
-        );
-        if let (Ok(m), Some(want)) = (&g.mass, want_prim) {
-            let (d1, d2) = m.gap(&mass::of(want));
-            check(
-                "B14",
-                tiers(|| within(FIRST, d1, vb * reach) && within(SECOND, d2, vb * reach * reach)),
-                "moments".to_string(),
-            );
-        }
-        // B15: the kernel places sample points as the blended solid holds them.
-        if let Some((x, y)) = bx {
-            let lo = [0, 1, 2].map(|i| x.0[i].min(y.0[i]));
-            let hi = [0, 1, 2].map(|i| x.1[i].max(y.1[i]));
-            let pts = oracle::samples((lo, hi), SAMPLES);
-            let holds = |p: Vec3| want_holds(c, p);
-            let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
-            let blended = attempt(|| act(k, &a, f)).ok();
-            match blended.as_ref().and_then(|s| placed(k, s, &pts)) {
-                Some(Ok(gotten)) => {
-                    let (off, excused) = misplaced(&pts, &gotten, &truth, holds);
-                    check(
-                        "B15",
-                        tally("sample points placed wrongly", off, 1),
-                        format!(
-                            "{off} of {} sample points against the blended solid{}",
-                            pts.len(),
-                            excused_words(excused)
-                        ),
-                    );
-                }
-                Some(Err(why)) => check("B15", false, why),
-                None => {}
-            }
-            // B41 over the result: points of its exact boundary are "on" it. They are found by
-            // halving the segment between sample points the exact solid places on either side,
-            // where its membership is exact: primitives of lines and arcs, no swept truth.
-            if c.exact.truth.is_none() && exactly_held(&c.b) {
-                let on = boundary_points(&pts, &truth, holds);
-                if let (Some(s), false) = (&blended, on.is_empty()) {
-                    match attempt(|| k.classify(s, &on)) {
-                        Ok(sides) => {
-                            let off: Vec<&Vec3> = on
-                                .iter()
-                                .zip(&sides)
-                                .filter(|(_, side)| **side != crate::model::Side::On)
-                                .map(|(p, _)| p)
-                                .collect();
-                            check(
-                                "B41",
-                                tally("boundary points not on it", off.len(), 0)
-                                    && sides.len() == on.len(),
-                                format!(
-                                    "{} of {} points of the boundary not on it{}",
-                                    off.len(),
-                                    on.len(),
-                                    off.first().map_or(String::new(), |p| format!(": {p:?}"))
-                                ),
-                            );
-                        }
-                        Err(e) if e.outcome() == Outcome::Unsupported => {}
-                        Err(e) => check("B41", false, unplaced(&e.message())),
-                    }
-                }
-            }
-        }
+        take(&mut checks, "B1", valid(&g.issues), g.issues.join("; "));
+        // B14, B15 and B41: the result is the blended solid.
+        let held = either_shape(c, limit.as_ref(), |w, _| {
+            against_shape(k, &a, f, &Wanted::of(w, base), g)
+        });
+        checks.extend(held);
         // B16: blending the moved solid at the moved points gives the result moved.
         if let (Some(mg), Ok(m)) = (&moved, &g.mass) {
-            check(
+            take(
+                &mut checks,
                 "B16",
                 tiers(|| meets(VOLUME, mg.volume, g.volume, vb)),
                 "moved".to_string(),
@@ -1587,7 +1755,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                 let t = c.motion.t;
                 let far = reach + (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
                 let (d1, d2) = mm.gap(&m.moved(&c.motion));
-                check(
+                take(
+                    &mut checks,
                     "B16",
                     tiers(|| within(FIRST, d1, vb * far) && within(SECOND, d2, vb * far * far)),
                     "moved moments".to_string(),
@@ -1601,7 +1770,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
         let ok = tiers(|| {
             valid(&r.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(g.area))
         });
-        check("B17", ok, "through STEP: ".to_string());
+        take(&mut checks, "B17", ok, "through STEP: ".to_string());
     }
     // B31: where a fillet meets a face the boundary is smooth, its normal the face's; where a
     // chamfer or an unblended corner meets one it is a crease, with none. A blend the kernel
@@ -1617,42 +1786,27 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                 | Act::FilletFaces
                 | Act::FullRound
         );
-    let joints = want_prim.map(oracle::joints).unwrap_or_default();
-    if blend && !joints.is_empty() && !lacks(k).iter().any(|u| u == "normal") {
-        let pts: Vec<Vec3> = joints.iter().map(|j| j.0).collect();
-        match attempt(|| {
-            let s = act(k, &a, f)?;
-            k.normal(&s, &pts)
-        }) {
-            Ok(got) => {
-                let off = normals_off(&got, &joints);
-                check(
-                    "B31",
-                    tally("places off", off.len(), 0),
-                    format!(
-                        "{} of {} joints off: {}",
-                        off.len(),
-                        pts.len(),
-                        off.iter().take(3).cloned().collect::<Vec<_>>().join("; ")
-                    ),
-                );
-            }
-            // A query the kernel has not built for these points leaves its check out.
-            Err(e) if e.outcome() == Outcome::Unsupported => {}
-            Err(e) => check("B31", false, e.message().to_string()),
-        }
+    if blend && !lacks(k).iter().any(|u| u == "normal") {
+        let held = either_shape(c, limit.as_ref(), |w, _| {
+            let joints = Wanted::of(w, base)
+                .prim
+                .map(oracle::joints)
+                .unwrap_or_default();
+            joints_against(k, &a, f, &joints)
+        });
+        checks.extend(held);
     }
     // B39: by its seams the blend bends as what it meets does.
     if built && !c.exact.probes.is_empty() {
         match attempt(|| act(k, &a, f)) {
             Ok(s) => {
                 if let Some((ok, detail)) = probes_check(k, &s, &c.exact.probes) {
-                    check("B39", ok, detail);
+                    take(&mut checks, "B39", ok, detail);
                 }
             }
             // A query the kernel has not built for these points leaves its check out.
             Err(e) if e.outcome() == Outcome::Unsupported => {}
-            Err(e) => check("B39", false, e.message().to_string()),
+            Err(e) => take(&mut checks, "B39", false, e.message().to_string()),
         }
     }
     if let Some(g) = &res {
@@ -1669,33 +1823,52 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                     let b = construct(k, &spun)?;
                     let s = act(k, &b, f)?;
                     let m = k.measure(&s);
-                    Ok((m, placed_against(k, &s, c, bx)))
+                    let pl = placed_against(k, &s, c, bx);
+                    let at = limit
+                        .as_ref()
+                        .map(|l| placed_against(k, &s, l, Wanted::of(l, base).bx));
+                    Ok((m, pl, at))
                 });
                 match r {
-                    Ok((m, pl)) => {
+                    Ok((m, pl, at)) => {
                         let (dv, da) = (m.volume - g.volume, m.area - g.area);
-                        check(
+                        take(
+                            &mut checks,
                             "B43",
                             tiers(|| {
                                 within(VOLUME, dv, vb) && within(AREA, da, area_bound(g.area))
                             }),
                             format!("turned {what}"),
                         );
-                        match pl {
-                            Some(Ok((off, n, excused))) => check(
-                                "B43",
-                                tally("sample points placed wrongly", off, 1),
-                                format!(
-                                    "turned {what}: {off} of {n} sample points against the \
-                                     blended solid{}",
-                                    excused_words(excused)
-                                ),
-                            ),
-                            Some(Err(why)) => check("B43", false, why),
-                            None => {}
-                        }
+                        // The placement is held to the shape, or to the shape at the limit.
+                        let held = either_shape(c, limit.as_ref(), |_, at_limit| {
+                            let pl = if at_limit {
+                                at.as_ref().and_then(|x| x.clone())
+                            } else {
+                                pl.clone()
+                            };
+                            match pl {
+                                Some(Ok((off, n, excused))) => vec![Check::taken(
+                                    "B43",
+                                    tally("sample points placed wrongly", off, 1),
+                                    &format!(
+                                        "turned {what}: {off} of {n} sample points against the \
+                                         blended solid{}",
+                                        excused_words(excused)
+                                    ),
+                                )],
+                                Some(Err(why)) => vec![Check::taken("B43", false, &why)],
+                                None => vec![],
+                            }
+                        });
+                        checks.extend(held);
                     }
-                    Err(e) => check("B43", false, format!("turned {what}: {}", e.message())),
+                    Err(e) => take(
+                        &mut checks,
+                        "B43",
+                        false,
+                        format!("turned {what}: {}", e.message()),
+                    ),
                 }
             }
         }
@@ -1717,7 +1890,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             Ok((m, text)) => {
                 let same = m.volume.to_bits() == g.volume.to_bits()
                     && m.area.to_bits() == g.area.to_bits();
-                check(
+                take(
+                    &mut checks,
                     "B44",
                     same,
                     format!(
@@ -1727,14 +1901,20 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                 );
                 if let (Some(x), Some(y)) = (&written, &text) {
                     let (cx, cy) = (step_topology(x), step_topology(y));
-                    check(
+                    take(
+                        &mut checks,
                         "B44",
                         cx == cy,
                         format!("faces, edges and vertices in STEP: {cx:?} and {cy:?}"),
                     );
                 }
             }
-            Err(e) => check("B44", false, format!("on a fresh solid: {}", e.message())),
+            Err(e) => take(
+                &mut checks,
+                "B44",
+                false,
+                format!("on a fresh solid: {}", e.message()),
+            ),
         }
         // B45: edges that share no vertex, blended one call at a time and in one call with their
         // order reversed, give the one call's solid.
@@ -1758,7 +1938,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                 Ok((backward, apart)) => {
                     for (what, m) in [("in reverse order", backward), ("one at a time", apart)] {
                         let (dv, da) = (m.volume - g.volume, m.area - g.area);
-                        check(
+                        take(
+                            &mut checks,
                             "B45",
                             tiers(|| {
                                 valid(&m.issues)
@@ -1769,14 +1950,19 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                         );
                     }
                 }
-                Err(e) => check("B45", false, e.message().to_string()),
+                Err(e) => take(&mut checks, "B45", false, e.message().to_string()),
             }
         }
     }
     // B7: the blend leaves its operand as it was.
     if let Ok(m) = &after {
         let ok = tiers(|| meets(VOLUME, m.volume, base.volume(), vb));
-        check("B7", ok, "the base's volume after the blend".into());
+        take(
+            &mut checks,
+            "B7",
+            ok,
+            "the base's volume after the blend".into(),
+        );
     }
     if checks.iter().any(|c| !c.ok) {
         worst = worst.max(Outcome::Fail);
@@ -5555,6 +5741,217 @@ mod tests {
         fn fillet(&mut self, _s: &(), _edges: &[Vec3], _radius: f64) -> Result<(), Refusal> {
             Err(Refusal::failed("the ball is larger than its face can hold"))
         }
+    }
+
+    /// A kernel whose solids are the suite's own shapes: a blend gives the shape it was set to
+    /// give, with the volume and area stated for it, and points are placed by the suite's own
+    /// membership, those within a hair of the boundary on it.
+    struct Gives {
+        shape: Shape,
+        volume: f64,
+        area: f64,
+    }
+
+    impl Kernel for Gives {
+        type Solid = Shape;
+        fn supports(&self) -> Vec<String> {
+            let not = ["write_step", "read_step", "centroid", "inertia", "normal"];
+            brep_protocol::FUNCTIONS
+                .iter()
+                .filter(|f| !not.contains(f))
+                .map(|&f| f.to_string())
+                .collect()
+        }
+        fn name(&self) -> String {
+            "gives".into()
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn tolerance(&self) -> f64 {
+            TOLERANCE
+        }
+        fn make(&mut self, p: &Primitive) -> Result<Shape, Refusal> {
+            Ok(p.clone().into())
+        }
+        fn union(&mut self, a: &Shape, b: &Shape) -> Result<Shape, Refusal> {
+            Ok(Shape::bool(crate::model::Op::Union, a.clone(), b.clone()))
+        }
+        fn intersection(&mut self, a: &Shape, b: &Shape) -> Result<Shape, Refusal> {
+            Ok(Shape::bool(
+                crate::model::Op::Intersection,
+                a.clone(),
+                b.clone(),
+            ))
+        }
+        fn difference(&mut self, a: &Shape, b: &Shape) -> Result<Shape, Refusal> {
+            Ok(Shape::bool(
+                crate::model::Op::Difference,
+                a.clone(),
+                b.clone(),
+            ))
+        }
+        fn volume(&mut self, s: &Shape) -> Result<f64, Refusal> {
+            match s {
+                _ if *s == self.shape => Ok(self.volume),
+                Shape::Prim(p) => Ok(p.volume()),
+                _ => Err(Refusal::failed("no volume")),
+            }
+        }
+        fn area(&mut self, s: &Shape) -> Result<f64, Refusal> {
+            match s {
+                _ if *s == self.shape => Ok(self.area),
+                Shape::Prim(p) => Ok(p.area()),
+                _ => Err(Refusal::failed("no area")),
+            }
+        }
+        fn check(&mut self, _s: &Shape) -> Result<Vec<String>, Refusal> {
+            Ok(Vec::new())
+        }
+        fn transform(&mut self, s: &Shape, _m: [[f64; 4]; 3]) -> Result<Shape, Refusal> {
+            Ok(s.clone())
+        }
+        fn classify(
+            &mut self,
+            s: &Shape,
+            points: &[Vec3],
+        ) -> Result<Vec<crate::model::Side>, Refusal> {
+            use crate::model::Side;
+            let hair = 3e-8;
+            Ok(points
+                .iter()
+                .map(|&p| {
+                    let inside = oracle::contains(s, p);
+                    let near = (0..6).any(|i| {
+                        let mut q = p;
+                        q[i / 2] += if i % 2 == 0 { hair } else { -hair };
+                        oracle::contains(s, q) != inside
+                    });
+                    match (near, inside) {
+                        (true, _) => Side::On,
+                        (false, true) => Side::In,
+                        (false, false) => Side::Out,
+                    }
+                })
+                .collect())
+        }
+        fn fillet(&mut self, _s: &Shape, _edges: &[Vec3], _radius: f64) -> Result<Shape, Refusal> {
+            Ok(self.shape.clone())
+        }
+    }
+
+    /// The plate filleted a millionth under half its thickness, the farthest inside the band.
+    fn plate_in_the_band() -> Case {
+        cases(1)
+            .into_iter()
+            .find(|c| {
+                c.family == "fillet-plate-all-edges-at-half-thickness"
+                    && c.feature.as_ref().is_some_and(|f| f.size == 2.999999)
+            })
+            .unwrap()
+    }
+
+    /// The checks of a run that compare the result with the expected shape, by clause and detail.
+    fn shape_checks(v: &Value) -> Vec<(String, bool, String)> {
+        v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|ch| ["B14", "B15", "B41"].contains(&ch["clause"].as_str().unwrap()))
+            .map(|ch| {
+                let s = |k: &str| ch[k].as_str().unwrap().to_string();
+                (s("clause"), ch["ok"] == true, s("detail"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_build_near_a_limit_that_meets_the_shape_as_sent_passes() {
+        let c = plate_in_the_band();
+        let mut k = Gives {
+            shape: c.b.clone(),
+            volume: c.exact.result_volume.unwrap(),
+            area: c.exact.result_area.unwrap(),
+        };
+        let v = run_feature(&mut k, &c, c.feature.as_ref().unwrap());
+        assert_eq!(v["outcome"], "pass", "{v}");
+        let held = shape_checks(&v);
+        assert!(held.iter().any(|h| h.0 == "B41"), "{v}");
+        for (clause, ok, detail) in held {
+            assert!(ok, "{clause}: {detail}");
+            assert!(
+                detail.starts_with("against the shape for the input as sent"),
+                "{detail}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_build_near_a_limit_that_meets_the_shape_at_the_limit_passes() {
+        let c = plate_in_the_band();
+        let l = c.exact.limit_shape.clone().unwrap();
+        let mut k = Gives {
+            shape: l.b,
+            volume: l.result_volume.unwrap(),
+            area: l.result_area.unwrap(),
+        };
+        let v = run_feature(&mut k, &c, c.feature.as_ref().unwrap());
+        assert_eq!(v["outcome"], "pass", "{v}");
+        let held = shape_checks(&v);
+        for (clause, ok, detail) in &held {
+            assert!(ok, "{clause}: {detail}");
+            assert!(detail.starts_with("against the shape"), "{detail}");
+        }
+        // Within the band the volumes differ by less than their bound, but the boundaries lie
+        // apart by more than a point on one may be from the other: B41 is met at the limit alone.
+        let (_, _, detail) = held.iter().find(|h| h.0 == "B41").unwrap();
+        assert!(
+            detail.starts_with("against the shape at the limit"),
+            "{detail}"
+        );
+        // Judged against the shape as sent alone, the same build fails.
+        let mut alone = c.clone();
+        alone.exact.limit_shape = None;
+        let v = run_feature(&mut k, &alone, c.feature.as_ref().unwrap());
+        assert_eq!(v["outcome"], "fail", "{v}");
+    }
+
+    #[test]
+    fn a_build_near_a_limit_that_meets_neither_shape_fails() {
+        let c = plate_in_the_band();
+        let Shape::Prim(base) = &c.a else {
+            unreachable!()
+        };
+        // The plate left as it was: no round at all.
+        let mut k = Gives {
+            shape: c.a.clone(),
+            volume: base.volume(),
+            area: base.area(),
+        };
+        let v = run_feature(&mut k, &c, c.feature.as_ref().unwrap());
+        assert_eq!(v["outcome"], "fail", "{v}");
+        let (_, ok, detail) = shape_checks(&v).into_iter().find(|h| h.0 == "B14").unwrap();
+        assert!(!ok);
+        assert!(detail.starts_with("meets neither"), "{detail}");
+    }
+
+    /// The families whose draws lie inside the band of a limit carry the shape at the limit
+    /// there, and only there.
+    #[test]
+    fn the_shape_at_a_limit_is_stated_for_draws_inside_the_band() {
+        let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+        for c in cases(1) {
+            if c.exact.limit_shape.is_some() {
+                assert_eq!(c.exact.at_limit, Some(AtLimit::Formed), "{}", c.id);
+                *by.entry(c.family).or_default() += 1;
+            }
+        }
+        let want = [
+            ("fillet-limits", 7),
+            ("fillet-plate-all-edges-at-half-thickness", 8),
+            ("fillet-rim-takes-the-whole-end", 2),
+        ];
+        assert_eq!(by.into_iter().collect::<Vec<_>>(), want);
     }
 
     #[test]

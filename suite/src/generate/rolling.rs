@@ -584,6 +584,7 @@ pub(super) fn edge_named_twice(r: &mut Rng) -> FeatureDraw {
 /// the axis, and the top is the cylinder to `H − r` and the balls about the disc of radius `ε`:
 /// turned, the meridian's rectangle `ε` wide and the half disc beside it, a spindle torus's outer
 /// part. `V = πR²H − 2π(R − x̄)·r²(1 − π/4)`, `x̄` the section's centroid in from the wall.
+/// Filleted a part in 10⁷ under, within `10·ε` of the radius, a build may meet the dome instead.
 pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
     let big = r.range(4.0, 12.0);
     let h = big * r.range(2.0, 2.5);
@@ -600,7 +601,15 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
         height: top,
     };
     let disc = PI * big * big;
+    // Filleted at the radius: the end rounded into a dome.
+    let dome = || {
+        let v = disc * (h - big) + TAU / 3.0 * big.ppowi(3);
+        let a = disc + TAU * big * (h - big) + TAU * big * big;
+        let ball = sphere([0.0, 0.0, h - big], big);
+        (Shape::bool(Op::Union, stem(h - big), ball), v, a)
+    };
     let kind = r.next_u64() % 4;
+    let mut limit_shape = None;
     let (act, size, want, volume, area) = match kind {
         0 => {
             let tip = cone(Frame::at([0.0, 0.0, h - big]), big, 0.0, big);
@@ -615,20 +624,21 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
             )
         }
         1 => {
-            let dome = sphere([0.0, 0.0, h - big], big);
-            let v = disc * (h - big) + TAU / 3.0 * big.ppowi(3);
-            let a = disc + TAU * big * (h - big) + TAU * big * big;
-            (
-                Act::Fillet,
-                big,
-                Shape::bool(Op::Union, stem(h - big), dome),
-                v,
-                a,
-            )
+            let (want, v, a) = dome();
+            (Act::Fillet, big, want, v, a)
         }
         k => {
             let rad = big * (1.0 - if k == 2 { 1e-4 } else { 1e-7 });
             let eps = big - rad;
+            // Within the band, the dome is the other answer.
+            if super::inside_the_band(eps) {
+                let (b, v, a) = dome();
+                limit_shape = Some(LimitShape {
+                    b,
+                    result_volume: Some(v),
+                    result_area: Some(a),
+                });
+            }
             let zc = h - rad;
             let top = revolved(vec![
                 Seg::Line {
@@ -672,6 +682,7 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
         variant: Some("fillets/rim-blend-takes-the-whole-end"),
         // At the radius, or 10⁻⁷ of it under, the blend takes the whole end: either answer.
         at_limit: (kind != 2).then_some(AtLimit::Formed),
+        limit_shape,
         ..Default::default()
     };
     (base, blend(act, vec![edge], size, vec![]), want, exact)

@@ -107,6 +107,11 @@ pub struct Exact {
     /// The input lies within `10·ε` of a limit, where the kernel may build or refuse: a refusal
     /// passes, and a build is judged as this says. It is no part of the case's id.
     pub at_limit: Option<AtLimit>,
+    /// For a case judged by its closed forms at a limit, whose input lies within `10·ε` of the
+    /// limit but not on it: what the definition gives at the limit. A build passes a check that
+    /// compares it with the expected shape if it meets either `b` or this. It is no part of the
+    /// case's id.
+    pub limit_shape: Option<LimitShape>,
     /// `a` pinches to a point or touches itself along a line: the Betti numbers of its interior,
     /// which B19 accepts as well as `betti_a`, those of the closed set.
     pub betti_a_interior: Option<[u64; 3]>,
@@ -121,6 +126,23 @@ pub enum AtLimit {
     Formed,
     /// As a valid solid only (B1): the definition says nothing of the result there.
     Valid,
+}
+
+/// The result a case's definition gives with its input put exactly onto the limit it lies near:
+/// a second shape a build at that limit may be judged against, stated as `b` and its closed
+/// forms are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LimitShape {
+    /// The shape, for the sample points; its volume and area where it is no one primitive.
+    pub b: Shape,
+    pub result_volume: Option<f64>,
+    pub result_area: Option<f64>,
+}
+
+/// Whether an input `off` from its limit, measured in the geometry, lies inside the `10·ε` band
+/// of either answer without being on the limit.
+pub(crate) fn inside_the_band(off: f64) -> bool {
+    off != 0.0 && off.abs() <= 10.0 * crate::run::TOLERANCE
 }
 
 /// A STEP file written by hand, kept in `suite/fixtures/step/`, that a case reads instead of a
@@ -1205,7 +1227,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-plate-all-edges-at-half-thickness",
-        version: 2,
+        version: 3,
         count: 16,
         draw: tight::plate_all_edges_at_half_thickness,
     },
@@ -1535,7 +1557,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-limits",
-        version: 2,
+        version: 3,
         count: 20,
         draw: hard::fillet_limit,
     },
@@ -1613,7 +1635,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-rim-takes-the-whole-end",
-        version: 2,
+        version: 3,
         count: 12,
         draw: rolling::rim_takes_the_whole_end,
     },
@@ -8891,13 +8913,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "34ec2f3883b5f625" {
+        if got != "e47a9be3dad43c62" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "34ec2f3883b5f625");
+        assert_eq!(got, "e47a9be3dad43c62");
     }
 
     #[test]

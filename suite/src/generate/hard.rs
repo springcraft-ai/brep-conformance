@@ -400,7 +400,8 @@ pub(super) fn extreme_angle(r: &mut Rng) -> FeatureDraw {
 /// top face is gone, or by a hair less, a sliver of top 10⁻⁹ to 10⁻³ of the width left. Half the
 /// width is the fillet's limit, and a sliver narrower than `100·ε` lies at it with the exact half:
 /// a kernel may refuse those, and a build is held to the rib rounded at that radius, which is what
-/// the definition gives there.
+/// the definition gives there. Where the radius is within `10·ε` of half, a build may instead meet
+/// the rib rounded at half.
 pub(super) fn fillet_limit(r: &mut Rng) -> FeatureDraw {
     let (w, top, h) = (r.range(1.0, 5.0), r.range(4.0, 10.0), r.range(2.0, 8.0));
     let (rad, test) = if r.next_u64().is_multiple_of(2) {
@@ -416,9 +417,15 @@ pub(super) fn fillet_limit(r: &mut Rng) -> FeatureDraw {
     let z = h * r.range(0.2, 0.8);
     let want = rounded_prism_of(&pts, &[0.0, 0.0, rad, rad], h);
     let f = fillet_of(vec![[w, top, z], [0.0, top, z]], rad);
+    let limit_shape = super::inside_the_band(w / 2.0 - rad).then(|| LimitShape {
+        b: rounded_prism_of(&pts, &[0.0, 0.0, w / 2.0, w / 2.0], h).into(),
+        result_volume: None,
+        result_area: None,
+    });
     let exact = Exact {
         variant: Some(test),
         at_limit,
+        limit_shape,
         ..Default::default()
     };
     (prism_of(&pts, h), f, want.into(), exact)

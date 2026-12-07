@@ -318,8 +318,11 @@ as its row in the table above says:
   [api.md](api.md#refusals) says, and either answer passes. The suite draws an input it must refuse
   `100·ε` or more past its limit. An input it draws nearer than that, on either side, is a case at
   the limit. There a refusal as `invalid` or `failed` passes, and B18 notes it. A solid is judged as
-  built: by the case's closed forms, where the definition says what it gives at the limit, and
-  otherwise by B1 alone.
+  built: by the case's closed forms, where the definition says what it gives there, and otherwise by
+  B1 alone. Within `10·ε` of the limit, and not on it, a build is judged against what the definition
+  gives for the input as sent or at the limit, and passes if it meets either: the two differ by no
+  more than the margin. Each check that compares the result with the expected shape (B14, B15,
+  B31, B41, and B43's sample points) is held to one of the two, and its detail says which.
 - **B19, Betti numbers.** The suite asks for the Betti numbers where the case knows them. It knows
   them from a primitive's kind, a drilled plate's holes, a solid inside a box, two solids apart, the
   union of two solids that touch (one piece), and a bore flush to a face (a tunnel). Where a solid
