@@ -674,7 +674,8 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
     (base, blend(act, vec![edge], size, vec![]), want, exact)
 }
 
-/// A cylinder's top rim filleted a part in a million past its radius: no ball fits.
+/// A cylinder's top rim filleted 2·10⁻⁵ past its radius, well clear of the contract's band of
+/// either answer at a limit: no ball fits.
 pub(super) fn rim_past_the_radius(r: &mut Rng) -> FeatureDraw {
     let big = r.range(4.0, 12.0);
     let h = big * r.range(2.0, 2.5);
@@ -687,7 +688,7 @@ pub(super) fn rim_past_the_radius(r: &mut Rng) -> FeatureDraw {
     let f = blend(
         Act::Fillet,
         vec![[big * phi.pcos(), big * phi.psin(), h]],
-        big * (1.0 + 1e-6),
+        big + 2e-5,
         vec![],
     );
     let exact = Exact {

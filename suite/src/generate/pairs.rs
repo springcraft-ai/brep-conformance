@@ -1,0 +1,1101 @@
+//! Rolling-ball rounds and ruled chamfers along the edge where two analytic faces cross, for any
+//! pair of planes, balls, cylinders, cones and tori: the ball's centre curve found by Newton's
+//! method on the two faces' exact signed distances, offset by the radius; the section the blend
+//! takes off or fills found in polar coordinates about the centre (or, for a chamfer, about the
+//! edge) from where each ray crosses the faces; and the volume by the tube formula along the curve
+//! (A. Gray, *Tubes*, 2nd ed., 2004, ch. 1–2).
+
+use crate::model::{Shape, Vec3};
+use crate::portable::Portable;
+use crate::swept::{self, Section, Spine, Sweep, Truth};
+use std::cell::RefCell;
+use std::f64::consts::TAU;
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn add(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn mul(a: Vec3, s: f64) -> Vec3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+fn unit(a: Vec3) -> Vec3 {
+    mul(a, 1.0 / norm(a))
+}
+
+/// The part of `d` square to unit `a`.
+fn off_axis(d: Vec3, a: Vec3) -> Vec3 {
+    sub(d, mul(a, dot(d, a)))
+}
+
+/// An analytic face, as the boundary of the solid it bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Surf {
+    /// The ball of `radius` about `o`.
+    Sphere { o: Vec3, radius: f64 },
+    /// The infinite cylinder of `radius` about the line through `o` along unit `a`.
+    Cylinder { o: Vec3, a: Vec3, radius: f64 },
+    /// The cone with apex `o` opening along unit `a` at half-angle `half`.
+    Cone { o: Vec3, a: Vec3, half: f64 },
+    /// The ring about the line through `o` along unit `a`.
+    Torus {
+        o: Vec3,
+        a: Vec3,
+        major: f64,
+        minor: f64,
+    },
+}
+
+impl Surf {
+    /// The exact signed distance, negative inside.
+    pub fn dist(&self, p: Vec3) -> f64 {
+        match *self {
+            Surf::Sphere { o, radius } => swept::distance::sphere(p, o, radius),
+            Surf::Cylinder { o, a, radius } => swept::distance::cylinder(p, o, a, radius),
+            Surf::Cone { o, a, half } => swept::distance::cone(p, o, a, half),
+            Surf::Torus { o, a, major, minor } => swept::distance::torus(p, o, a, major, minor),
+        }
+    }
+
+    /// The signed distance's gradient: the outward unit normal of the nearest point.
+    pub fn grad(&self, p: Vec3) -> Vec3 {
+        match *self {
+            Surf::Sphere { o, .. } => unit(sub(p, o)),
+            Surf::Cylinder { o, a, .. } => unit(off_axis(sub(p, o), a)),
+            Surf::Cone { o, a, half } => {
+                let radial = unit(off_axis(sub(p, o), a));
+                let (s, c) = half.psin_cos();
+                sub(mul(radial, c), mul(a, s))
+            }
+            Surf::Torus { o, a, major, .. } => {
+                let d = sub(p, o);
+                let radial = unit(off_axis(d, a));
+                let ring = add(o, mul(radial, major));
+                unit(sub(p, ring))
+            }
+        }
+    }
+
+    /// The gradient's derivative along `v`, by central differences of the exact gradient.
+    fn hess(&self, p: Vec3, v: Vec3) -> Vec3 {
+        let h = 1e-5;
+        mul(
+            sub(self.grad(add(p, mul(v, h))), self.grad(sub(p, mul(v, h)))),
+            0.5 / h,
+        )
+    }
+
+    /// Where the ray `p + t u`, `t` in (0, `far`], crosses the face, in order.
+    fn crossings(&self, p: Vec3, u: Vec3, far: f64) -> Vec<f64> {
+        // From a point on the face the constant term is zero but for rounding, and is dropped,
+        // so a ray grazing the face finds its other crossing to rounding.
+        let on_face = self.dist(p).abs() < 1e-9;
+        let quad = |qa: f64, qb: f64, qc: f64| -> Vec<f64> {
+            let qc = if on_face { 0.0 } else { qc };
+            if qa.abs() < 1e-300 {
+                return if qb == 0.0 { vec![] } else { vec![-qc / qb] };
+            }
+            let disc = qb * qb - 4.0 * qa * qc;
+            if disc < 0.0 {
+                return vec![];
+            }
+            let s = disc.sqrt();
+            // The root of the larger magnitude first, the other from the product, to keep both
+            // to rounding.
+            let q = -0.5 * (qb + s.copysign(qb));
+            let mut r = if q == 0.0 {
+                vec![0.0]
+            } else {
+                vec![q / qa, qc / q]
+            };
+            r.sort_by(f64::total_cmp);
+            r
+        };
+        let roots = match *self {
+            Surf::Sphere { o, radius } => {
+                let d = sub(p, o);
+                quad(dot(u, u), 2.0 * dot(d, u), dot(d, d) - radius * radius)
+            }
+            Surf::Cylinder { o, a, radius } => {
+                let (d, w) = (off_axis(sub(p, o), a), off_axis(u, a));
+                quad(dot(w, w), 2.0 * dot(d, w), dot(d, d) - radius * radius)
+            }
+            Surf::Cone { o, a, half } => {
+                let t2 = half.ptan().powi(2);
+                let d = sub(p, o);
+                let (da, ua) = (dot(d, a), dot(u, a));
+                let (dw, uw) = (off_axis(d, a), off_axis(u, a));
+                quad(
+                    dot(uw, uw) - t2 * ua * ua,
+                    2.0 * (dot(dw, uw) - t2 * da * ua),
+                    dot(dw, dw) - t2 * da * da,
+                )
+                .into_iter()
+                .filter(|t| da + t * ua >= 0.0)
+                .collect()
+            }
+            Surf::Torus { o, a, major, minor } => {
+                // The quartic (|d|² + R² − r²)² = 4R²|d⊥|² along the ray. From a point on the face
+                // its constant term is zero but for rounding, and is dropped.
+                let d = sub(p, o);
+                let (dw, uw) = (off_axis(d, a), off_axis(u, a));
+                let (al, be, ga) = (dot(u, u), 2.0 * dot(d, u), dot(d, d));
+                let (al2, be2, ga2) = (dot(uw, uw), 2.0 * dot(dw, uw), dot(dw, dw));
+                let g2 = ga + major * major - minor * minor;
+                let r4 = 4.0 * major * major;
+                let mut c = vec![
+                    g2 * g2 - r4 * ga2,
+                    2.0 * be * g2 - r4 * be2,
+                    be * be + 2.0 * al * g2 - r4 * al2,
+                    2.0 * al * be,
+                    al * al,
+                ];
+                if on_face {
+                    c.remove(0);
+                }
+                poly_roots(&c, 0.0, far)
+            }
+        };
+        // A crossing at the ray's start, as from a point on the face, is no crossing.
+        roots
+            .into_iter()
+            .filter(|&t| t > 1e-10 * far && t <= far)
+            .collect()
+    }
+}
+
+/// How the two solids combine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Join {
+    /// A ∪ B: the edge concave, the blend filling.
+    Union,
+    /// A ∩ B: the edge convex. Only the tests' lens draws it so far.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Intersection,
+    /// A − B: the edge convex, B's face inside A.
+    Difference,
+}
+
+/// Two faces crossing in a closed edge that winds once round the line through `o` along `e3`,
+/// each half-plane about that line meeting it once.
+#[derive(Clone, Debug)]
+pub struct Pair {
+    pub a: Surf,
+    pub b: Surf,
+    pub join: Join,
+    pub o: Vec3,
+    pub e1: Vec3,
+    pub e2: Vec3,
+    pub e3: Vec3,
+    /// The edge's (or ball centre's) distance from the line and height along it at angle 0, to
+    /// start Newton's method.
+    pub start: [f64; 2],
+    /// Whether the pair is its own mirror image across the plane of `e1` and `e3`, so half the
+    /// way round, twice, is the whole.
+    pub mirror: bool,
+}
+
+/// The section's area and first moment about its pole, and the place along the spine.
+type Section4 = (f64, Vec3);
+
+impl Pair {
+    /// The signs of A's and B's distances inside the material: the ball's centre is at `r` times
+    /// these from each face.
+    fn signs(&self) -> (f64, f64) {
+        match self.join {
+            Join::Union => (1.0, 1.0),
+            Join::Intersection => (-1.0, -1.0),
+            Join::Difference => (-1.0, 1.0),
+        }
+    }
+
+    /// Whether the solid holds `p`.
+    pub fn holds(&self, p: Vec3) -> bool {
+        let (fa, fb) = (self.a.dist(p), self.b.dist(p));
+        match self.join {
+            Join::Union => fa <= 0.0 || fb <= 0.0,
+            Join::Intersection => fa <= 0.0 && fb <= 0.0,
+            Join::Difference => fa <= 0.0 && fb >= 0.0,
+        }
+    }
+
+    fn at(&self, t: f64, rz: [f64; 2]) -> Vec3 {
+        let (s, c) = t.psin_cos();
+        let u = add(mul(self.e1, c), mul(self.e2, s));
+        add(add(self.o, mul(u, rz[0])), mul(self.e3, rz[1]))
+    }
+
+    /// The curve at `r` from both faces on the blend's side (the edge itself at 0), sampled by
+    /// continuation round the line, to start Newton's method anywhere.
+    fn table(&self, r: f64) -> Vec<[f64; 2]> {
+        let (sa, sb) = self.signs();
+        let n = 512;
+        let mut out = Vec::with_capacity(n + 1);
+        let solve = |t: f64, r: f64, x: [f64; 2]| {
+            swept::newton(
+                |rz| {
+                    let p = self.at(t, rz);
+                    [self.a.dist(p) - sa * r, self.b.dist(p) - sb * r]
+                },
+                x,
+                1e-12,
+            )
+        };
+        // Out from the edge to `r` at the first angle, then round the line.
+        let mut x = self.start;
+        for k in 1..=16 {
+            x = solve(0.0, r * k as f64 / 16.0, x).expect("the offset faces cross off the edge");
+        }
+        for i in 0..=n {
+            let t = TAU * i as f64 / n as f64;
+            x = solve(t, r, x).expect("the offset faces cross at every angle round the line");
+            out.push(x);
+        }
+        out
+    }
+
+    /// The point at angle `t` and its first and second derivatives in `t`.
+    fn curve(&self, t: f64, r: f64, table: &[[f64; 2]]) -> (Vec3, Vec3, Vec3) {
+        let (sa, sb) = self.signs();
+        let n = table.len() - 1;
+        let k = ((t.rem_euclid(TAU) / TAU * n as f64).round() as usize).min(n);
+        let rz = swept::newton(
+            |rz| {
+                let p = self.at(t, rz);
+                [self.a.dist(p) - sa * r, self.b.dist(p) - sb * r]
+            },
+            table[k],
+            1e-13,
+        )
+        .expect("Newton's method from the nearest sample");
+        let c = self.at(t, rz);
+        let (s, co) = t.psin_cos();
+        let (u, w) = (
+            add(mul(self.e1, co), mul(self.e2, s)),
+            add(mul(self.e1, -s), mul(self.e2, co)),
+        );
+        let (na, nb) = (self.a.grad(c), self.b.grad(c));
+        let m = cross(na, nb);
+        let rel = sub(c, self.o);
+        // The curve stays in the half-plane: (c − o)·w = 0, so c′·w = (c − o)·u.
+        let (num, den) = (dot(rel, u), dot(m, w));
+        let lam = num / den;
+        let d1 = mul(m, lam);
+        let m1 = add(cross(self.a.hess(c, d1), nb), cross(na, self.b.hess(c, d1)));
+        let num1 = dot(d1, u) + dot(rel, w);
+        let den1 = dot(m1, w) - dot(m, u);
+        let lam1 = (num1 * den - num * den1) / (den * den);
+        let d2 = add(mul(m, lam1), mul(m1, lam));
+        (c, d1, d2)
+    }
+
+    /// The unit directions from a ball's centre at `c` to its contacts with A and with B.
+    fn ball_sides(&self, c: Vec3) -> [Vec3; 2] {
+        let (sa, sb) = self.signs();
+        [mul(self.a.grad(c), -sa), mul(self.b.grad(c), -sb)]
+    }
+
+    /// Whether the region a blend takes or fills holds `p`: the material for a convex edge, the
+    /// space outside it for a concave one.
+    fn region(&self, p: Vec3) -> bool {
+        self.holds(p) != (self.join == Join::Union)
+    }
+
+    /// Along the ray from `p` in `u`, between `from` and `to`: the area and first-moment weights
+    /// of the stretches the region holds, `(∫ t dt, ∫ t² dt)` over them.
+    fn ray(&self, p: Vec3, u: Vec3, from: f64, to: f64) -> (f64, f64) {
+        let mut cuts = vec![from];
+        for s in [self.a, self.b] {
+            cuts.extend(s.crossings(p, u, to).into_iter().filter(|&t| t > from));
+        }
+        cuts.push(to);
+        cuts.sort_by(f64::total_cmp);
+        let (mut a, mut m) = (0.0, 0.0);
+        for w in cuts.windows(2) {
+            let (lo, hi) = (w[0], w[1]);
+            if hi > lo && self.region(add(p, mul(u, 0.5 * (lo + hi)))) {
+                a += 0.5 * (hi * hi - lo * lo);
+                m += (hi * hi * hi - lo * lo * lo) / 3.0;
+            }
+        }
+        (a, m)
+    }
+
+    /// The area and first moment of the region along rays from `p` between the unit directions
+    /// `x` and `y` (square to each other), over the angles `breaks`, each piece smooth; rays from
+    /// `from` to `to`, and only short of the chord `a + b = 1` in the coordinates of `chord`.
+    #[allow(clippy::too_many_arguments)]
+    fn polar(
+        &self,
+        p: Vec3,
+        x: Vec3,
+        y: Vec3,
+        breaks: &[f64],
+        from: f64,
+        to: f64,
+        chord: Option<(Vec3, Vec3)>,
+    ) -> (Section4, usize) {
+        let dir = |t: f64| {
+            let (s, c) = t.psin_cos();
+            add(mul(x, c), mul(y, s))
+        };
+        let reach = |u: Vec3| match chord {
+            // The ray meets the chord where (a, b) of t·u has a + b = 1.
+            Some((cx, cy)) => {
+                let (a, b) = coords(u, cx, cy);
+                let s = a + b;
+                if s > 0.0 { (1.0 / s).min(to) } else { to }
+            }
+            None => to,
+        };
+        // How many times the ray crosses each face within its stretch: where that changes, the
+        // ray grazes a face or a crossing passes an end, and the integrand has a kink there.
+        let count = |t: f64| {
+            let u = dir(t);
+            let far = reach(u);
+            [self.a, self.b].map(|s| {
+                s.crossings(p, u, far)
+                    .into_iter()
+                    .filter(|&x| x > from + 1e-7 * far && x < far * (1.0 - 1e-9))
+                    .count()
+            })
+        };
+        let mut cuts = vec![breaks[0]];
+        for w in breaks.windows(2) {
+            let n = 12;
+            let at = |i: usize| w[0] + (w[1] - w[0]) * i as f64 / n as f64;
+            let mut last = count(at(1).min(w[0] + 1e-9 * (w[1] - w[0]).max(1e-300)));
+            for i in 1..=n {
+                let (lo, hi) = (at(i - 1), at(i));
+                let next = count(if i == n {
+                    hi - 1e-9 * (w[1] - w[0])
+                } else {
+                    hi
+                });
+                if next != last {
+                    // Bisect to the change.
+                    let (mut l, mut h) = (lo, hi);
+                    for _ in 0..60 {
+                        let mid = 0.5 * (l + h);
+                        if count(mid) == last {
+                            l = mid;
+                        } else {
+                            h = mid;
+                        }
+                    }
+                    cuts.push(0.5 * (l + h));
+                }
+                last = next;
+            }
+            cuts.push(w[1]);
+        }
+        let mut area = 0.0;
+        let mut moment = [0.0; 3];
+        for w in cuts.windows(2) {
+            // A face straight in the section has its contact on its tangent, and the two angles
+            // differ only by rounding; the rays between them graze the face.
+            if w[1] - w[0] < 1e-9 {
+                continue;
+            }
+            // t = w0 + (w1 − w0)(3s² − 2s³) is flat at both ends, so a square-root kink where a
+            // ray grazes a face becomes smooth in s.
+            let h = w[1] - w[0];
+            let [ar, mx, my, mz] = integrate4(
+                |s| {
+                    let t = w[0] + h * s * s * (3.0 - 2.0 * s);
+                    let jac = h * 6.0 * s * (1.0 - s);
+                    let u = dir(t);
+                    let (a, m) = self.ray(p, u, from, reach(u));
+                    [a * jac, m * u[0] * jac, m * u[1] * jac, m * u[2] * jac]
+                },
+                0.0,
+                1.0,
+            );
+            area += ar;
+            moment = [moment[0] + mx, moment[1] + my, moment[2] + mz];
+        }
+        ((area, moment), cuts.len())
+    }
+
+    /// A round's section at angle `t` about its centre, split where the rays pass the edge.
+    fn round_section(&self, c: Vec3, r: f64, reach: f64) -> (Section4, usize) {
+        let [da, db] = self.ball_sides(c);
+        let k = dot(da, db);
+        let y = unit(sub(db, mul(da, k)));
+        let theta = k.pacos();
+        // The ray through the edge meets A and B at once: where the region's far end along the
+        // ray changes face.
+        let far_face = |t: f64| {
+            let (s, co) = t.psin_cos();
+            let u = add(mul(da, co), mul(y, s));
+            let ta = self
+                .a
+                .crossings(c, u, reach)
+                .into_iter()
+                .find(|&x| x > r * 0.999);
+            let tb = self
+                .b
+                .crossings(c, u, reach)
+                .into_iter()
+                .find(|&x| x > r * 0.999);
+            ta.unwrap_or(f64::INFINITY) - tb.unwrap_or(f64::INFINITY)
+        };
+        let edge = swept::brent(far_face, 1e-3 * theta, theta * (1.0 - 1e-3), 1e-15)
+            .expect("a ray from the ball's centre passes the edge");
+        self.polar(c, da, y, &[0.0, edge, theta], r, reach, None)
+    }
+
+    /// The range of angles to integrate over, and how many times it goes into the whole.
+    fn span(&self) -> (f64, f64) {
+        if self.mirror {
+            (TAU / 2.0, 2.0)
+        } else {
+            (TAU, 1.0)
+        }
+    }
+
+    /// The edge's point at angle `t` round the line.
+    pub fn edge_point(&self, t: f64) -> Vec3 {
+        self.curve(t, 0.0, &self.table(0.0)).0
+    }
+
+    /// The volume a round of radius `r` takes or fills: the tube formula over its centre curve.
+    pub fn round_volume(&self, r: f64, reach: f64) -> f64 {
+        let table = self.table(r);
+        self.tube(|t| {
+            let (c, d1, d2) = self.curve(t, r, &table);
+            let ((a, m), pieces) = self.round_section(c, r, reach);
+            (d1, d2, a, m, pieces)
+        })
+    }
+
+    /// The tube formula round the line over the section `f(t)`, `(c′, c″, area, moment,
+    /// pieces)`, split where the section's number of smooth pieces changes: a ray there begins
+    /// to graze a face or a crossing passes a ray's end, and the integrand's curvature jumps.
+    fn tube(&self, f: impl Fn(f64) -> (Vec3, Vec3, f64, Vec3, usize)) -> f64 {
+        let (end, times) = self.span();
+        let n = 64;
+        let at = |i: usize| end * i as f64 / n as f64;
+        let pieces = |t: f64| f(t).4;
+        let mut breaks = vec![0.0];
+        let mut last = pieces(at(0));
+        for i in 1..=n {
+            let next = pieces(at(i));
+            if next != last {
+                let (mut l, mut h) = (at(i - 1), at(i));
+                for _ in 0..60 {
+                    let mid = 0.5 * (l + h);
+                    if pieces(mid) == last {
+                        l = mid;
+                    } else {
+                        h = mid;
+                    }
+                }
+                breaks.push(0.5 * (l + h));
+            }
+            last = next;
+        }
+        breaks.push(end);
+        times
+            * breaks
+                .windows(2)
+                .map(|w| {
+                    // Gray's tube formula, as `swept::tube_volume`, to 10⁻¹⁰ mm³ or of the
+                    // volume: a hundred-thousandth of what the suite's tolerance moves it by, where
+                    // the sections' own quadrature leaves rounding noise near 10⁻¹¹.
+                    let g = |t: f64| {
+                        let (d1, d2, a, m, _) = f(t);
+                        let speed = norm(d1);
+                        a * speed - dot(m, d2) / speed
+                    };
+                    let mut n = 8;
+                    let mut last = swept::gauss(&g, w[0], w[1], n);
+                    loop {
+                        n *= 2;
+                        let next = swept::gauss(&g, w[0], w[1], n);
+                        if (next - last).abs() <= 1e-10 * next.abs().max(1.0) {
+                            break next;
+                        }
+                        assert!(n < 1 << 14, "the tube formula did not converge: {next}");
+                        last = next;
+                    }
+                })
+                .sum::<f64>()
+    }
+
+    /// The edge point at `t` and its contacts `da` along A's face and `db` along B's, each the
+    /// straight distance from the edge in the plane square to it.
+    fn contacts(&self, q: Vec3, tangent: Vec3, da: f64, db: f64) -> (Vec3, Vec3) {
+        let tng = unit(tangent);
+        let (na, nb) = (self.a.grad(q), self.b.grad(q));
+        // Each face's part of the boundary lies outside the other solid for a union, inside it
+        // for an intersection; for A − B, A's outside B and B's inside A.
+        let (out_a, out_b) = match self.join {
+            Join::Union => (1.0, 1.0),
+            Join::Intersection => (-1.0, -1.0),
+            Join::Difference => (1.0, -1.0),
+        };
+        let along = |n: Vec3, other: Vec3, side: f64| {
+            let t = unit(cross(tng, n));
+            if dot(t, other) * side > 0.0 {
+                t
+            } else {
+                mul(t, -1.0)
+            }
+        };
+        let (ta, tb) = (along(na, nb, out_a), along(nb, na, out_b));
+        let foot = |s: Surf, t: Vec3, d: f64| {
+            let x = swept::newton(
+                |v: [f64; 3]| {
+                    let p = add(q, v);
+                    [s.dist(p), dot(v, tng), dot(v, v) - d * d]
+                },
+                mul(t, d),
+                1e-13,
+            )
+            .expect("the contact on its face");
+            add(q, x)
+        };
+        (foot(self.a, ta, da), foot(self.b, tb, db))
+    }
+
+    /// A ruled chamfer's section about the edge point `q`: between the faces' tangents there,
+    /// out to the chord between the contacts, with the slivers between the faces and the chord.
+    fn chamfer_section(&self, q: Vec3, tangent: Vec3, da: f64, db: f64) -> (Section4, usize) {
+        let (pa, pb) = self.contacts(q, tangent, da, db);
+        let tng = unit(tangent);
+        let (cx, cy) = (sub(pa, q), sub(pb, q));
+        let x = unit(off_axis(cx, tng));
+        let y = unit(off_axis(sub(cy, mul(x, dot(cy, x))), tng));
+        let angle = |v: Vec3| dot(v, y).patan2(dot(v, x));
+        // The faces' tangent directions at the edge, square to it, bound the region at the pole.
+        let (na, nb) = (self.a.grad(q), self.b.grad(q));
+        let face_dir = |n: Vec3, toward: Vec3| {
+            let t = unit(cross(tng, n));
+            if dot(t, toward) > 0.0 {
+                t
+            } else {
+                mul(t, -1.0)
+            }
+        };
+        let (ta, tb) = (face_dir(na, cx), face_dir(nb, cy));
+        let mut breaks = vec![0.0, angle(cy), angle(ta), angle(tb)];
+        breaks.sort_by(f64::total_cmp);
+        let reach = 1.5 * da.max(db);
+        self.polar(q, x, y, &breaks, 0.0, reach, Some((cx, cy)))
+    }
+
+    /// The volume a ruled chamfer `da` along A and `db` along B takes or fills.
+    pub fn chamfer_volume(&self, da: f64, db: f64) -> f64 {
+        let table = self.table(0.0);
+        self.tube(|t| {
+            let (q, d1, d2) = self.curve(t, 0.0, &table);
+            let ((a, m), pieces) = self.chamfer_section(q, d1, da, db);
+            (d1, d2, a, m, pieces)
+        })
+    }
+
+    /// The truth for a round of `r` (`chamfer` None) or a chamfer, on `base`.
+    pub fn truth(&self, base: Shape, r: f64, chamfer: Option<(f64, f64)>, reach: f64) -> Truth {
+        let size = chamfer.map_or(r, |_| 0.0);
+        let table = self.table(size);
+        let found = RefCell::new(Vec::new());
+        let spine = Spine::sample(
+            |t| {
+                let (c, d1, _) = self.curve(t, size, &table);
+                let sides = match chamfer {
+                    None => self.ball_sides(c),
+                    Some((da, db)) => {
+                        let (pa, pb) = self.contacts(c, d1, da, db);
+                        found.borrow_mut().push(norm(sub(pa, c)));
+                        [sub(pa, c), sub(pb, c)]
+                    }
+                };
+                (c, d1, sides)
+            },
+            0.0,
+            TAU,
+            512,
+            true,
+        );
+        let section = match chamfer {
+            None => Section::Round { radius: r, reach },
+            Some((da, db)) => Section::Chord {
+                reach: 1.001 * da.max(db),
+            },
+        };
+        Truth {
+            base,
+            sweeps: vec![Sweep {
+                spine,
+                section,
+                fill: self.join == Join::Union,
+            }],
+            cut: vec![],
+            join: vec![],
+        }
+    }
+}
+
+/// `d` as `a x + b y` in the plane of `x` and `y`, by least squares.
+fn coords(d: Vec3, x: Vec3, y: Vec3) -> (f64, f64) {
+    let (xx, xy, yy) = (dot(x, x), dot(x, y), dot(y, y));
+    let (dx, dy) = (dot(d, x), dot(d, y));
+    let det = xx * yy - xy * xy;
+    ((dx * yy - dy * xy) / det, (dy * xx - dx * xy) / det)
+}
+
+/// Four integrals of a smooth integrand at once, by eight-point Gauss–Legendre on panels doubled
+/// until all four agree to a part in 10¹² of the largest (or of the width, for a sliver).
+fn integrate4(f: impl Fn(f64) -> [f64; 4], a: f64, b: f64) -> [f64; 4] {
+    if b <= a {
+        return [0.0; 4];
+    }
+    const G8: [(f64, f64); 4] = [
+        (0.183_434_642_495_649_8, 0.362_683_783_378_362),
+        (0.525_532_409_916_329, 0.313_706_645_877_887_3),
+        (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+        (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
+    ];
+    let run = |n: usize| {
+        let h = (b - a) / n as f64;
+        let mut sum = [0.0; 4];
+        for i in 0..n {
+            let m = a + h * (i as f64 + 0.5);
+            for &(x, w) in &G8 {
+                for t in [m - 0.5 * h * x, m + 0.5 * h * x] {
+                    let v = f(t);
+                    for k in 0..4 {
+                        sum[k] += 0.5 * h * w * v[k];
+                    }
+                }
+            }
+        }
+        sum
+    };
+    let mut n = 4;
+    let mut last = run(n);
+    while n < 1 << 12 {
+        n *= 2;
+        let next = run(n);
+        let scale = next.iter().fold(b - a, |m, v| m.max(v.abs()));
+        if (0..4).all(|k| (next[k] - last[k]).abs() <= 1e-12 * scale) {
+            return next;
+        }
+        last = next;
+    }
+    panic!("the section did not converge over [{a}, {b}]: {last:?}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const Z: Vec3 = [0.0, 0.0, 1.0];
+    const X: Vec3 = [1.0, 0.0, 0.0];
+    const Y: Vec3 = [0.0, 1.0, 0.0];
+
+    fn balls(join: Join, start: [f64; 2]) -> Pair {
+        Pair {
+            a: Surf::Sphere {
+                o: [0.0, 0.0, -3.0],
+                radius: 5.0,
+            },
+            b: Surf::Sphere {
+                o: [0.0, 0.0, 3.0],
+                radius: 5.0,
+            },
+            join,
+            o: [0.0; 3],
+            e1: X,
+            e2: Y,
+            e3: Z,
+            start,
+            mirror: true,
+        }
+    }
+
+    /// Two balls of radius 5 six apart, whose blends the turned meridian gives exactly: the
+    /// draft's worked volumes less the solids' own, by the general solver.
+    #[test]
+    fn two_balls_blend_as_their_meridian_says() {
+        let union = balls(Join::Union, [4.0, 0.0]);
+        let v = union.round_volume(1.0, 3.0);
+        assert!((v - (940.043906 - 938.289006)).abs() < 2e-6, "{v}");
+        let v = union.chamfer_volume(1.0, 1.0);
+        assert!((v - (949.473221 - 938.289006)).abs() < 2e-6, "{v}");
+        let lens = balls(Join::Intersection, [4.0, 0.0]);
+        let v = lens.round_volume(1.0, 3.0);
+        assert!((v - (108.908545 - 104.156958)).abs() < 2e-6, "{v}");
+        let v = lens.chamfer_volume(1.0, 1.0);
+        assert!((v - (108.908545 - 97.028142)).abs() < 2e-6, "{v}");
+    }
+
+    /// The pipe tee by the general solver against the tee's own closed-form spine.
+    #[test]
+    fn the_general_solver_keeps_the_tee() {
+        for (rho, union) in [(1.8, true), (3.0, false)] {
+            let tee = super::super::curved::Tee {
+                big: 6.0,
+                rho,
+                r: 1.0,
+                union,
+            };
+            let pair = Pair {
+                a: Surf::Cylinder {
+                    o: [0.0; 3],
+                    a: X,
+                    radius: 6.0,
+                },
+                b: Surf::Cylinder {
+                    o: [0.0; 3],
+                    a: Z,
+                    radius: rho,
+                },
+                join: if union { Join::Union } else { Join::Difference },
+                o: [0.0; 3],
+                e1: X,
+                e2: Y,
+                e3: Z,
+                start: [rho, 6.0],
+                mirror: true,
+            };
+            let v = pair.round_volume(1.0, 3.0);
+            let want = tee.swept_volume();
+            assert!((v - want).abs() < 1e-8 * want, "{v} {want}");
+        }
+    }
+}
+
+/// What a case of a pair blends: a round of `r`, or a chamfer `d` along A and `d2` along B.
+#[derive(Clone, Copy, Debug)]
+enum Blend {
+    Round(f64),
+    Chamfer(f64, f64),
+}
+
+/// The blend's volume, its truth on `base`, and its feature, named at `t` round the line; a
+/// chamfer with unequal distances names A's face by `face`.
+fn blended(
+    pair: &Pair,
+    base: &Shape,
+    blend: Blend,
+    t: f64,
+    face: Vec3,
+) -> (f64, Truth, crate::generate::Feature) {
+    use crate::generate::{Act, Feature};
+    let edge = pair.edge_point(t);
+    let (volume, truth, feature) = match blend {
+        Blend::Round(r) => (
+            pair.round_volume(r, 3.0 * r),
+            pair.truth(base.clone(), r, None, 3.0 * r),
+            Feature {
+                act: Act::Fillet,
+                points: vec![edge],
+                size: r,
+                pull: None,
+                radii: vec![],
+                matrix: None,
+            },
+        ),
+        Blend::Chamfer(d, d2) => {
+            let (act, points, radii) = if d == d2 {
+                (Act::Chamfer, vec![edge], vec![])
+            } else {
+                (Act::ChamferTwo, vec![edge, face], vec![d2])
+            };
+            (
+                pair.chamfer_volume(d, d2),
+                pair.truth(base.clone(), 0.0, Some((d, d2)), 0.0),
+                Feature {
+                    act,
+                    points,
+                    size: d,
+                    pull: None,
+                    radii,
+                    matrix: None,
+                },
+            )
+        }
+    };
+    (volume, truth, feature)
+}
+
+/// A drawn case: the base, the truth, the result's volume and the feature as a one-step chain.
+fn case(
+    pair: &Pair,
+    base: Shape,
+    base_volume: f64,
+    blend: Blend,
+    t: f64,
+    face: Vec3,
+    variant: &'static str,
+) -> crate::generate::Drawn {
+    use crate::generate::{Exact, Step};
+    let (v, truth, feature) = blended(pair, &base, blend, t, face);
+    let volume = if pair.join == Join::Union {
+        base_volume + v
+    } else {
+        base_volume - v
+    };
+    let exact = Exact {
+        result_volume: Some(volume),
+        chain: Some(vec![Step::Act(feature)]),
+        truth: Some(truth),
+        variant: Some(variant),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
+/// ∫∫ over the disc of radius `rad` about `(cx, 0)` in the xy plane of `f(x, y)`, in polar
+/// coordinates about the disc's centre.
+fn over_disc(f: impl Fn(f64, f64) -> f64, cx: f64, rad: f64) -> f64 {
+    swept::integrate2(
+        |s, phi| {
+            let (sn, co) = phi.psin_cos();
+            s * f(cx + s * co, s * sn)
+        },
+        [0.0, rad],
+        [0.0, TAU],
+    )
+}
+
+/// Curved faces against curved faces, off any common axis, by the draft's placements: a rod of
+/// radius 3 through a ball of radius 10, its axis 4 from the centre, and a rod of radius 2 through
+/// the tube of a ring (major 10, minor 3) square to its plane; each united (concave) or bored
+/// (convex), its upper edge rounded 1, chamfered 1 or chamfered 1 along the ball and 0.5 along the
+/// rod; the ring's edge rounded only, the bore through it at 0.3, which leaves the ball room in
+/// the tube. Judged by the truth; the volume by the tube formula.
+pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
+    use crate::generate::{Op, Primitive};
+    use crate::model::Frame;
+    let union = r.next_u64().is_multiple_of(2);
+    let scaled = |k: f64, pick: u64| match pick {
+        0 => Blend::Round(k),
+        1 => Blend::Chamfer(k, k),
+        _ => Blend::Chamfer(k, 0.5 * k),
+    };
+    let pick = r.next_u64() % 3;
+    let mut blend = scaled(1.0, pick);
+    let t = r.range(0.0, TAU);
+    let join = if union { Join::Union } else { Join::Difference };
+    if r.next_u64().is_multiple_of(3) {
+        return cone_on_a_bar(union, blend, t);
+    }
+    let (a, ball, rod, axis, start, shared, face) = if r.next_u64().is_multiple_of(2) {
+        let shared = over_disc(|x, y| 2.0 * (100.0 - x * x - y * y).sqrt(), 4.0, 3.0);
+        (
+            Surf::Sphere {
+                o: [0.0; 3],
+                radius: 10.0,
+            },
+            Primitive::Sphere {
+                frame: Frame::at([0.0; 3]),
+                radius: 10.0,
+            },
+            super::rod([4.0, 0.0, -14.0], [4.0, 0.0, 14.0], 3.0),
+            ([4.0, 0.0, 0.0], 3.0),
+            [3.0, 51f64.sqrt()],
+            shared,
+            [-6.0, 0.0, 8.0],
+        )
+    } else {
+        let shared = over_disc(
+            |x, y| {
+                let rho = x.hypot(y) - 10.0;
+                2.0 * (9.0 - rho * rho).sqrt()
+            },
+            10.0,
+            2.0,
+        );
+        (
+            Surf::Torus {
+                o: [0.0; 3],
+                a: [0.0, 0.0, 1.0],
+                major: 10.0,
+                minor: 3.0,
+            },
+            Primitive::Torus {
+                frame: Frame::at([0.0; 3]),
+                major: 10.0,
+                minor: 3.0,
+            },
+            super::rod([10.0, 0.0, -6.0], [10.0, 0.0, 6.0], 2.0),
+            ([10.0, 0.0, 0.0], 2.0),
+            [2.0, 5f64.sqrt()],
+            shared,
+            [-10.0, 0.0, 3.0],
+        )
+    };
+    let (cx, rad) = (axis.0[0], axis.1);
+    if !union && cx == 10.0 {
+        // The bore's offset by r stays inside the tube's by r only while 2 + r < 3 − r.
+        blend = scaled(0.3, pick);
+    }
+    if cx == 10.0 && pick != 0 {
+        // The ring's chamfers take half a minute of quadrature in a debug build: rounded only.
+        blend = Blend::Round(if union { 1.0 } else { 0.3 });
+    }
+    let pair = Pair {
+        a,
+        b: Surf::Cylinder {
+            o: axis.0,
+            a: [0.0, 0.0, 1.0],
+            radius: rad,
+        },
+        join,
+        o: [cx, 0.0, 0.0],
+        e1: [1.0, 0.0, 0.0],
+        e2: [0.0, 1.0, 0.0],
+        e3: [0.0, 0.0, 1.0],
+        start,
+        mirror: true,
+    };
+    let rod_volume = rod.volume();
+    let (base, base_volume) = if union {
+        (
+            Shape::bool(Op::Union, ball.clone(), rod),
+            ball.volume() + rod_volume - shared,
+        )
+    } else {
+        (
+            Shape::bool(Op::Difference, ball.clone(), rod),
+            ball.volume() - shared,
+        )
+    };
+    case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        face,
+        "fillets/analytic-pairs-off-axis",
+    )
+}
+
+/// The cone of `analytic-pairs-off-axis`: a frustum from radius 4 at z = 6 to 2 at z = 12 standing
+/// in a bar of radius 8 along x, or a hole of that shape into the bar. The frustum's part in the
+/// bar, `∫∫ (min(cone, bar) − 6) dA` over its foot, in polar coordinates about its axis, split
+/// where the cone's side passes under the bar's top.
+fn cone_on_a_bar(union: bool, blend: Blend, t: f64) -> crate::generate::Drawn {
+    use crate::generate::{Op, Primitive};
+    use crate::model::Frame;
+    let (big, len) = (8.0, 30.0);
+    let side = |s: f64| (18.0 - 3.0 * s).min(12.0);
+    let bar_top = |y: f64| (big * big - y * y).sqrt();
+    let shared = swept::integrate(
+        |phi| {
+            let sn = phi.psin();
+            let cross = swept::brent(|s| (18.0 - 3.0 * s) - bar_top(s * sn), 2.0, 4.0, 1e-15)
+                .expect("the cone's side passes under the bar's top");
+            let under = swept::integrate(|s| (bar_top(s * sn) - 6.0) * s, 0.0, cross);
+            let past = swept::integrate(|s| (side(s) - 6.0) * s, cross, 4.0);
+            under + past
+        },
+        0.0,
+        TAU,
+    );
+    let bar = super::rod([-len / 2.0, 0.0, 0.0], [len / 2.0, 0.0, 0.0], big);
+    let cone = Primitive::Cone {
+        frame: Frame::at([0.0, 0.0, 6.0]),
+        bottom: 4.0,
+        top: 2.0,
+        height: 6.0,
+    };
+    let frustum = std::f64::consts::PI * 6.0 / 3.0 * (16.0 + 8.0 + 4.0);
+    let bar_volume = bar.volume();
+    let (base, base_volume) = if union {
+        (
+            Shape::bool(Op::Union, bar, cone),
+            bar_volume + frustum - shared,
+        )
+    } else {
+        (Shape::bool(Op::Difference, bar, cone), bar_volume - shared)
+    };
+    let pair = Pair {
+        a: Surf::Cylinder {
+            o: [0.0; 3],
+            a: [1.0, 0.0, 0.0],
+            radius: big,
+        },
+        b: Surf::Cone {
+            o: [0.0, 0.0, 18.0],
+            a: [0.0, 0.0, -1.0],
+            half: (1.0f64 / 3.0).patan(),
+        },
+        join: if union { Join::Union } else { Join::Difference },
+        o: [0.0; 3],
+        e1: [1.0, 0.0, 0.0],
+        e2: [0.0, 1.0, 0.0],
+        e3: [0.0, 0.0, 1.0],
+        start: [10.0 / 3.0, 8.0],
+        mirror: true,
+    };
+    case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        [12.0, 0.0, big],
+        "fillets/analytic-pairs-off-axis",
+    )
+}
+
+/// `c[0] + c[1] t + …` at `t`.
+fn poly(c: &[f64], t: f64) -> f64 {
+    c.iter().rev().fold(0.0, |acc, &k| acc * t + k)
+}
+
+/// The real roots of the polynomial with coefficients `c` (lowest first) in (lo, hi], in order:
+/// between the roots of its derivative it is monotone, so each piece holds at most one, found by
+/// Brent's method.
+fn poly_roots(c: &[f64], lo: f64, hi: f64) -> Vec<f64> {
+    if c.len() < 2 {
+        return vec![];
+    }
+    let deriv: Vec<f64> = c[1..]
+        .iter()
+        .enumerate()
+        .map(|(i, &k)| k * (i + 1) as f64)
+        .collect();
+    let mut ends = vec![lo];
+    ends.extend(poly_roots(&deriv, lo, hi));
+    ends.push(hi);
+    let mut out = Vec::new();
+    for w in ends.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b <= a {
+            continue;
+        }
+        if let Some(t) = swept::brent(|t| poly(c, t), a, b, 1e-15)
+            && t > lo
+            && out.last().is_none_or(|&x: &f64| t > x)
+        {
+            out.push(t);
+        }
+    }
+    out
+}

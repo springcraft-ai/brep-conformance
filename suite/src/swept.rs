@@ -350,13 +350,22 @@ impl Spine {
 
     /// Each place along the spine where the plane square to it passes through `p`: the point
     /// there, the spine's direction and the two sides, with the sides made square to it again.
-    fn feet(&self, p: Vec3) -> Vec<(Vec3, Vec3, [Vec3; 2])> {
+    fn feet(&self, p: Vec3, within: f64) -> Vec<(Vec3, Vec3, [Vec3; 2])> {
         let g = |i: usize, u: f64| {
             let (q, d, _) = self.at(i, u);
             dot(sub(p, q), d)
         };
+        let n = self.points.len();
         let mut out = Vec::new();
         for i in 0..self.pieces() {
+            // The piece strays from its nearer end by no more than its larger tangent, as in
+            // `Sweep::bounds`: farther than `within` past that, it has no foot near enough.
+            let j = (i + 1) % n;
+            let stray = norm(self.tangents[i]).max(norm(self.tangents[j]));
+            let near = norm(sub(p, self.points[i])).min(norm(sub(p, self.points[j])));
+            if near > within + stray {
+                continue;
+            }
             let (a, b) = (g(i, 0.0), g(i, 1.0));
             // A foot at a sample is found once, in the piece that starts there.
             if (a == 0.0 || ((a > 0.0) != (b > 0.0) && b != 0.0))
@@ -397,6 +406,11 @@ pub enum Section {
     Round { radius: f64, reach: f64 },
     /// A ruled chamfer's: the triangle between the edge and its two contacts.
     Ruled,
+    /// A ruled chamfer's between faces curved in the section: everything on the edge's side of the
+    /// chord between the two contacts, no farther than `reach` from the edge, which is at least
+    /// the contacts' distance. The base's own faces bound it, so where they bulge past the
+    /// triangle the slivers between them and the chord are taken (or filled) too.
+    Chord { reach: f64 },
 }
 
 /// One blend along one spine: the region it sweeps, taken off the base where `fill` is false (a
@@ -411,27 +425,33 @@ pub struct Sweep {
 impl Sweep {
     /// Whether the region this blend sweeps holds `p`.
     pub fn holds(&self, p: Vec3) -> bool {
-        self.spine.feet(p).into_iter().any(|(q, _, [x, y])| {
-            let d = sub(p, q);
-            match self.section {
-                Section::Round { radius, reach } => {
-                    let r = norm(d);
-                    let (a, b) = coords(d, x, y);
-                    r > radius && r <= reach && a >= 0.0 && b >= 0.0
+        self.spine
+            .feet(p, self.reach())
+            .into_iter()
+            .any(|(q, _, [x, y])| {
+                let d = sub(p, q);
+                match self.section {
+                    Section::Round { radius, reach } => {
+                        let r = norm(d);
+                        let (a, b) = coords(d, x, y);
+                        r > radius && r <= reach && a >= 0.0 && b >= 0.0
+                    }
+                    Section::Ruled => {
+                        let (a, b) = coords(d, x, y);
+                        a >= 0.0 && b >= 0.0 && a + b <= 1.0
+                    }
+                    Section::Chord { reach } => {
+                        let (a, b) = coords(d, x, y);
+                        a + b <= 1.0 && norm(d) <= reach
+                    }
                 }
-                Section::Ruled => {
-                    let (a, b) = coords(d, x, y);
-                    a >= 0.0 && b >= 0.0 && a + b <= 1.0
-                }
-            }
-        })
+            })
     }
 
-    /// A box round the region: the spine's samples, grown by the section's farthest reach and by
-    /// what the interpolant may stray between them.
-    fn bounds(&self) -> Bounds {
-        let reach = match self.section {
-            Section::Round { reach, .. } => reach,
+    /// The farthest the region reaches from its spine.
+    fn reach(&self) -> f64 {
+        match self.section {
+            Section::Round { reach, .. } | Section::Chord { reach } => reach,
             Section::Ruled => self
                 .spine
                 .sides
@@ -439,7 +459,13 @@ impl Sweep {
                 .flatten()
                 .map(|&v| norm(v))
                 .fold(0.0, f64::max),
-        };
+        }
+    }
+
+    /// A box round the region: the spine's samples, grown by the section's farthest reach and by
+    /// what the interpolant may stray between them.
+    fn bounds(&self) -> Bounds {
+        let reach = self.reach();
         let stray = self
             .spine
             .tangents
@@ -647,6 +673,57 @@ mod tests {
             let in_disc = rho <= big && (0.0..=h).contains(&z);
             let in_corner = rho > c && z > h - r && (rho - c).hypot(z - (h - r)) > r;
             assert_eq!(truth.contains(p), in_disc && !in_corner, "{p:?}");
+        }
+    }
+
+    /// A disc's rim chamfered `d` straight back on its top and its side: points either side of the
+    /// cone through the two contact circles, and the same as the triangle where both faces are
+    /// straight in the section.
+    #[test]
+    fn a_chord_cuts_a_rim_as_its_cone() {
+        let (big, d, h) = (6.0, 1.0, 4.0);
+        let spine = Spine::sample(
+            |t| {
+                let (s, co) = t.psin_cos();
+                (
+                    [big * co, big * s, h],
+                    [-big * s, big * co, 0.0],
+                    [[-d * co, -d * s, 0.0], [0.0, 0.0, -d]],
+                )
+            },
+            0.0,
+            2.0 * PI,
+            PIECES,
+            true,
+        );
+        let base = Shape::Prim(Primitive::Cylinder {
+            frame: Frame::at([0.0; 3]),
+            radius: big,
+            height: h,
+        });
+        let cut = |section: Section| Truth {
+            base: base.clone(),
+            sweeps: vec![Sweep {
+                spine: spine.clone(),
+                section,
+                fill: false,
+            }],
+            cut: vec![],
+            join: vec![],
+        };
+        let chord = cut(Section::Chord { reach: d * 1.001 });
+        // The cone through the circles of radius big − d at the top and big at h − d.
+        let kept = |p: Vec3| {
+            let rho = p[0].hypot(p[1]);
+            rho <= big && (0.0..=h).contains(&p[2]) && (rho - (big - d)) + (p[2] - (h - d)) <= d
+        };
+        for p in oracle::samples(chord.bounds().unwrap(), 4000) {
+            assert_eq!(chord.contains(p), kept(p), "{p:?}");
+        }
+        // Both faces are straight in the section here, so the triangle is the whole cut.
+        let ruled = cut(Section::Ruled);
+        for p in oracle::samples(chord.bounds().unwrap(), 2000) {
+            assert_eq!(ruled.contains(p), chord.contains(p), "{p:?}");
         }
     }
 
