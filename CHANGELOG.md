@@ -44,8 +44,8 @@ of a loft).
 - [`shell`](doc/api.md#shell) runs a wall that reaches its opening through a round straight on to
   the opening, and refuses a shell exactly as thick as the part.
 - [`offset_faces`](doc/api.md#offset_faces) drops a round that the move takes past its radius.
-- [`section`](doc/api.md#section) and [`section_area`](doc/api.md#section_area) give the limit from
-  inside where the plane lies in a face.
+- [`section`](doc/api.md#section) and [`section_area`](doc/api.md#section_area), where the plane
+  lies in a face, give all of the plane the solid holds, that face included.
 - [`normal`](doc/api.md#normal) is null at a cone's apex and where a horn torus closes, and is
   defined at a ball's pole.
 - [`raycast`](doc/api.md#raycast) may list a ray that only touches a face, or not.

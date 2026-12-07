@@ -1525,7 +1525,8 @@ Pieces that only touch count as one piece here, because the point set is connect
 
 Measures the area, in mm², of the cut that the plane through `origin` square to `normal` makes
 through the solid. The area is zero where the plane misses the solid. Where the plane lies in a
-face, the cut is the limit of the cuts just inside the solid: the area of the faces in the plane.
+face, the cut is all of the plane that the solid holds, the face included: a box cut at its top has
+the top's area, and a step cut at its ledge has the area of the wider part below.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1542,8 +1543,8 @@ Gives the curves that the plane through `origin` square to `normal` cuts from th
 The curves come in pieces, in any order. Each piece is a stretch of one curve, given as two or more
 points along the curve from one end of the stretch to the other. Every point lies on the plane and
 on the boundary, and every chord between consecutive points lies within `tolerance` of the curve.
-`tolerance` must be positive. Where the plane lies in a face, the curves are the limit of the
-sections just inside the solid: the outline of the faces in the plane.
+`tolerance` must be positive. Where the plane lies in a face, the curves bound all of the plane that
+the solid holds, as for `section_area`.
 
 The pieces join end to end into closed curves. Each end of a piece lies within `10·ε` of an end of
 another piece, and a piece that is a whole closed curve ends on its first point. A kernel returns
