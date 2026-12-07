@@ -13,6 +13,7 @@ mod chains;
 mod drawing;
 mod edits;
 mod hard;
+mod limits;
 mod parts;
 mod paths;
 mod robust;
@@ -766,6 +767,18 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         draw: invalid_call,
     },
     Family {
+        name: "slab-past-its-limit",
+        version: 1,
+        count: 6,
+        draw: limits::slab_past,
+    },
+    Family {
+        name: "self-crossing-curved-profiles",
+        version: 1,
+        count: 18,
+        draw: limits::crossing_curved,
+    },
+    Family {
         name: "invalid-sizes",
         version: 1,
         count: 30,
@@ -877,6 +890,36 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
         draw: invalid_blend_size,
     },
     FeatureFamily {
+        name: "shell-past-its-limit",
+        version: 1,
+        count: 8,
+        draw: limits::shell_past,
+    },
+    FeatureFamily {
+        name: "move-faces-past-their-limit",
+        version: 1,
+        count: 8,
+        draw: limits::move_past,
+    },
+    FeatureFamily {
+        name: "draft-past-its-limit",
+        version: 1,
+        count: 8,
+        draw: limits::draft_past,
+    },
+    FeatureFamily {
+        name: "blend-on-a-self-touching-edge",
+        version: 1,
+        count: 8,
+        draw: limits::touching_past,
+    },
+    FeatureFamily {
+        name: "variable-fillet-on-a-closed-chain",
+        version: 1,
+        count: 6,
+        draw: limits::variable_on_a_closed_chain,
+    },
+    FeatureFamily {
         name: "invalid-points",
         version: 1,
         count: 18,
@@ -885,6 +928,30 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
 ];
 
 pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
+    FeatureFamily {
+        name: "shell-inside-its-limit",
+        version: 1,
+        count: 8,
+        draw: limits::shell_inside,
+    },
+    FeatureFamily {
+        name: "move-faces-inside-their-limit",
+        version: 1,
+        count: 8,
+        draw: limits::move_inside,
+    },
+    FeatureFamily {
+        name: "draft-inside-its-limit",
+        version: 1,
+        count: 8,
+        draw: limits::draft_inside,
+    },
+    FeatureFamily {
+        name: "blend-beside-a-self-touching-edge",
+        version: 1,
+        count: 8,
+        draw: limits::touching_inside,
+    },
     FeatureFamily {
         name: "rounded-boxes",
         version: 1,
@@ -1750,6 +1817,24 @@ pub const FAMILIES: &[Family] = &[
         draw: robust::dense_holes,
     },
     Family {
+        name: "slab-inside-its-limit",
+        version: 1,
+        count: 6,
+        draw: |r| pair(limits::slab_inside(r)),
+    },
+    Family {
+        name: "horn-tori",
+        version: 1,
+        count: 8,
+        draw: |r| pair(limits::horn_torus(r)),
+    },
+    Family {
+        name: "touching-curved-profiles",
+        version: 1,
+        count: 12,
+        draw: |r| pair(limits::touching_curved(r)),
+    },
+    Family {
         name: "slabs",
         version: 1,
         count: 40,
@@ -2395,6 +2480,37 @@ pub fn cases(seed: u64) -> Vec<Case> {
                 motion,
                 feature: None,
                 refuse: false,
+                step: false,
+                matrix: Some(matrix),
+                nist: None,
+            });
+        }
+    }
+    {
+        // A matrix a hair off a similarity, alternately within what `transform` allows and past
+        // it: built, or refused.
+        let name = "transform-limits";
+        let mut rng = Rng::new(seed ^ fnv(name));
+        for i in 0..limits::TRANSFORM_LIMITS {
+            let a = any_primitive(&mut rng);
+            let motion = rng.motion();
+            let (matrix, refuse) = limits::transform_limit(&mut rng, &motion, i);
+            let nums: Vec<String> = matrix
+                .iter()
+                .flatten()
+                .map(|v| format!("{v:.15e}"))
+                .collect();
+            let key = format!("{name}@1|{}|{}|{refuse}", a.key(), nums.join(","));
+            out.push(Case {
+                id: format!("{name}-{:016x}", fnv(&rounded_floats(&key))),
+                family: name,
+                test: "",
+                a: a.into(),
+                b: axis_box([0.0; 3], [1.0; 3]).into(),
+                exact: Exact::default(),
+                motion,
+                feature: None,
+                refuse,
                 step: false,
                 matrix: Some(matrix),
                 nist: None,
@@ -7997,13 +8113,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e9ffe3c92f73e60f" {
+        if got != "ff760aff13080404" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e9ffe3c92f73e60f");
+        assert_eq!(got, "ff760aff13080404");
     }
 
     #[test]
@@ -8053,7 +8169,8 @@ mod tests {
             + FEATURE_REFUSALS.iter().map(|f| f.count).sum::<usize>()
             + STEP_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + TRANSFORMS
-            + STRETCHES;
+            + STRETCHES
+            + limits::TRANSFORM_LIMITS;
         assert_eq!(x.len(), all);
         assert!(x.iter().zip(&y).all(|(p, q)| p.id == q.id));
         let mut ids: Vec<&str> = x.iter().map(|c| c.id.as_str()).collect();

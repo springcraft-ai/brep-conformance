@@ -1499,6 +1499,20 @@ fn run_transform<K: Kernel<Solid: Clone + 'static>>(
     if lacks(k).iter().any(|u| u == "transform") {
         return header(Outcome::Unsupported, vec![], vec![]);
     }
+    if c.refuse {
+        // B18: a matrix further off a similarity than `transform` allows must be refused. The
+        // solid is made first, so that a kernel refusing it is not taken to refuse the matrix.
+        let a = match attempt(|| construct(k, p)) {
+            Ok(a) => a,
+            Err(e) => {
+                let mut v = header(e.outcome(), vec![], vec![]);
+                v["error"] = json!(format!("making the solid: {}", e.message()));
+                return v;
+            }
+        };
+        let r = attempt(|| k.transform(&a, m).map(|_| ()));
+        return refusal(c, "transform", r);
+    }
     let factor = (m[0][0] * m[0][0] + m[1][0] * m[1][0] + m[2][0] * m[2][0]).sqrt();
     let pts = oracle::bounds(&c.a).map(|bx| oracle::samples(bx, 1024));
     let t = Instant::now();
@@ -4900,5 +4914,29 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// A matrix past what `transform` allows must be refused: a kernel that moves the solid by it
+    /// fails B18, and one inside the limit is judged as any other transform.
+    #[test]
+    fn a_matrix_past_the_limit_accepted_fails_and_one_inside_it_is_judged_as_a_transform() {
+        let all = cases(1);
+        let past = all
+            .iter()
+            .find(|c| c.family == "transform-limits" && c.refuse)
+            .unwrap();
+        let v = run_transform(&mut Declines(Kind::Unsupported), past, past.matrix.unwrap());
+        assert_eq!(v["outcome"], "fail", "{v}");
+        assert_eq!(v["checks"][0]["clause"], "B18");
+        let inside = all
+            .iter()
+            .find(|c| c.family == "transform-limits" && !c.refuse)
+            .unwrap();
+        let v = run_transform(
+            &mut Declines(Kind::Unsupported),
+            inside,
+            inside.matrix.unwrap(),
+        );
+        assert_eq!(v["checks"][0]["clause"], "B25", "{v}");
     }
 }

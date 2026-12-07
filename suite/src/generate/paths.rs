@@ -308,6 +308,8 @@ pub fn test_path(c: &Case) -> &'static str {
         "sewing" => "modify/sew-faces-into-a-solid",
         "transforms" => "modify/move-scale-and-mirror",
         "stretches" => "modify/non-uniform-scale-and-shear",
+        "transform-limits" => "modify/transform-at-its-limit",
+        "horn-tori" => "constructions/horn-torus-by-revolve",
         // Queries.
         "normals" => "queries/normals-and-creases",
         "bounding-boxes" => "queries/bounding-box",
