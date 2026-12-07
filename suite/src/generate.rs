@@ -2050,13 +2050,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-spline-walls-at-a-sharp-corner",
-        version: 1,
+        version: 2,
         count: 12,
         draw: splines::spline_walls_at_a_sharp_corner,
     },
     Family {
         name: "fillet-spline-walls-chamfer-two",
-        version: 1,
+        version: 2,
         count: 8,
         draw: splines::spline_walls_chamfer_two,
     },
@@ -8242,13 +8242,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "f2312ff1ab705475" {
+        if got != "2872a4cb8d6e22a2" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "f2312ff1ab705475");
+        assert_eq!(got, "2872a4cb8d6e22a2");
     }
 
     #[test]

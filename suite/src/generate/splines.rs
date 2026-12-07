@@ -1103,7 +1103,39 @@ fn run_depth(cut: Cut, kappa: f64, upper: f64) -> f64 {
     g(r) - g(r - upper)
 }
 
+/// `∫₀ᵁ (g(δ) − 1)(1 − κδ) dδ` in closed form, where `g` is the area element of a run's face
+/// over the plan at `δ` in from its wall: what the face adds less the top it replaces. For a
+/// round of radius `r`, `g = r/√(r² − w²)` with `w = r − δ`, and the antiderivative in `w` is
+/// `c·r·asin(w/r) − κr√(r² − w²) − cw − κw²/2` for `c = 1 − κr`; for a chamfer as deep as it is
+/// wide, `g = √2` and it is `(√2 − 1)(cw + κw²/2)`.
+fn run_slope(cut: Cut, kappa: f64, upper: f64) -> f64 {
+    let r = cut.size();
+    let c = 1.0 - kappa * r;
+    let g = |w: f64| match cut {
+        Cut::Round(_) => {
+            let root = (r * r - w * w).max(0.0).sqrt();
+            c * r * (w / r).clamp(-1.0, 1.0).pasin()
+                - kappa * r * root
+                - c * w
+                - kappa * w * w / 2.0
+        }
+        Cut::Chamfer(..) => (SQRT_2 - 1.0) * (c * w + kappa * w * w / 2.0),
+    };
+    g(r) - g(r - upper)
+}
+
 impl Beans {
+    /// What a round of radius `r` along the whole rim of the lens pocket does to the area, as
+    /// [`Beans::pocket_rim`] lays it out. The top loses the band `r` wide round the lens, by
+    /// Steiner's formula `L·r + π·r²` (the runs' `∫(1 + κδ)` and the tips' sectors, with
+    /// `∫κ ds + Σθ = 2π`); the walls lose the strip `r` high, `L·r`; the face is the quarter
+    /// circle swept round, `∫ r(1 + κr(1 − cos φ)) dφ ds` on the runs and `θ r²(π/2 − 1)` round each
+    /// tip, so `L·r·π/2 + 2π·r²(π/2 − 1)`.
+    fn pocket_rim_area(&self, r: f64) -> f64 {
+        let l = self.lens_perimeter();
+        l * r * (FRAC_PI_2 - 2.0) + r * r * (PI * PI - 3.0 * PI)
+    }
+
     /// The distance from `p` to `lp`'s curve near its parameter `seed`: the foot by Newton's method
     /// on `(p − W(u))·W′(u) = 0`.
     fn distance_near(lp: &Loop, p: P2, seed: f64) -> f64 {
@@ -1131,6 +1163,21 @@ impl Beans {
     /// inner integral in closed form. Near a tip δ* grows from nothing as a square root of the
     /// way along, which `t = tip + Δs²` smooths.
     fn boss_rim(&self, cut: Cut) -> f64 {
+        self.boss_strips(cut, &|kappa, upper| run_depth(cut, kappa, upper))
+    }
+
+    /// What the boss's rim blend does to the area: each run's face added and the top it
+    /// replaces taken away, over the same strips as [`Beans::boss_rim`] ([`run_slope`]), and the
+    /// strip of each wall the blend's depth high (`r` for a round, `d` for a chamfer) taken away
+    /// along the whole lens, since each wall's own run is the deepest there.
+    fn boss_rim_area(&self, cut: Cut) -> f64 {
+        self.boss_strips(cut, &|kappa, upper| run_slope(cut, kappa, upper))
+            - cut.size() * self.lens_perimeter()
+    }
+
+    /// `Σ ∫ |W′| inner(κ, min(r, δ*)) dt` over the two walls' strips, as [`Beans::boss_rim`]
+    /// lays them out.
+    fn boss_strips(&self, cut: Cut, inner: &dyn Fn(f64, f64) -> f64) -> f64 {
         let r = cut.size();
         let [(a0, a1), (b0, b1)] = self.lens_arcs();
         let walls = [
@@ -1160,8 +1207,7 @@ impl Beans {
                         brent(|d| gap(t, d), 0.0, r, 1e-15).expect("the bisector crosses")
                     }
                 };
-                let inner =
-                    |t: f64, upper: f64| len2(lp.at(t)[1]) * run_depth(cut, lp.curvature(t), upper);
+                let inner = |t: f64, upper: f64| len2(lp.at(t)[1]) * inner(lp.curvature(t), upper);
                 // Where the bisector leaves the strip r wide, near each tip.
                 let crossings: Vec<f64> = {
                     let steps = 256;
@@ -1222,8 +1268,9 @@ const BOSS_TOP: f64 = 4.0;
 ///
 /// The boss's rim rounded or chamfered 1: at a tip all three edges are convex, so each run goes
 /// straight on and the two are trimmed against each other, the tip's upright edge carrying on as
-/// a crease; the volume as [`Beans::boss_rim`] works it. Judged by the truth: the pocket's runs and
-/// tips, or the boss's two runs along the whole of each bean.
+/// a crease; the volume as [`Beans::boss_rim`] works it. The area as
+/// [`Beans::pocket_rim_area`] and [`Beans::boss_rim_area`] work it. Judged by the truth: the
+/// pocket's runs and tips, or the boss's two runs along the whole of each bean.
 pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
     let beans = Beans::new();
     let kind = r.next_u64() % 3;
@@ -1243,7 +1290,10 @@ pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
         on(&beans.b, b0, b1, r.range(0.3, 0.7)),
     ];
     let block = 26.0 * 20.0 * 8.0;
-    let (base, volume, sweeps, act) = if kind == 0 {
+    // The block's area; the lens's walls 4 high, its top or floor taking the place of as much of
+    // the block's top.
+    let block_area = 2.0 * (26.0 * 20.0 + 26.0 * 8.0 + 20.0 * 8.0) + 4.0 * beans.lens_perimeter();
+    let (base, volume, sweeps, act, area) = if kind == 0 {
         let lens = Shape::bool(
             Op::Intersection,
             Beans::prism(&beans.a, -4.0, 5.0),
@@ -1255,6 +1305,7 @@ pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
             block - 4.0 * beans.lens_area() - runs - tips,
             beans.pocket_sweeps(radius),
             Act::Fillet,
+            block_area + beans.pocket_rim_area(radius),
         )
     } else {
         let lens = Shape::bool(
@@ -1272,10 +1323,12 @@ pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
             block + BOSS_TOP * beans.lens_area() - beans.boss_rim(cut),
             beans.boss_sweeps(cut),
             act,
+            block_area + beans.boss_rim_area(cut),
         )
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, points, radius, vec![]))]),
         truth: Some(Truth {
             base: base.clone(),
@@ -3859,17 +3912,92 @@ impl Beans {
     /// by Gauss–Legendre on `panels` panels between the knots and the places where the strip's
     /// far side crosses the other wall, where its part inside bends.
     fn uneven_volume(&self, along_a: bool, pocket: bool, d: [f64; 2], panels: usize) -> f64 {
+        let cut = Cut::Chamfer(d[1], d[1]);
+        let scale = d[0] / d[1];
+        self.uneven_strip(along_a, pocket, d, panels, &|kappa, lo, hi| {
+            scale * (run_depth(cut, kappa, hi) - run_depth(cut, kappa, lo))
+        })
+    }
+
+    /// The uneven chamfer's strip in plan, inside the other bean: `∫ |W′| ∫ (1 − σκδ) dδ dt`.
+    fn uneven_plan(&self, along_a: bool, pocket: bool, d: [f64; 2], panels: usize) -> f64 {
+        self.uneven_strip(along_a, pocket, d, panels, &|kappa, lo, hi| {
+            (hi - lo) - kappa * (hi * hi - lo * lo) / 2.0
+        })
+    }
+
+    /// The other wall's face where the uneven chamfer's strip meets it: `∫ h ds` along the other
+    /// loop from each tip, on the strip's side of the wall, until it is `d[1]` from the wall,
+    /// with `h = d[0](1 − δ/d[1])` the depth at `δ` from the wall (the other bean's distance from
+    /// it, by Newton's method from the nearest of its samples). For the pocket the cut is walled
+    /// off there by a new face; for the boss it takes as much of the other wall's face.
+    fn uneven_other_wall(&self, along_a: bool, pocket: bool, d: [f64; 2], panels: usize) -> f64 {
+        let (_, _, side, lp, other) = self.uneven(along_a, pocket);
+        let sd = SignedDistance::new(lp);
+        let [(a0, a1), (b0, b1)] = self.lens_arcs();
+        let (o0, o1) = if along_a { (b0, b1) } else { (a0, a1) };
+        let delta = |u: f64| side * sd.at(other.point(u));
+        // From each end of the other's lens arc: along it into the lens for the boss, away from
+        // it for the pocket.
+        let ends = if pocket {
+            [(o0, -1.0), (o1, 1.0)]
+        } else {
+            [(o0, 1.0), (o1, -1.0)]
+        };
+        ends.into_iter()
+            .map(|(from, dir)| {
+                let to = other.first(|u| delta(u) - d[1], from, dir);
+                let (lo, hi) = (from.min(to), from.max(to));
+                let g = |u: f64| len2(other.at(u)[1]) * d[0] * (1.0 - delta(u) / d[1]);
+                let mut cuts = vec![lo, hi];
+                let mut k = lo.floor() + 1.0;
+                while k < hi {
+                    cuts.push(k);
+                    k += 1.0;
+                }
+                cuts.sort_by(f64::total_cmp);
+                cuts.windows(2)
+                    .map(|w| swept::gauss(&g, w[0], w[1], panels))
+                    .sum::<f64>()
+            })
+            .sum()
+    }
+
+    /// What the uneven chamfer does to the area: its face, `√(1 + (d[0]/d[1])²)` times the strip
+    /// in plan, in place of the strip of the top; the wall's own face `d[0]` high along the lens
+    /// taken away; and the other wall's face where the strip meets it, added for the pocket and
+    /// taken away for the boss.
+    fn uneven_area(&self, along_a: bool, pocket: bool, d: [f64; 2], panels: usize) -> f64 {
+        let [(a0, a1), (b0, b1)] = self.lens_arcs();
+        let wall = if along_a {
+            self.a.length(a0, a1)
+        } else {
+            self.b.length(b0, b1)
+        };
+        let slope = (1.0 + (d[0] / d[1]) * (d[0] / d[1])).sqrt();
+        let other = self.uneven_other_wall(along_a, pocket, d, panels);
+        (slope - 1.0) * self.uneven_plan(along_a, pocket, d, panels) - d[0] * wall
+            + if pocket { other } else { -other }
+    }
+
+    /// `∫ |W′| inner(σκ, lo, hi) dt` over the uneven chamfer's strip, `[lo, hi]` the part of
+    /// the ray across it inside the other bean.
+    fn uneven_strip(
+        &self,
+        along_a: bool,
+        pocket: bool,
+        d: [f64; 2],
+        panels: usize,
+        inner: &dyn Fn(f64, f64, f64) -> f64,
+    ) -> f64 {
         let (t0, t1, side, lp, other) = self.uneven(along_a, pocket);
         let sd = SignedDistance::new(other);
-        let scale = d[0] / d[1];
         let g = |t: f64| {
             let (lo, hi) = Beans::inside_other(lp, &sd, side, t, d[1]);
             if lo >= hi {
                 return 0.0;
             }
-            let kappa = side * lp.curvature(t);
-            let cut = Cut::Chamfer(d[1], d[1]);
-            len2(lp.at(t)[1]) * scale * (run_depth(cut, kappa, hi) - run_depth(cut, kappa, lo))
+            len2(lp.at(t)[1]) * inner(side * lp.curvature(t), lo, hi)
         };
         let far = |t: f64| {
             let (p, n) = (lp.point(t), lp.inward(t));
@@ -3931,7 +4059,8 @@ impl Beans {
 
 /// `spline-walls-at-a-sharp-corner` with `chamfer_two`: one wall's top edge round the lens, on
 /// the pocket's rim or the boss's, chamfered 1 along the named face and 0.5 along the other. The
-/// edge ends at the tips, where the cut runs on and is cut by the other wall.
+/// edge ends at the tips, where the cut runs on and is cut by the other wall. The area as
+/// [`Beans::uneven_area`] works it.
 pub(super) fn spline_walls_chamfer_two(r: &mut Rng) -> Drawn {
     let beans = Beans::new();
     let pocket = r.next_u64().is_multiple_of(2);
@@ -3975,6 +4104,9 @@ pub(super) fn spline_walls_chamfer_two(r: &mut Rng) -> Drawn {
         )
     };
     let volume = volume - beans.uneven_volume(along_a, pocket, d, 4);
+    let area = 2.0 * (26.0 * 20.0 + 26.0 * 8.0 + 20.0 * 8.0)
+        + 4.0 * beans.lens_perimeter()
+        + beans.uneven_area(along_a, pocket, d, 4);
     let edge = lp.point(t0 + (t1 - t0) * r.range(0.3, 0.7));
     let face = if wall_first {
         let q = lp.point(t0 + (t1 - t0) * r.range(0.3, 0.7));
@@ -3986,6 +4118,7 @@ pub(super) fn spline_walls_chamfer_two(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(
             Act::ChamferTwo,
             vec![[edge[0], edge[1], top], face],
@@ -4642,6 +4775,192 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn the_pocket_rims_area_meets_its_runs_and_tips() {
+        // Run by run and tip by tip, without Steiner's formula or the lens's turning: the band of
+        // the top from the runs' offsets and the tips' sectors, and the face from the surface's
+        // own partial derivatives.
+        let beans = Beans::new();
+        let [(a0, a1), (b0, b1)] = beans.lens_arcs();
+        for r in [0.5, 1.0, 1.5] {
+            let mut band = 0.0;
+            let mut face = 0.0;
+            for (lp, t0, t1) in [(&beans.a, a0, a1), (&beans.b, b0, b1)] {
+                band += lp.along(
+                    |t| len2(lp.at(t)[1]) * (r + lp.curvature(t) * r * r / 2.0),
+                    t0,
+                    t1,
+                );
+                let mut lo = t0;
+                while lo < t1 {
+                    let hi = (lo.floor() + 1.0).min(t1);
+                    face += swept::surface_area(
+                        |t, phi| {
+                            let [_, d, _] = lp.at(t);
+                            let n = lp.inward(t);
+                            let grow = 1.0 + lp.curvature(t) * r * (1.0 - phi.pcos());
+                            let (sn, cs) = phi.psin_cos();
+                            (
+                                [d[0] * grow, d[1] * grow, 0.0],
+                                [-r * sn * n[0], -r * sn * n[1], r * cs],
+                            )
+                        },
+                        [lo, hi],
+                        [0.0, FRAC_PI_2],
+                    );
+                    lo = hi;
+                }
+            }
+            for (_, start, theta) in beans.tips() {
+                band += theta * r * r / 2.0;
+                face += swept::surface_area(
+                    |psi, phi| {
+                        let (s, c) = psi.psin_cos();
+                        let (sn, cs) = phi.psin_cos();
+                        let rho = r * (1.0 - cs);
+                        ([-rho * s, rho * c, 0.0], [r * sn * c, r * sn * s, r * cs])
+                    },
+                    [start, start + theta],
+                    [0.0, FRAC_PI_2],
+                );
+            }
+            let l = beans.lens_perimeter();
+            let want = face - band - l * r;
+            let ours = beans.pocket_rim_area(r);
+            assert!((ours - want).abs() < 1e-9, "{r}: {ours} against {want}");
+        }
+    }
+
+    /// The lens's box, widened by `pad`.
+    fn lens_box(beans: &Beans, pad: f64) -> ([f64; 2], [f64; 2]) {
+        let [(a0, a1), (b0, b1)] = beans.lens_arcs();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for (lp, t0, t1) in [(&beans.a, a0, a1), (&beans.b, b0, b1)] {
+            for i in 0..=400 {
+                let p = lp.point(t0 + (t1 - t0) * i as f64 / 400.0);
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k] - pad);
+                    hi[k] = hi[k].max(p[k] + pad);
+                }
+            }
+        }
+        (lo, hi)
+    }
+
+    /// The area of the plan points in the box `(lo, hi)` that `keep` holds, counted at the
+    /// middles of an `n × n` grid.
+    fn plan_count(lo: [f64; 2], hi: [f64; 2], n: usize, keep: impl Fn(P2) -> bool) -> f64 {
+        let (dx, dy) = ((hi[0] - lo[0]) / n as f64, (hi[1] - lo[1]) / n as f64);
+        let mut count = 0;
+        for i in 0..n {
+            for j in 0..n {
+                if keep([lo[0] + dx * (i as f64 + 0.5), lo[1] + dy * (j as f64 + 0.5)]) {
+                    count += 1;
+                }
+            }
+        }
+        count as f64 * dx * dy
+    }
+
+    #[test]
+    fn the_boss_rims_area_terms_meet_quadrature_and_a_count() {
+        // Each run's slope term against quadrature of its integrand.
+        for cut in [Cut::Round(1.0), Cut::Chamfer(0.7, 0.7)] {
+            let r = cut.size();
+            for (kappa, upper) in [(0.0, r), (0.3, 0.4 * r), (-0.2, 0.9 * r)] {
+                // δ = r(1 − cos φ) smooths the round's square root at δ = 0.
+                let quad = integrate(
+                    |phi| {
+                        let d = r * (1.0 - phi.pcos());
+                        let g = match cut {
+                            Cut::Round(_) => r / (r * r - (r - d) * (r - d)).sqrt(),
+                            Cut::Chamfer(..) => SQRT_2,
+                        };
+                        (g - 1.0) * (1.0 - kappa * d) * r * phi.psin()
+                    },
+                    1e-300,
+                    (1.0 - upper / r).pacos(),
+                );
+                let closed = run_slope(cut, kappa, upper);
+                assert!(
+                    (quad - closed).abs() < 1e-12,
+                    "{cut:?} {kappa}: {closed} against {quad}"
+                );
+            }
+        }
+        // The strips' plan, as the area sums them, against a count of the lens's points within
+        // r of its nearer wall.
+        let beans = Beans::new();
+        let (sa, sb) = (SignedDistance::new(&beans.a), SignedDistance::new(&beans.b));
+        let (lo, hi) = lens_box(&beans, 0.0);
+        let r = 1.0;
+        let count = plan_count(lo, hi, 400, |p| {
+            let (da, db) = (sa.at(p), sb.at(p));
+            da > 0.0 && db > 0.0 && da.min(db) < r
+        });
+        let plan = beans.boss_strips(Cut::Round(r), &|kappa, upper| {
+            upper - kappa * upper * upper / 2.0
+        });
+        assert!(
+            (plan - count).abs() < 0.005 * plan,
+            "{plan} against {count}"
+        );
+    }
+
+    #[test]
+    fn the_uneven_lens_chamfers_area_terms_meet_a_count_and_a_polyline() {
+        let beans = Beans::new();
+        for pocket in [true, false] {
+            for along_a in [true, false] {
+                let d = [1.0, 0.5];
+                let (_, _, side, lp, other) = beans.uneven(along_a, pocket);
+                let (sl, so) = (SignedDistance::new(lp), SignedDistance::new(other));
+                let (lo, hi) = lens_box(&beans, 1.0);
+                let count = plan_count(lo, hi, 400, |p| {
+                    let delta = side * sl.at(p);
+                    delta > 0.0 && delta < d[1] && so.at(p) > 0.0
+                });
+                let plan = beans.uneven_plan(along_a, pocket, d, 4);
+                assert!(
+                    (plan - count).abs() < 0.01 * plan,
+                    "{pocket} {along_a}: {plan} against {count}"
+                );
+                // The other wall's face: its points within the strip, `0 < δ < d[1]` from the
+                // wall on the strip's side, as a fine polyline with the depth at each chord's
+                // middle; the depth jumps from nothing to `d[0]` where the other wall crosses the
+                // wall, so a chord across it counts its part on the strip's side, found linearly.
+                let n = 20000;
+                let mut sum = 0.0;
+                let delta = |u: f64| side * sl.at(other.point(u));
+                let depth = |x: f64| d[0] * (1.0 - x / d[1]);
+                let mut last = delta(0.0);
+                for i in 0..n {
+                    let (u, v) = (
+                        other.n() * i as f64 / n as f64,
+                        other.n() * (i + 1) as f64 / n as f64,
+                    );
+                    let next = delta(v);
+                    let chord = len2(sub2(other.point(v), other.point(u)));
+                    let mid = delta(0.5 * (u + v));
+                    if last > 0.0 && next > 0.0 && mid < d[1] {
+                        sum += chord * depth(mid);
+                    } else if (last > 0.0) != (next > 0.0) && last.abs().max(next.abs()) < d[1] {
+                        let inside = last.max(next);
+                        let part = inside / (inside - last.min(next));
+                        sum += part * chord * depth(0.5 * inside);
+                    }
+                    last = next;
+                }
+                let ours = beans.uneven_other_wall(along_a, pocket, d, 4);
+                assert!(
+                    (ours - sum).abs() < 1e-4 * ours.max(1e-3),
+                    "{pocket} {along_a}: {ours} against {sum}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_boss_rims_volume_has_converged() {
         // Four times the panels near the tips move nothing past rounding.
