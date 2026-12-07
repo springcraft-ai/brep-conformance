@@ -747,6 +747,59 @@ mod tests {
         assert!((1296.0 + 31.25 * PI - v - 1388.789472).abs() < 1e-6);
     }
 
+    /// The mitred corner's share, `∫₀¹ (1 − √(1 − w²))² dw`, by quadrature; and round one far
+    /// corner of the boss and one root corner, what the drawn shapes take or fill, by a jittered
+    /// sample of the oracle, against the lengths times the section less what the mitre shares.
+    #[test]
+    fn a_stepped_boss_counts_its_mitred_corners_once() {
+        use crate::swept::integrate;
+        // w = sin t takes the square root's end off.
+        let shared = integrate(|t| (1.0 - t.pcos()).powi(2) * t.pcos(), 0.0, FRAC_PI_2);
+        assert!((shared - (5.0 / 3.0 - FRAC_PI_2)).abs() < 1e-12, "{shared}");
+        let v = turning_edge_volume(1.0, true);
+        assert!((v - (4500.0 - 20.0 * (1.0 - FRAC_PI_4) + 2.0 * shared)).abs() < 1e-9);
+        let a = 1.0 - FRAC_PI_4;
+        let mut rng = Rng::new(7);
+        let mut jitter = Rng::new(11);
+        let mut seen = [false; 2];
+        while seen != [true; 2] {
+            let (base, want, exact) = edge_turning_convex_to_concave(&mut rng);
+            let v = exact.result_volume.unwrap();
+            let convex = v < 4500.0;
+            if seen[convex as usize] || v != turning_edge_volume(1.0, convex) {
+                continue;
+            }
+            seen[convex as usize] = true;
+            // The far corner (25, 5, 10): 2 of the side's round and 2 of the end's, sharing the
+            // mitre's corner; the root corner (20, 5, 10): 2 of each fill, apart.
+            let (lo, want_change) = if convex {
+                ([23.0, 3.0, 9.0], 4.0 * a - shared)
+            } else {
+                ([18.0, 3.0, 8.0], 4.0 * a)
+            };
+            let (h, n) = (0.05, 80);
+            let mut changed = 0usize;
+            for i in 0..n {
+                for j in 0..n {
+                    for k in 0..n {
+                        let p = [0, 1, 2]
+                            .map(|m| lo[m] + h * ([i, j, k][m] as f64 + jitter.range(0.0, 1.0)));
+                        let (b, w) = (
+                            crate::oracle::contains(&base, p),
+                            crate::oracle::contains(&want, p),
+                        );
+                        changed += (b != w) as usize;
+                    }
+                }
+            }
+            let got = changed as f64 * h * h * h;
+            assert!(
+                (got - want_change).abs() < 0.02,
+                "{convex} {got} {want_change}"
+            );
+        }
+    }
+
     /// The draft's worked key: the round's centre at (√345, 4).
     #[test]
     fn a_keys_round_in_a_bore_has_its_worked_centre() {
@@ -1240,4 +1293,99 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
         ..Default::default()
     };
     (base.clone(), base, exact)
+}
+
+/// The volume a round of radius `r` takes off or fills along the edges of the stepped boss, by the
+/// corrected closed form: `4500 ∓ 20·r²(1 − π/4)`, and for the convex edges `+ 2r³(5/3 − π/2)`,
+/// what the two pairs of rounds mitred at the boss's far bottom corners share.
+pub(super) fn turning_edge_volume(r: f64, convex: bool) -> f64 {
+    let a = r * r * (1.0 - FRAC_PI_4);
+    if convex {
+        4500.0 - 20.0 * a + 2.0 * r * r * r * (5.0 / 3.0 - FRAC_PI_2)
+    } else {
+        4500.0 + 20.0 * a
+    }
+}
+
+/// A block 20 × 20 × 10 with a boss 10 × 10 × 5 on top overhanging its +x side by 5, so along
+/// y = ±5 the boss's side meets z = 10 in a concave edge over the block and a convex one over the
+/// overhang, on one line. The convex edges (the two over the overhang and the boss's far bottom
+/// edge, 20 long) or the concave ones (the two over the block and the block's side under the
+/// overhang, 20 long) are rounded `r` in one call. Where an edge's convexity flips its tangent
+/// chain stops: the round runs to the edge's end and is cut there by the plane of the face that
+/// ends it. At the boss's far bottom corners all three edges are convex and two are named, so the
+/// two rounds are trimmed against each other: they share `r³(5/3 − π/2)`, which the plain length
+/// times section counts twice. The concave rounds meet no other round: each fills its own
+/// quadrant.
+pub(super) fn edge_turning_convex_to_concave(r: &mut Rng) -> Drawn {
+    let worked = r.next_u64().is_multiple_of(2);
+    let rad = if worked { 1.0 } else { r.range(0.5, 2.0) };
+    let convex = r.next_u64().is_multiple_of(2);
+    let block = axis_box([0.0, -10.0, 0.0], [20.0, 10.0, 10.0]);
+    let boss = axis_box([15.0, -5.0, 10.0], [25.0, 5.0, 15.0]);
+    let base = Shape::bool(Op::Union, block, boss);
+    let mut along = |lo: f64, hi: f64| r.range(lo + 0.2 * (hi - lo), hi - 0.2 * (hi - lo));
+    let (mut points, mut want) = (Vec::new(), base.clone());
+    if convex {
+        for s in [1.0f64, -1.0] {
+            let y = 5.0 * s;
+            let quad = axis_box(
+                [20.0, (y - s * rad).min(y + s), 9.0],
+                [26.0, (y - s * rad).max(y + s), 10.0 + rad],
+            );
+            let ball = rod(
+                [19.0, y - s * rad, 10.0 + rad],
+                [27.0, y - s * rad, 10.0 + rad],
+                rad,
+            );
+            want = Shape::bool(
+                Op::Difference,
+                want,
+                Shape::bool(Op::Difference, quad, ball),
+            );
+            points.push([along(20.0, 25.0), y, 10.0]);
+        }
+        let quad = axis_box([25.0 - rad, -6.0, 9.0], [26.0, 6.0, 10.0 + rad]);
+        let ball = rod(
+            [25.0 - rad, -7.0, 10.0 + rad],
+            [25.0 - rad, 7.0, 10.0 + rad],
+            rad,
+        );
+        want = Shape::bool(
+            Op::Difference,
+            want,
+            Shape::bool(Op::Difference, quad, ball),
+        );
+        points.push([25.0, along(-5.0, 5.0), 10.0]);
+    } else {
+        for s in [1.0f64, -1.0] {
+            let y = 5.0 * s;
+            let quad = axis_box(
+                [15.0, y.min(y + s * rad), 10.0],
+                [20.0, y.max(y + s * rad), 10.0 + rad],
+            );
+            let ball = rod(
+                [14.0, y + s * rad, 10.0 + rad],
+                [21.0, y + s * rad, 10.0 + rad],
+                rad,
+            );
+            want = Shape::bool(Op::Union, want, Shape::bool(Op::Difference, quad, ball));
+            points.push([along(15.0, 20.0), y, 10.0]);
+        }
+        let quad = axis_box([20.0, -5.0, 10.0 - rad], [20.0 + rad, 5.0, 10.0]);
+        let ball = rod(
+            [20.0 + rad, -6.0, 10.0 - rad],
+            [20.0 + rad, 6.0, 10.0 - rad],
+            rad,
+        );
+        want = Shape::bool(Op::Union, want, Shape::bool(Op::Difference, quad, ball));
+        points.push([20.0, along(-5.0, 5.0), 10.0]);
+    }
+    let exact = Exact {
+        result_volume: Some(turning_edge_volume(rad, convex)),
+        chain: Some(vec![Step::Act(blend(Act::Fillet, points, rad, vec![]))]),
+        variant: Some("fillets/edge-turning-convex-to-concave-on-one-line"),
+        ..Default::default()
+    };
+    (base, want, exact)
 }

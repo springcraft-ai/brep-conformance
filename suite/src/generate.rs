@@ -1993,6 +1993,12 @@ pub const FAMILIES: &[Family] = &[
         draw: curved::rides_a_hole_rim,
     },
     Family {
+        name: "fillet-edge-turning-convex-to-concave",
+        version: 1,
+        count: 8,
+        draw: curved::edge_turning_convex_to_concave,
+    },
+    Family {
         name: "chain-after-union-l",
         version: 2,
         count: 20,
@@ -8144,13 +8150,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "bd46f9c926314c34" {
+        if got != "ec57086a2bdface4" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "bd46f9c926314c34");
+        assert_eq!(got, "ec57086a2bdface4");
     }
 
     #[test]
