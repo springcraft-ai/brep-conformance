@@ -170,6 +170,108 @@ impl Foot {
     }
 }
 
+impl Foot {
+    /// The edge's point, the wall's contact and the sphere's contact of a chamfer of `d` in the
+    /// plane through the x axis, as `(x, s)`: the wall's `d` up the wall, the sphere's the chord
+    /// `d` from the edge, `2·asin(d/2R)` round the circle.
+    fn chamfer_points(&self, d: f64) -> ([f64; 2], [f64; 2], [f64; 2], f64) {
+        let (big, x0) = (self.big, self.x0);
+        let se = (big * big - x0 * x0).sqrt();
+        let pe = se.patan2(x0);
+        let turn = 2.0 * (d / (2.0 * big)).pasin();
+        let (sn, co) = (pe + turn).psin_cos();
+        ([x0, se], [x0, se + d], [big * co, big * sn], turn)
+    }
+
+    /// `g(s) = s·(acos(y0/s) − acos(y1/s))`: summed over a region of the plane through the x axis,
+    /// the volume the region makes turned between the side faces.
+    fn turned(&self, s: f64) -> f64 {
+        let [y0, y1] = self.ys;
+        s * ((y0 / s).clamp(-1.0, 1.0).pacos() - (y1 / s).clamp(-1.0, 1.0).pacos())
+    }
+
+    /// A chamfer's fill of `d` between the side faces: in each plane through the x axis, the
+    /// triangle on the edge and the two contacts less the circle's segment that bulges into it
+    /// past the chord, each turned as in [`Foot::fill`]. The triangle by the collapsed square
+    /// `e + u·((a − e) + v·(q − a))`, whose Jacobian is `u` times twice the triangle's area
+    /// (M. G. Duffy, SIAM J. Numer. Anal. 19, 1982, pp. 1260–1262); the segment in polar form,
+    /// between the chord `ρ = h/cos(φ − φ_m)` and the circle.
+    fn chamfer_fill(&self, d: f64) -> f64 {
+        let big = self.big;
+        let (e, a, q, turn) = self.chamfer_points(d);
+        let (ae, qa) = ([a[0] - e[0], a[1] - e[1]], [q[0] - a[0], q[1] - a[1]]);
+        let twice = (ae[0] * qa[1] - ae[1] * qa[0]).abs();
+        let triangle = integrate2(
+            |u, v| {
+                let p = [0, 1].map(|k| e[k] + u * (ae[k] + v * qa[k]));
+                u * twice * self.turned(p[1])
+            },
+            [0.0, 1.0],
+            [0.0, 1.0],
+        );
+        let pe = e[1].patan2(e[0]);
+        let (h, pm) = (big * (turn / 2.0).pcos(), pe + turn / 2.0);
+        let segment = integrate(
+            |phi| {
+                let sn = phi.psin();
+                let from = h / (phi - pm).pcos();
+                integrate(|rho| rho * self.turned(rho * sn), from, big)
+            },
+            pe,
+            pe + turn,
+        );
+        triangle - segment
+    }
+
+    /// The chamfer as a truth on `base`: the edge's circle, past both side faces, with the chord
+    /// between its contacts in each plane through the x axis; what it fills past the side faces
+    /// is cut away.
+    fn chamfer_truth(&self, d: f64, base: Shape) -> crate::swept::Truth {
+        let (big, x0, r) = (self.big, self.x0, d);
+        let (e, a, q, _) = self.chamfer_points(d);
+        let se = e[1];
+        let [y0, y1] = self.ys;
+        let (t0, t1) = (((y1 + 2.0 * r) / se).pacos(), ((y0 - 2.0 * r) / se).pacos());
+        let spine = crate::swept::Spine::sample(
+            |t| {
+                let (sn, co) = t.psin_cos();
+                let side = |p: [f64; 2]| [p[0] - e[0], (p[1] - e[1]) * co, (p[1] - e[1]) * sn];
+                (
+                    [x0, se * co, se * sn],
+                    [0.0, -se * sn, se * co],
+                    [side(a), side(q)],
+                )
+            },
+            t0,
+            t1,
+            512,
+            false,
+        );
+        let ball: Shape = Primitive::Sphere {
+            frame: Frame::at([0.0; 3]),
+            radius: big,
+        }
+        .into();
+        let past = |lo: f64, hi: f64| {
+            Shape::bool(
+                Op::Difference,
+                Shape::from(axis_box([x0 - 3.0 * r, lo, 0.0], [x0, hi, big + 2.0 * r])),
+                ball.clone(),
+            )
+        };
+        crate::swept::Truth {
+            base,
+            sweeps: vec![crate::swept::Sweep {
+                spine,
+                section: crate::swept::Section::Chord { reach: d * 1.01 },
+                fill: true,
+            }],
+            cut: vec![past(y1, y1 + 4.0 * r), past(y0 - 4.0 * r, y0)],
+            join: vec![],
+        }
+    }
+}
+
 /// `fillets/posts-on-a-ball`, one wall's foot rounded: the post of [`post_on_a_ball`], centred,
 /// off centre or with its wall 10⁻² to 0 from the pole, its wall `x = x0` rounded `r` where it
 /// meets the ball. The sphere and the wall are both turned into themselves about the x axis, so
@@ -177,6 +279,17 @@ impl Foot {
 /// side faces at its ends: its volume by the suite's quadrature over the section, the base's by
 /// the post's.
 pub(super) fn post_foot_round(r: &mut Rng) -> Drawn {
+    post_foot(r, false)
+}
+
+/// `fillets/posts-on-a-ball`, one wall's foot chamfered: as [`post_foot_round`], the chamfer's
+/// contacts the straight distance `d` from the edge up the wall and on the sphere, its cut the
+/// cone through the two contact circles.
+pub(super) fn post_foot_chamfer(r: &mut Rng) -> Drawn {
+    post_foot(r, true)
+}
+
+fn post_foot(r: &mut Rng, chamfer: bool) -> Drawn {
     let big = r.range(5.0, 10.0);
     let floor = 0.3 * big;
     let side = big * r.range(0.25, 0.45);
@@ -208,10 +321,21 @@ pub(super) fn post_foot_round(r: &mut Rng) -> Drawn {
     let ym = r.range(0.3, 0.7) * side + ys[0];
     let edge = [x0, ym, w(x0, ym)];
     let exact = Exact {
-        result_volume: Some(base_v + foot.fill()),
-        truth: Some(foot.truth(base.clone())),
+        result_volume: Some(
+            base_v
+                + if chamfer {
+                    foot.chamfer_fill(rad)
+                } else {
+                    foot.fill()
+                },
+        ),
+        truth: Some(if chamfer {
+            foot.chamfer_truth(rad, base.clone())
+        } else {
+            foot.truth(base.clone())
+        }),
         chain: Some(vec![Step::Act(super::rolling::blend(
-            Act::Fillet,
+            if chamfer { Act::Chamfer } else { Act::Fillet },
             vec![edge],
             rad,
             vec![],
@@ -301,8 +425,8 @@ mod tests {
         );
         let mut rng = Rng::new(8);
         let mut jitter = Rng::new(1);
-        for _ in 0..3 {
-            let (base, _, exact) = post_foot_round(&mut rng);
+        for k in 0..6 {
+            let (base, _, exact) = post_foot(&mut rng, k % 2 == 1);
             let truth = exact.truth.unwrap();
             let Shape::Bool(_, _, post) = &base else {
                 panic!("ball ∪ post");
