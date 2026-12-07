@@ -9,6 +9,7 @@ use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod asked;
+mod bends;
 mod blends;
 mod chains;
 mod conics;
@@ -780,6 +781,12 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: conics::dips_past_axis,
+    },
+    Family {
+        name: "sweeps-past-a-bend",
+        version: 1,
+        count: 4,
+        draw: bends::sweep_past_bend,
     },
 ];
 
@@ -2447,6 +2454,18 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 10,
         draw: asked::clear_inside_the_box,
+    },
+    Family {
+        name: "sweeps-within-a-bend",
+        version: 1,
+        count: 6,
+        draw: bends::sweep_within_bend,
+    },
+    Family {
+        name: "sweeps-twisted",
+        version: 1,
+        count: 8,
+        draw: bends::twisted_sweep,
     },
 ];
 
@@ -8181,13 +8200,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c2f2c13db89ef45d" {
+        if got != "17c6a06020f7c4e8" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c2f2c13db89ef45d");
+        assert_eq!(got, "17c6a06020f7c4e8");
     }
 
     #[test]

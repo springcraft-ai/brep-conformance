@@ -650,11 +650,18 @@ impl Seg {
 
     /// ∫ f(point, derivative) dt over the segment, by Gauss on 16 pieces, or 8 a knot span.
     fn integrate(&self, f: impl Fn([f64; 2], [f64; 2]) -> f64) -> f64 {
-        let n = if matches!(self, Seg::Spline(_)) {
-            8
-        } else {
-            16
-        };
+        self.integrate_by(1, f)
+    }
+
+    /// [`Seg::integrate`] with each piece cut into `finer` more, for an integrand that turns
+    /// sharply along the segment.
+    fn integrate_by(&self, finer: usize, f: impl Fn([f64; 2], [f64; 2]) -> f64) -> f64 {
+        let n = finer
+            * if matches!(self, Seg::Spline(_)) {
+                8
+            } else {
+                16
+            };
         let mut sum = 0.0;
         for (a, b) in self.pieces(n) {
             for (x, w) in GX.iter().zip(GW) {
@@ -809,6 +816,11 @@ impl Profile {
     /// ∮ f(point, derivative) dt round every loop, by Gauss quadrature on each segment.
     pub fn boundary_integral(&self, f: impl Fn([f64; 2], [f64; 2]) -> f64) -> f64 {
         self.segs().map(|s| s.integrate(&f)).sum()
+    }
+
+    /// [`Profile::boundary_integral`] on pieces `finer` times shorter.
+    pub fn boundary_integral_by(&self, finer: usize, f: impl Fn([f64; 2], [f64; 2]) -> f64) -> f64 {
+        self.segs().map(|s| s.integrate_by(finer, &f)).sum()
     }
 
     /// ∫∫ xᵏ yᵐ dA over the region, by Green's theorem as ∮ xᵏ⁺¹ yᵐ / (k + 1) dy.

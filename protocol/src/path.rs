@@ -255,12 +255,16 @@ impl PathSweep {
     /// The side, and the two end caps.
     pub fn area(&self) -> f64 {
         let dphi = self.twist / self.length;
+        // Twisted hard, the side's stretch turns sharply where the profile's boundary runs
+        // straight out from the path, over a stretch about 1/(dphi·reach) long: the pieces are
+        // cut that fine.
+        let finer = (2.0 * dphi.abs() * self.reach).ceil().max(1.0) as usize;
         let side: f64 = self
             .stations
             .iter()
             .map(|st| {
                 st.ds
-                    * self.profile.boundary_integral(|b, d| {
+                    * self.profile.boundary_integral_by(finer, |b, d| {
                         let a = 1.0 - st.k[0] * b[0] - st.k[1] * b[1];
                         let bb = b[0] * d[0] + b[1] * d[1];
                         (a * a * (d[0] * d[0] + d[1] * d[1]) + dphi * dphi * bb * bb).sqrt()
