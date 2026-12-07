@@ -13,6 +13,7 @@ mod bends;
 mod blends;
 mod chains;
 mod conics;
+mod curved;
 mod cuts;
 mod drawing;
 mod edits;
@@ -23,7 +24,10 @@ mod hard;
 mod limits;
 mod parts;
 mod paths;
+mod plane;
 mod robust;
+mod rolling;
+mod tight;
 
 pub use paths::{DIRS, test_path};
 
@@ -448,8 +452,9 @@ pub struct Mirror {
 /// whole volume between the results at the extreme radii.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sound {
-    /// Where the definition leaves the result open, if anywhere short of the whole blend.
-    pub zone: Option<Primitive>,
+    /// Where the definition leaves the result open, if anywhere short of the whole blend: a
+    /// primitive, or a union of them, as the balls about each tight turn of a chain.
+    pub zone: Option<Shape>,
     /// The result's volume outside `zone`.
     pub outside: f64,
     /// The volumes of the results at the largest radius and at the smallest.
@@ -1081,6 +1086,12 @@ pub const STEP_FAMILIES: &[Family] = &[
 
 pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     FeatureFamily {
+        name: "fillet-plate-past-half-thickness",
+        version: 1,
+        count: 4,
+        draw: tight::plate_past_half_thickness,
+    },
+    FeatureFamily {
         name: "invalid-acts",
         version: 4,
         count: 18,
@@ -1135,6 +1146,12 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
         draw: limits::variable_on_a_closed_chain,
     },
     FeatureFamily {
+        name: "fillet-rim-past-the-radius",
+        version: 1,
+        count: 3,
+        draw: rolling::rim_past_the_radius,
+    },
+    FeatureFamily {
         name: "invalid-points",
         version: 1,
         count: 18,
@@ -1172,6 +1189,24 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 1,
         count: 8,
         draw: limits::touching_inside,
+    },
+    FeatureFamily {
+        name: "fillet-crossing-an-earlier-round-tight",
+        version: 1,
+        count: 8,
+        draw: tight::crossing_an_earlier_round,
+    },
+    FeatureFamily {
+        name: "fillet-variable-radius-along-an-arc",
+        version: 1,
+        count: 8,
+        draw: tight::variable_radius_along_an_arc,
+    },
+    FeatureFamily {
+        name: "fillet-plate-all-edges-at-half-thickness",
+        version: 1,
+        count: 16,
+        draw: tight::plate_all_edges_at_half_thickness,
     },
     FeatureFamily {
         name: "rounded-boxes",
@@ -1562,6 +1597,78 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 1,
         count: 24,
         draw: blends::face_fillet,
+    },
+    FeatureFamily {
+        name: "fillet-turned-rims",
+        version: 1,
+        count: 18,
+        draw: rolling::turned_rim,
+    },
+    FeatureFamily {
+        name: "fillet-edge-named-twice",
+        version: 1,
+        count: 3,
+        draw: rolling::edge_named_twice,
+    },
+    FeatureFamily {
+        name: "fillet-rim-takes-the-whole-end",
+        version: 1,
+        count: 12,
+        draw: rolling::rim_takes_the_whole_end,
+    },
+    FeatureFamily {
+        name: "chamfer-edge-ending-at-an-inner-corner",
+        version: 1,
+        count: 6,
+        draw: rolling::edge_ending_at_an_inner_corner,
+    },
+    FeatureFamily {
+        name: "fillet-rides-a-rim-turned",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_turned,
+    },
+    FeatureFamily {
+        name: "fillet-corner-radius-equals-round",
+        version: 1,
+        count: 12,
+        draw: rolling::corner_radius_equals_round,
+    },
+    FeatureFamily {
+        name: "chamfer-top-loop-rounded",
+        version: 1,
+        count: 12,
+        draw: rolling::chamfered_top_loop,
+    },
+    FeatureFamily {
+        name: "fillet-rim-after-a-concave-round-at-once",
+        version: 1,
+        count: 4,
+        draw: rolling::rim_after_a_concave_round_at_once,
+    },
+    FeatureFamily {
+        name: "fillet-analytic-pairs-sphere-sphere",
+        version: 1,
+        count: 8,
+        draw: curved::analytic_pairs_sphere_sphere,
+    },
+    FeatureFamily {
+        name: "fillet-edge-of-a-slab-top",
+        version: 1,
+        count: 8,
+        draw: curved::edge_of_a_slab_top,
+    },
+    FeatureFamily {
+        name: "fillet-knife-edge-at-zero-degrees",
+        version: 1,
+        count: 8,
+        draw: curved::knife_edge_at_zero_degrees,
+    },
+    FeatureFamily {
+        name: "fillet-top-loop-with-tight-corners",
+        version: 2,
+        count: 4,
+        draw: curved::top_loop_with_tight_corners,
     },
     FeatureFamily {
         name: "full-rounds",
@@ -2206,6 +2313,96 @@ pub const FAMILIES: &[Family] = &[
         draw: |r| pair(lofts(r)),
     },
     Family {
+        name: "fillet-onto-an-earlier-round-prism",
+        version: 1,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_prism,
+    },
+    Family {
+        name: "fillet-onto-an-earlier-round-turned",
+        version: 1,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_turned,
+    },
+    Family {
+        name: "fillet-inside-corner-of-a-notch",
+        version: 1,
+        count: 6,
+        draw: rolling::inside_corner_of_a_notch,
+    },
+    Family {
+        name: "fillet-removes-a-hole-in-its-wedge",
+        version: 1,
+        count: 8,
+        draw: rolling::removes_a_hole_in_its_wedge,
+    },
+    Family {
+        name: "fillet-rides-a-rim",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_along_its_edge,
+    },
+    Family {
+        name: "fillet-every-edge-of-a-convex-polyhedron",
+        version: 1,
+        count: 9,
+        draw: rolling::every_edge_of_a_convex_polyhedron,
+    },
+    Family {
+        name: "fillet-pocket-rim-over-corner-rounds",
+        version: 1,
+        count: 8,
+        draw: rolling::pocket_rim_over_corner_rounds,
+    },
+    Family {
+        name: "fillet-rim-after-a-concave-round",
+        version: 1,
+        count: 6,
+        draw: rolling::rim_after_a_concave_round,
+    },
+    Family {
+        name: "fillet-sharp-chain-mixed-corners",
+        version: 1,
+        count: 12,
+        draw: rolling::sharp_chain_mixed_corners,
+    },
+    Family {
+        name: "fillet-ends-on-a-spline-face",
+        version: 1,
+        count: 12,
+        draw: curved::ends_on_a_spline_face,
+    },
+    Family {
+        name: "fillet-straight-edge-plane-and-bore",
+        version: 1,
+        count: 6,
+        draw: curved::straight_edge_plane_and_bore,
+    },
+    Family {
+        name: "fillet-pipe-tee-junction",
+        version: 1,
+        count: 10,
+        draw: curved::pipe_tee_junction,
+    },
+    Family {
+        name: "fillet-rides-a-hole-rim",
+        version: 1,
+        count: 6,
+        draw: curved::rides_a_hole_rim,
+    },
+    Family {
+        name: "fillet-edge-turning-convex-to-concave",
+        version: 1,
+        count: 8,
+        draw: curved::edge_turning_convex_to_concave,
+    },
+    Family {
+        name: "fillet-onto-an-earlier-round-short-side",
+        version: 1,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_short_side,
+    },
+    Family {
         name: "chain-after-union-l",
         version: 2,
         count: 20,
@@ -2797,6 +2994,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: bends::twisted_sweep,
+    },
+    Family {
+        name: "fillet-pocket-floor-loop-tight",
+        version: 1,
+        count: 4,
+        draw: tight::pocket_floor_loop_tight,
     },
 ];
 
@@ -5930,7 +6133,7 @@ fn uneven_blend(r: &mut Rng, act: Act) -> FeatureDraw {
     };
     let exact = Exact {
         sound: Some(Sound {
-            zone: Some(zone),
+            zone: Some(zone.into()),
             outside,
             least: at(hi),
             most: at(lo),
@@ -8681,13 +8884,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "ac1c974beb754eb3" {
+        if got != "b7e04236df307c34" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "ac1c974beb754eb3");
+        assert_eq!(got, "b7e04236df307c34");
     }
 
     #[test]

@@ -1,0 +1,861 @@
+//! Rounds left open within limits: where a chain turns more tightly than its ball, the contract
+//! bounds each such turn by a ball about it, and the volumes inside that ball are worked here; and
+//! a variable round along a curved edge, between the edge rounded at its least and greatest radius.
+
+use super::*;
+
+/// A square convex corner of a prism, its upright edge rounded `rho`, under a top loop rounded by a
+/// larger `r`. In the corner's own frame the turn of the trimmed path of centres is the origin,
+/// `u` and `v` run square to the two walls, which stand at `u = r` and `v = r`, the top is at
+/// `w = r`, and the upright round's axis is at `u = v = r − rho`. The figures hold while the ball
+/// of radius [`SquareTurn::reach`] about the turn meets nothing else of the prism: no other
+/// corner, no end of either run and not the bottom.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SquareTurn {
+    pub r: f64,
+    pub rho: f64,
+}
+
+impl SquareTurn {
+    /// The radius `r(1 + 1/sin(α/2))` of the ball about the turn within which the result is open,
+    /// with α = 90° the angle between the path's two branches.
+    pub(super) fn reach(&self) -> f64 {
+        self.r * (1.0 + std::f64::consts::SQRT_2)
+    }
+
+    /// The volume inside the ball that the prism holds and the pivoting ball's result does not.
+    /// At height `w = r sin t` above the turn the pivoting result is the quadrant `u, v ≤ 0`
+    /// swelled by `s = r cos t`; the prism's section less that is two strips `s < u ≤ r` (and `v`
+    /// alike) cut by the ball's disc of radius `b = √(R² − w²)`, each `∫ √(b² − u²) du` from `s`
+    /// to `r`, and the square corner `[0, r]²` less the upright round's spandrel and the quarter
+    /// disc of radius `s`. The disc holds that corner whole, as `b ≥ √(R² − r²) > √2·r`.
+    pub(super) fn taken(&self) -> f64 {
+        let (r, rho, big) = (self.r, self.rho, self.reach());
+        let k = 1.0 - FRAC_PI_4;
+        // ∫ √(b² − u²) du from 0 to u.
+        let strip = |u: f64, b: f64| 0.5 * (u * (b * b - u * u).sqrt() + b * b * (u / b).pasin());
+        crate::swept::integrate(
+            |t| {
+                let (sin, cos) = t.psin_cos();
+                let (w, s) = (r * sin, r * cos);
+                let b = (big * big - w * w).sqrt();
+                let section =
+                    2.0 * (strip(r, b) - strip(s, b)) + r * r - rho * rho * k - FRAC_PI_4 * s * s;
+                section * r * cos
+            },
+            0.0,
+            FRAC_PI_2,
+        )
+    }
+
+    /// The prism's volume inside the ball, in cylindrical coordinates about the upright through the
+    /// turn: along each bearing θ the prism reaches out to its wall or its upright round, `d(θ)`,
+    /// and at distance ρ out the ball spans `±q`, `q = √(R² − ρ²)`, cut by the top at `w = r`. The
+    /// radial integral is closed; the bearing's is split where `d` meets `R`, meets `√(R² − r²)`
+    /// (where the top starts to cut the ball) or changes from wall to round.
+    pub(super) fn held(&self) -> f64 {
+        let (r, rho, big) = (self.r, self.rho, self.reach());
+        let knee = (big * big - r * r).sqrt();
+        let lift = |p: f64| -(big * big - p * p).max(0.0).ppowf(1.5) / 3.0;
+        let radial = |m: f64| {
+            if m <= knee {
+                0.5 * r * m * m + lift(m) - lift(0.0)
+            } else {
+                0.5 * r * knee * knee + 2.0 * lift(m) - lift(knee) - lift(0.0)
+            }
+        };
+        let near = r - rho;
+        let (t1, t2) = (near.patan2(r), r.patan2(near));
+        let wall = |t: f64| {
+            let (sin, cos) = t.psin_cos();
+            if (t1..=t2).contains(&t) {
+                let along = near * (cos + sin);
+                along + (along * along - 2.0 * near * near + rho * rho).sqrt()
+            } else {
+                let mut d = f64::INFINITY;
+                if cos > 1e-300 {
+                    d = d.min(r / cos);
+                }
+                if sin > 0.0 {
+                    d = d.min(r / sin);
+                }
+                d
+            }
+        };
+        let mut cuts = vec![-PI, -FRAC_PI_2, 0.0, t1, t2, FRAC_PI_2, PI];
+        for x in [big, knee] {
+            let (a, b) = ((r / x).pacos(), (r / x).pasin());
+            cuts.extend([a, -a, b, PI - b]);
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
+        cuts.windows(2)
+            .map(|w| crate::swept::integrate(|t| radial(big.min(wall(t))), w[0], w[1]))
+            .sum()
+    }
+}
+
+/// A box `a × b × h` whose upright edge at `(a, 0)` an earlier round has rounded `rho`, as a
+/// prism on the rounded outline.
+fn rounded_box(a: f64, b: f64, h: f64, rho: f64) -> Primitive {
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![rounded(
+                &[[0.0, 0.0], [a, 0.0], [a, b], [0.0, b]],
+                &[0.0, rho, 0.0, 0.0],
+            )],
+        },
+        height: h,
+    }
+}
+
+/// [`rounded_box`]'s top edges along `y = 0` and `x = a` and the earlier round's top arc, one
+/// tangent chain, rounded by a ball of radius `r` larger than `rho`. The chain ends at the box's
+/// sharp corners `(0, 0, h)` and `(a, b, h)`, each with one named edge, where the round runs on and
+/// is cut by the end face. The arc turns more tightly than the ball, so the path of centres, the
+/// two runs inset by `r` at `h − r`, turns sharply at `(a − r, r)` (α = 90°).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Crossing {
+    pub a: f64,
+    pub b: f64,
+    pub h: f64,
+    pub turn: SquareTurn,
+}
+
+impl Crossing {
+    /// The centre of the ball about the turn.
+    pub(super) fn centre(&self) -> Vec3 {
+        let r = self.turn.r;
+        [self.a - r, r, self.h - r]
+    }
+
+    /// What the pivoting ball leaves: the prism to `h − r`, and above it the quarter plane
+    /// `x ≤ a − r, y ≥ r` cut to the box and swelled by `s = √(r² − (z − h + r)²)`, whose section
+    /// `(a − r)(b − r) + s(a + b − 2r) + πs²/4` integrates over the top layer as
+    /// `∫ s dz = πr²/4`, `∫ s² dz = 2r³/3`.
+    pub(super) fn least(&self) -> f64 {
+        let (a, b, h) = (self.a, self.b, self.h);
+        let (r, rho) = (self.turn.r, self.turn.rho);
+        let outline = a * b - rho * rho * (1.0 - FRAC_PI_4);
+        (h - r) * outline
+            + r * (a - r) * (b - r)
+            + (a + b - 2.0 * r) * PI * r * r / 4.0
+            + PI * r.ppowi(3) / 6.0
+    }
+
+    /// The most an acceptable result holds: the pivoting result with the solid in its place
+    /// inside the ball about the turn.
+    pub(super) fn most(&self) -> f64 {
+        self.least() + self.turn.taken()
+    }
+
+    /// The pivoting result outside the ball, where it is the answer.
+    pub(super) fn outside(&self) -> f64 {
+        self.most() - self.turn.held()
+    }
+
+    /// The pivoting result as a boolean of primitives: the prism to `h − r`, the quarter plane's
+    /// box above it, a rod along each run's path of centres and the ball at the turn.
+    pub(super) fn pivot(&self) -> Shape {
+        let (a, b, h) = (self.a, self.b, self.h);
+        let r = self.turn.r;
+        let z = h - r;
+        let c = self.centre();
+        [
+            axis_box([0.0, r, z], [a - r, b, h]).into(),
+            rod([0.0, r, z], c, r).into(),
+            rod(c, [a - r, b, z], r).into(),
+            sphere(c, r).into(),
+        ]
+        .into_iter()
+        .fold(rounded_box(a, b, z, self.turn.rho).into(), |s, p: Shape| {
+            Shape::bool(Op::Union, s, p)
+        })
+    }
+}
+
+/// `fillets/crossing-an-earlier-round` where the second round is larger than the first: the top
+/// edge along `y = 0` of a box whose upright edge was rounded `rho`, rounded `r > rho`. Its chain
+/// runs over the earlier round onto the next top edge, and turns there more tightly than the
+/// ball: the runs are exact, and within the ball about the turn the result is open between the
+/// solid and what the pivoting ball leaves (sound).
+pub(super) fn crossing_an_earlier_round(rng: &mut Rng) -> FeatureDraw {
+    let r = rng.range(1.0, 3.0);
+    let turn = SquareTurn {
+        r,
+        rho: r * rng.range(0.1, 0.8),
+    };
+    let big = turn.reach();
+    let cr = Crossing {
+        a: r + big + rng.range(2.0, 8.0),
+        b: r + big + rng.range(2.0, 8.0),
+        h: r + big + rng.range(1.0, 5.0),
+        turn,
+    };
+    let (a, b, h) = (cr.a, cr.b, cr.h);
+    let base = rounded_box(a, b, h, turn.rho);
+    let pivot = cr.pivot();
+    let ball: Shape = sphere(cr.centre(), big).into();
+    let outer = Shape::bool(
+        Op::Union,
+        pivot.clone(),
+        Shape::bool(Op::Intersection, base.clone(), ball.clone()),
+    );
+    // Along each run, short of the ball, the round touches the top `r` in from the edge and the
+    // side `r` down, and takes a corner sliver every result leaves.
+    let (x, y) = (0.5 * (a - r - big), 0.5 * (b + r + big));
+    let contacts = vec![
+        ([x, r, h], [0.0, 0.0, 1.0]),
+        ([x, 0.0, h - r], [0.0, -1.0, 0.0]),
+        ([a - r, y, h], [0.0, 0.0, 1.0]),
+        ([a, y, h - r], [1.0, 0.0, 0.0]),
+    ];
+    let away = vec![[x, 0.05 * r, h - 0.05 * r], [a - 0.05 * r, y, h - 0.05 * r]];
+    // Down the corner's diagonal onto the turn: every face there is smooth in every acceptable
+    // result, as the corner joins what it meets with no crease.
+    let (s3, s2, s6) = (3f64.sqrt(), 2f64.sqrt(), 6f64.sqrt());
+    let scan = Scan {
+        from: [a + 1.0, -1.0, h + 1.0],
+        along: [-1.0 / s3, 1.0 / s3, -1.0 / s3],
+        across: [[1.0 / s2, 1.0 / s2, 0.0], [1.0 / s6, -1.0 / s6, -2.0 / s6]],
+        half: r,
+        size: turn.rho,
+        curvature: false,
+        same: Vec::new(),
+    };
+    let exact = Exact {
+        variant: Some("fillets/crossing-an-earlier-round"),
+        sound: Some(Sound {
+            zone: Some(ball),
+            outside: cr.outside(),
+            least: cr.least(),
+            most: cr.most(),
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Between {
+                inner: Box::new(pivot),
+                outer: Box::new(outer),
+            }),
+            scans: vec![scan],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let edge = [(a - turn.rho) * rng.range(0.2, 0.6), 0.0, h];
+    (
+        base.clone(),
+        super::rolling::blend(Act::Fillet, vec![edge], r, vec![]),
+        base.into(),
+        exact,
+    )
+}
+
+/// A shape moved by a rigid motion, each primitive in it moved.
+fn moved(s: &Shape, m: &Rigid) -> Shape {
+    match s {
+        Shape::Prim(p) => p.moved(m).into(),
+        Shape::Bool(op, a, b) => Shape::bool(*op, moved(a, m), moved(b, m)),
+    }
+}
+
+/// `fillets/pocket-floor-loop` with tight corners: a block less a pocket on
+/// `fillet-top-loop-with-tight-corners`' outline, 10 deep, whose floor loop is rounded in one call.
+/// Filleting the concave edges of `B − C` gives the surface of the convex fillet of `C`, so the
+/// pocket's space is the convex twin turned upside down: the half-turn about the line `y = 10,
+/// z = 5`, which the outline's mirror symmetry in `y = 10` maps onto itself. The runs and the R6
+/// corners are exact; within a ball about each tight turn the result lies between the block less
+/// the pocket and the block less what the pivoting ball leaves of it (sound).
+pub(super) fn pocket_floor_loop_tight(rng: &mut Rng) -> Drawn {
+    let rad = if rng.next_u64().is_multiple_of(2) {
+        1.5
+    } else {
+        rng.range(1.0, 2.0)
+    };
+    let tl = super::curved::TightLoop { r: rad };
+    let over = Rigid {
+        r: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+        t: [0.0, 20.0, 10.0],
+    };
+    let prism = |height: f64| Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![tl.outline()],
+        },
+        height,
+    };
+    let block = axis_box([-5.0, -5.0, -5.0], [25.0, 25.0, 10.0]);
+    let base = Shape::bool(Op::Difference, block.clone(), prism(11.0));
+    let turns = tl.turns().map(|c| over.point(c));
+    let big = tl.reach();
+    let balls = Shape::bool(Op::Union, sphere(turns[0], big), sphere(turns[1], big));
+    let pivot = moved(&tl.pivot(), &over);
+    let widest = Shape::bool(
+        Op::Union,
+        pivot.clone(),
+        Shape::bool(Op::Intersection, prism(10.0), balls.clone()),
+    );
+    let whole = block.volume();
+    let ball = 4.0 * PI * big.ppowi(3) / 3.0;
+    let x = rng.range(7.0, 12.0);
+    // Where the fill meets the floor and the wall along y = 0, square to the run; the result's
+    // outward normal points into the pocket.
+    let contacts = vec![
+        ([x, rad, 0.0], [0.0, 0.0, 1.0]),
+        ([x, 0.0, rad], [0.0, 1.0, 0.0]),
+    ];
+    // Inside the ball that rolls along that run, which the fill never reaches.
+    let away = vec![[x, 0.4 * rad, 0.4 * rad]];
+    let (s3, s2, s6) = (3f64.sqrt(), 2f64.sqrt(), 6f64.sqrt());
+    // From the pocket into its tight corner at (20, 0, 0).
+    let scan = Scan {
+        from: [19.0 - rad, rad + 1.0, rad + 1.0],
+        along: [1.0 / s3, -1.0 / s3, -1.0 / s3],
+        across: [[1.0 / s2, 1.0 / s2, 0.0], [1.0 / s6, -1.0 / s6, 2.0 / s6]],
+        half: rad,
+        size: 0.5,
+        curvature: false,
+        same: Vec::new(),
+    };
+    let feature = super::rolling::blend(Act::Fillet, vec![[x, 0.0, 0.0]], rad, vec![]);
+    let exact = Exact {
+        variant: Some("fillets/pocket-floor-loop"),
+        chain: Some(vec![Step::Act(feature)]),
+        sound: Some(Sound {
+            zone: Some(balls),
+            outside: whole - 2.0 * ball - tl.outside(),
+            least: whole - tl.most(),
+            most: whole - tl.least(),
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Between {
+                inner: Box::new(Shape::bool(Op::Difference, block.clone(), widest)),
+                outer: Box::new(Shape::bool(Op::Difference, block, pivot)),
+            }),
+            scans: vec![scan],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
+/// A half cylinder of radius `big` and height `h`, its flat side on `y = 0`, with its top arc
+/// rounded by a ball of radius `r` and cut square at each end by the flat side: the half cylinder
+/// less the arc's ring, which takes Pappus's `π·(big − x̄)·(1 − π/4)r²`, `x̄ = r(10 − 3π)/(12 − 3π)`
+/// the centroid of the square-less-quarter-disc section from the corner.
+fn half_cylinder_rounded(big: f64, h: f64, r: f64) -> (Shape, f64) {
+    let half = half_cylinder(big, h);
+    let keep = [
+        Primitive::Cylinder {
+            frame: Frame::at([0.0; 3]),
+            radius: big - r,
+            height: h,
+        },
+        Primitive::Cylinder {
+            frame: Frame::at([0.0; 3]),
+            radius: big,
+            height: h - r,
+        },
+        Primitive::Torus {
+            frame: Frame::at([0.0, 0.0, h - r]),
+            major: big - r,
+            minor: r,
+        },
+    ]
+    .into_iter()
+    .map(Shape::from)
+    .reduce(|a, b| Shape::bool(Op::Union, a, b))
+    .expect("three parts");
+    let centroid = r * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+    let volume = FRAC_PI_2 * big * big * h - PI * (big - centroid) * (1.0 - FRAC_PI_4) * r * r;
+    (Shape::bool(Op::Intersection, half, keep), volume)
+}
+
+fn half_cylinder(big: f64, h: f64) -> Primitive {
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![vec![
+                Seg::Arc {
+                    center: [0.0, 0.0],
+                    radius: big,
+                    start: 0.0,
+                    sweep: PI,
+                },
+                Seg::Line {
+                    a: [-big, 0.0],
+                    b: [big, 0.0],
+                },
+            ]],
+        },
+        height: h,
+    }
+}
+
+/// `fillets/variable-radius-along-an-arc`: a half cylinder's top arc rounded by `fillet_variable`,
+/// the radius changing evenly with length from one end to the other, named from either end. With
+/// `r(θ)` the radius at angle θ round the arc, the ball's centre stays `r(θ)` from the top and from
+/// the side, so by the contract's foot-of-the-centre rule it touches the top on the spiral
+/// `ρ = big − r(θ)` and the side on the helix `z = h − r(θ)`, exactly. The surface between is open:
+/// it lies between the arc rounded at the greatest radius and at the least (sound), and a ball
+/// reaches no farther along the arc than its radius, so near each point the round takes at least
+/// the sliver of the least radius within that reach.
+pub(super) fn variable_radius_along_an_arc(rng: &mut Rng) -> FeatureDraw {
+    let draft = rng.next_u64().is_multiple_of(2);
+    let (big, h, at_zero, at_pi) = if draft {
+        (10.0, 12.0, 1.0, 2.0)
+    } else {
+        let a = rng.range(0.6, 1.5);
+        (
+            rng.range(8.0, 14.0),
+            rng.range(8.0, 14.0),
+            a,
+            a * rng.range(1.4, 2.5),
+        )
+    };
+    let (at_zero, at_pi) = if rng.next_u64().is_multiple_of(2) {
+        (at_zero, at_pi)
+    } else {
+        (at_pi, at_zero)
+    };
+    let radius = |t: f64| at_zero + (at_pi - at_zero) * t / PI;
+    let (lo, hi) = (at_zero.min(at_pi), at_zero.max(at_pi));
+    // Named from the end at θ = 0 or from the end at θ = π: one solid either way.
+    let from_zero = rng.next_u64().is_multiple_of(2);
+    let (from, r_from, r_to) = if from_zero {
+        ([big, 0.0, h], at_zero, at_pi)
+    } else {
+        ([-big, 0.0, h], at_pi, at_zero)
+    };
+    let named = rng.range(0.3, PI - 0.3);
+    let mut contacts = Vec::new();
+    let mut away = Vec::new();
+    // A ball reaches `hi` along the arc at most, an angle of `hi / big`.
+    let reach = hi / big;
+    for i in 1..8 {
+        let t = PI * i as f64 / 8.0;
+        let (sin, cos) = t.psin_cos();
+        let r = radius(t);
+        contacts.push(([(big - r) * cos, (big - r) * sin, h], [0.0, 0.0, 1.0]));
+        contacts.push(([big * cos, big * sin, h - r], [cos, sin, 0.0]));
+        let least = radius((t - reach).max(0.0)).min(radius((t + reach).min(PI)));
+        let d = 0.1 * least;
+        away.push([(big - d) * cos, (big - d) * sin, h - d]);
+    }
+    let (inner, least) = half_cylinder_rounded(big, h, hi);
+    let (outer, most) = half_cylinder_rounded(big, h, lo);
+    // Square across the arc at its middle, from outside: the blend has no crease.
+    let s = FRAC_PI_4.pcos();
+    let scan = Scan {
+        from: [0.0, big + 1.0, h + 1.0],
+        along: [0.0, -s, -s],
+        across: [[1.0, 0.0, 0.0], [0.0, s, -s]],
+        half: 0.5 * lo,
+        size: lo,
+        curvature: false,
+        same: Vec::new(),
+    };
+    let feature = Feature {
+        act: Act::FilletVariable,
+        points: vec![[big * named.pcos(), big * named.psin(), h], from],
+        size: r_from,
+        pull: None,
+        radii: vec![r_to],
+        matrix: None,
+    };
+    let exact = Exact {
+        variant: Some("fillets/variable-radius-along-an-arc"),
+        sound: Some(Sound {
+            least,
+            most,
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Between {
+                inner: Box::new(inner),
+                outer: Box::new(outer),
+            }),
+            scans: vec![scan],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let base = half_cylinder(big, h);
+    (base.clone(), feature, base.into(), exact)
+}
+
+/// The plate, 6 thick on a convex counter-clockwise outline, of a `plate-all-edges` case.
+fn plate(pts: &[[f64; 2]]) -> Primitive {
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: polygon(pts),
+        height: PLATE,
+    }
+}
+
+/// The thickness of a `plate-all-edges` case.
+const PLATE: f64 = 6.0;
+
+/// A point on each edge of the plate on `pts`, drawn along it: on its top and bottom edges and on
+/// its upright edges.
+fn plate_edges(rng: &mut Rng, pts: &[[f64; 2]]) -> Vec<Vec3> {
+    let n = pts.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        for z in [PLATE, 0.0] {
+            let t = rng.range(0.3, 0.7);
+            out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), z]);
+        }
+        out.push([a[0], a[1], PLATE * rng.range(0.3, 0.7)]);
+    }
+    out
+}
+
+/// The union of the balls of radius `r` centred in the prism on `core` from `z0` to `z1`: the
+/// prism swelled by `r`, from its pieces, any of which may have shrunk to nothing: the core
+/// thickened by `r` up and down, a slab out from each side, an upright rod at each corner, a rod
+/// along each edge and a ball at each corner, top and bottom. With A and L the core's area and
+/// perimeter and `c = z1 − z0`, Steiner's formula gives
+/// `V = Ac + (2A + Lc)r + π(L/2 + c)r² + 4πr³/3` and `S = 2A + Lc + 2π(L/2 + c)r + 4πr²`.
+fn swelled(core: &[[f64; 2]], z0: f64, z1: f64, r: f64) -> (Shape, f64, f64) {
+    let n = core.len();
+    let mut parts: Vec<Shape> = Vec::new();
+    let area = 0.5
+        * (0..n)
+            .map(|i| {
+                let (a, b) = (core[i], core[(i + 1) % n]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f64>();
+    let mut length = 0.0;
+    if area > 1e-12 {
+        parts.push(
+            Primitive::Extrude {
+                frame: Frame::at([0.0, 0.0, z0 - r]),
+                profile: polygon(core),
+                height: z1 - z0 + 2.0 * r,
+            }
+            .into(),
+        );
+    }
+    let c = z1 - z0;
+    let levels: &[f64] = if c > 0.0 { &[z0, z1] } else { &[z0] };
+    for i in 0..n {
+        let (a, b) = (core[i], core[(i + 1) % n]);
+        let len = (b[0] - a[0]).phypot(b[1] - a[1]);
+        length += len;
+        for &z in levels {
+            parts.push(sphere([a[0], a[1], z], r).into());
+        }
+        if c > 0.0 {
+            parts.push(
+                Primitive::Cylinder {
+                    frame: Frame::at([a[0], a[1], z0]),
+                    radius: r,
+                    height: c,
+                }
+                .into(),
+            );
+        }
+        if len < 1e-12 {
+            continue;
+        }
+        for &z in levels {
+            parts.push(rod([a[0], a[1], z], [b[0], b[1], z], r).into());
+        }
+        if c > 0.0 {
+            let out = [(b[1] - a[1]) / len * r, -(b[0] - a[0]) / len * r];
+            parts.push(
+                Primitive::Extrude {
+                    frame: Frame::at([0.0, 0.0, z0]),
+                    profile: polygon(&[
+                        a,
+                        [a[0] + out[0], a[1] + out[1]],
+                        [b[0] + out[0], b[1] + out[1]],
+                        b,
+                    ]),
+                    height: c,
+                }
+                .into(),
+            );
+        }
+    }
+    let shape = parts
+        .into_iter()
+        .reduce(|a, b| Shape::bool(Op::Union, a, b))
+        .expect("a ball at least");
+    let middle = PI * (length / 2.0 + c);
+    let volume =
+        area * c + (2.0 * area + length * c) * r + middle * r * r + 4.0 * PI * r.ppowi(3) / 3.0;
+    let surface = 2.0 * area + length * c + 2.0 * middle * r + 4.0 * PI * r * r;
+    (shape, volume, surface)
+}
+
+/// A plate's outline for `plate-all-edges`: a rectangle, a parallelogram near 40 × 30 at 60°, the
+/// square of a cube, or a square bar's side.
+fn plate_outline(rng: &mut Rng) -> Vec<[f64; 2]> {
+    match rng.next_u64() % 4 {
+        0 => {
+            let (w, l) = (rng.range(20.0, 40.0), rng.range(15.0, 30.0));
+            vec![[0.0, 0.0], [w, 0.0], [w, l], [0.0, l]]
+        }
+        1 => {
+            let (a, b) = (rng.range(36.0, 44.0), rng.range(27.0, 33.0));
+            let (sin, cos) = (PI / 3.0).psin_cos();
+            vec![
+                [0.0, 0.0],
+                [a, 0.0],
+                [a + b * cos, b * sin],
+                [b * cos, b * sin],
+            ]
+        }
+        2 => vec![[0.0, 0.0], [PLATE, 0.0], [PLATE, PLATE], [0.0, PLATE]],
+        _ => {
+            let l = rng.range(15.0, 30.0);
+            vec![[0.0, 0.0], [l, 0.0], [l, PLATE], [0.0, PLATE]]
+        }
+    }
+}
+
+/// `fillets/plate-all-edges-at-half-thickness` (exact): every edge of a plate 6 thick filleted at
+/// half its thickness, or a hair under or over it. Filleting every edge of a convex solid gives
+/// the union of the balls of the radius inside it: the plate's outline inset by `r`, from `r` to
+/// `6 − r`, swelled by `r`, which Steiner's formula measures. At exactly half the thickness the
+/// core is flat, and a cube becomes a ball and a square bar a capsule. A radius over half by less
+/// than the suite's tolerance must still be built, as the round at half (the two differ by less
+/// than the tolerance allows).
+pub(super) fn plate_all_edges_at_half_thickness(rng: &mut Rng) -> FeatureDraw {
+    const OFF: [f64; 8] = [0.0, 1e-9, 5e-8, 2e-7, 1e-6, 1e-5, -1e-9, -5e-8];
+    let pts = plate_outline(rng);
+    let under = OFF[(rng.next_u64() % OFF.len() as u64) as usize];
+    let r = PLATE / 2.0 - under;
+    // Over half by a hair, the result is the round at half.
+    let held = r.min(PLATE / 2.0);
+    let core = super::inset(&pts, held);
+    let (shape, volume, area) = swelled(&core, held, PLATE - held, held);
+    let exact = Exact {
+        variant: Some("fillets/plate-all-edges-at-half-thickness"),
+        result_volume: Some(volume),
+        result_area: Some(area),
+        ..Default::default()
+    };
+    let feature = super::rolling::blend(Act::Fillet, plate_edges(rng, &pts), r, vec![]);
+    (plate(&pts), feature, shape, exact)
+}
+
+/// As [`plate_all_edges_at_half_thickness`], over half the thickness by more than the tolerance,
+/// 2e-7 or 1e-6: the ball does not fit, and the fillet must be refused.
+pub(super) fn plate_past_half_thickness(rng: &mut Rng) -> FeatureDraw {
+    let pts = plate_outline(rng);
+    let over = if rng.next_u64().is_multiple_of(2) {
+        2e-7
+    } else {
+        1e-6
+    };
+    let base = plate(&pts);
+    let feature = super::rolling::blend(
+        Act::Fillet,
+        plate_edges(rng, &pts),
+        PLATE / 2.0 + over,
+        vec![],
+    );
+    let exact = Exact {
+        variant: Some("fillets/plate-all-edges-at-half-thickness"),
+        ..Default::default()
+    };
+    (base.clone(), feature, base.into(), exact)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ball's share of the corner against a direct sum over its plan: for each `u`, the
+    /// length in `v` the prism and the ball's disc share, at each height `w`, by the midpoint rule
+    /// in `w` and `u` and the exact chord in `v`.
+    #[test]
+    fn a_square_turns_volumes_meet_a_sum_over_slices() {
+        let t = SquareTurn { r: 1.5, rho: 0.5 };
+        // The draft's figure for what each ball may add, 4.616929.
+        assert!((t.taken() - 4.616929).abs() < 1e-6, "{}", t.taken());
+        let (r, rho, big) = (t.r, t.rho, t.reach());
+        let near = r - rho;
+        let n = 1200;
+        let (dw, du) = ((big + r) / n as f64, 2.0 * big / n as f64);
+        let mut held = 0.0;
+        for i in 0..n {
+            let w = -big + dw * (i as f64 + 0.5);
+            let b = (big * big - w * w).max(0.0).sqrt();
+            for j in 0..n {
+                let u = -big + du * (j as f64 + 0.5);
+                if u > r || u.abs() >= b {
+                    continue;
+                }
+                let c = (b * b - u * u).sqrt();
+                let mut top = c.min(r);
+                if u > near {
+                    top = top.min(near + (rho * rho - (u - near).ppowi(2)).max(0.0).sqrt());
+                }
+                held += (top + c).max(0.0) * du * dw;
+            }
+        }
+        assert!((held - t.held()).abs() < 0.1, "{held} {}", t.held());
+    }
+
+    /// A crossing's pivoting shape against its stated volume, by a jittered sample over the top
+    /// layer, where it differs from the plain prism; and its share of the ball about the turn, the
+    /// solid's share less what the pivoting ball takes there, by a jittered sample over the ball.
+    #[test]
+    fn a_crossings_pivot_holds_what_its_volumes_say() {
+        let cr = Crossing {
+            a: 9.0,
+            b: 8.0,
+            h: 7.0,
+            turn: SquareTurn { r: 1.5, rho: 0.6 },
+        };
+        let (pivot, c, big) = (cr.pivot(), cr.centre(), cr.turn.reach());
+        let z0 = cr.h - cr.turn.r;
+        let mut jitter = Rng::new(3);
+        let h = 0.05;
+        let mut count = |lo: Vec3, n: [usize; 3], keep: &dyn Fn(Vec3) -> bool| {
+            let mut all = 0usize;
+            for i in 0..n[0] {
+                for j in 0..n[1] {
+                    for k in 0..n[2] {
+                        let p = [
+                            lo[0] + h * (i as f64 + jitter.range(0.0, 1.0)),
+                            lo[1] + h * (j as f64 + jitter.range(0.0, 1.0)),
+                            lo[2] + h * (k as f64 + jitter.range(0.0, 1.0)),
+                        ];
+                        all += (keep(p) && crate::oracle::contains(&pivot, p)) as usize;
+                    }
+                }
+            }
+            all as f64 * h * h * h
+        };
+        let outline = 72.0 - 0.36 * (1.0 - FRAC_PI_4);
+        let v = z0 * outline + count([0.0, 0.0, z0], [180, 160, 30], &|_| true);
+        assert!((v - cr.least()).abs() < 0.05, "{v} {}", cr.least());
+        let m = (2.0 * big / h).ceil() as usize;
+        let inside = |p: Vec3| (0..3).map(|q| (p[q] - c[q]).powi(2)).sum::<f64>() < big * big;
+        let shared = count(c.map(|x| x - big), [m; 3], &inside);
+        let want = cr.turn.held() - cr.turn.taken();
+        assert!((shared - want).abs() < 0.1, "{shared} {want}");
+    }
+
+    /// The half-turn that sets the convex twin upside down maps its prism onto itself, so the
+    /// pocket's limits are the twin's; and the pocket's volumes are the block's less the twin's.
+    #[test]
+    fn a_pocket_is_its_convex_twin_turned_over() {
+        let mut rng = Rng::new(11);
+        let (a, _, exact) = pocket_floor_loop_tight(&mut rng);
+        let sound = exact.sound.unwrap();
+        let over = Rigid {
+            r: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+            t: [0.0, 20.0, 10.0],
+        };
+        let tl = super::super::curved::TightLoop { r: 1.5 };
+        let prism: Shape = Primitive::Extrude {
+            frame: Frame::at([0.0; 3]),
+            profile: Profile {
+                loops: vec![tl.outline()],
+            },
+            height: 10.0,
+        }
+        .into();
+        let turned = moved(&prism, &over);
+        let mut jitter = Rng::new(2);
+        for _ in 0..20000 {
+            let p = [
+                jitter.range(-1.0, 21.0),
+                jitter.range(-1.0, 21.0),
+                jitter.range(-1.0, 11.0),
+            ];
+            let (x, y) = (
+                crate::oracle::contains(&prism, p),
+                crate::oracle::contains(&turned, p),
+            );
+            assert_eq!(x, y, "{p:?}");
+            // Below the floor and outside the pocket the block is whole: every result holds it.
+            if p[2] < 0.0 {
+                assert_eq!(sound.limits.as_ref().unwrap().at(p), Some(true), "{p:?}");
+            }
+        }
+        assert!(sound.least < sound.most && sound.outside < sound.least);
+        assert!(matches!(a, Shape::Bool(Op::Difference, ..)));
+    }
+
+    /// A half cylinder's arc rounded at one radius, against its own jittered sample: R 10, H 12,
+    /// at the variable round's limits 1 and 2.
+    #[test]
+    fn a_rounded_half_cylinder_holds_what_pappus_says() {
+        for r in [1.0, 2.0] {
+            let (shape, volume) = half_cylinder_rounded(10.0, 12.0, r);
+            let mut jitter = Rng::new(7);
+            let h = 0.05;
+            let (z0, mut n) = (12.0 - r, 0usize);
+            for i in 0..400 {
+                for j in 0..200 {
+                    for k in 0..(r / h) as usize {
+                        let p = [
+                            -10.0 + h * (i as f64 + jitter.range(0.0, 1.0)),
+                            h * (j as f64 + jitter.range(0.0, 1.0)),
+                            z0 + h * (k as f64 + jitter.range(0.0, 1.0)),
+                        ];
+                        n += crate::oracle::contains(&shape, p) as usize;
+                    }
+                }
+            }
+            let v = FRAC_PI_2 * 100.0 * z0 + n as f64 * h * h * h;
+            assert!((v - volume).abs() < 0.05, "{r} {v} {volume}");
+        }
+    }
+
+    /// Steiner's figures for the plates against the swelled shape's own sample, and at half the
+    /// thickness a cube's ball and a bar's capsule in closed form.
+    #[test]
+    fn a_swelled_plate_holds_what_steiner_says() {
+        let (_, v, a) = swelled(&[[3.0, 3.0]; 4], 3.0, 3.0, 3.0);
+        assert!(
+            (v - 36.0 * PI).abs() < 1e-12 && (a - 36.0 * PI).abs() < 1e-12,
+            "{v} {a}"
+        );
+        let bar = [[3.0, 3.0], [17.0, 3.0], [17.0, 3.0], [3.0, 3.0]];
+        let (_, v, a) = swelled(&bar, 3.0, 3.0, 3.0);
+        assert!((v - (9.0 * PI * 14.0 + 36.0 * PI)).abs() < 1e-9, "{v}");
+        assert!((a - (6.0 * PI * 14.0 + 36.0 * PI)).abs() < 1e-9, "{a}");
+        let (sin, cos) = (PI / 3.0).psin_cos();
+        let pts = [
+            [0.0, 0.0],
+            [14.0, 0.0],
+            [14.0 + 9.0 * cos, 9.0 * sin],
+            [9.0 * cos, 9.0 * sin],
+        ];
+        for under in [0.0, 0.5] {
+            let r = 3.0 - under;
+            let core = super::super::inset(&pts, r);
+            let (shape, v, _) = swelled(&core, r, 6.0 - r, r);
+            let mut jitter = Rng::new(9);
+            let h = 0.06;
+            let mut n = 0usize;
+            for i in 0..(20.0 / h) as usize {
+                for j in 0..(8.0 / h) as usize {
+                    for k in 0..(6.0 / h) as usize {
+                        let p = [
+                            h * (i as f64 + jitter.range(0.0, 1.0)),
+                            h * (j as f64 + jitter.range(0.0, 1.0)),
+                            h * (k as f64 + jitter.range(0.0, 1.0)),
+                        ];
+                        n += crate::oracle::contains(&shape, p) as usize;
+                    }
+                }
+            }
+            let got = n as f64 * h * h * h;
+            assert!((got - v).abs() < 0.5, "{under} {got} {v}");
+        }
+    }
+}

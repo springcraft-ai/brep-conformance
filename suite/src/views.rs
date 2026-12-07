@@ -404,7 +404,7 @@ pub fn views(c: &Case) -> Value {
             // box, the points it must touch or leave as dots, and, where it is a shape, the least
             // result every acceptable one holds.
             if let Some(zone) = &sound.zone
-                && let Some(bx) = oracle::bounds(&zone.clone().into())
+                && let Some(bx) = oracle::bounds(zone)
             {
                 extra["box"] = json!([bx.0, bx.1]);
             }
