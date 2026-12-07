@@ -120,6 +120,116 @@ pub(super) fn onto_an_earlier_round_prism(r: &mut Rng) -> Drawn {
     }
 }
 
+/// The two corners at the ends of a short side AB of a prism, both convex, or both concave where
+/// the outline is a pocket in a block, rounded one call after the other in either order. By the
+/// contract a ball fits where each contact stays on its face, so it may reach past another side's
+/// line: on a rectangle whose first round reaches past the far side the second lands on the first,
+/// and where the sides beside AB lean apart at 120° a large second round sweeps the first away. A
+/// draw is kept only where exactly one ball fits each call. The result is the prism on the loop
+/// the rounds leave, worked in the profile by circle tangency.
+pub(super) fn onto_an_earlier_round_short_side(r: &mut Rng) -> Drawn {
+    loop {
+        let len = r.range(1.5, 3.0);
+        let lean = r.next_u64().is_multiple_of(2);
+        let (pts, r1) = if lean {
+            let (w, h) = (2.5 * len, 2.5 * len * 3f64.sqrt());
+            (
+                vec![[0.0, 0.0], [len, 0.0], [len + w, h], [-w, h]],
+                len * r.range(1.3, 1.6),
+            )
+        } else {
+            let h = 5.0 * len;
+            (
+                vec![[0.0, 0.0], [len, 0.0], [len, h], [0.0, h]],
+                len * r.range(0.55, 0.9),
+            )
+        };
+        let r2 = r1 * r.range(0.1, 1.0);
+        let pocket = r.next_u64().is_multiple_of(2);
+        let a_first = r.next_u64().is_multiple_of(2);
+        let lp = if pocket {
+            let rev: Vec<[f64; 2]> = pts.iter().rev().copied().collect();
+            plane::sharp(&rev)
+        } else {
+            plane::sharp(&pts)
+        };
+        let (a, b) = (pts[0], pts[1]);
+        let order = if a_first {
+            [(a, r1), (b, r2)]
+        } else {
+            [(b, r2), (a, r1)]
+        };
+        let Some(first) =
+            plane::round_by_contacts(&lp, plane::ending_at(&lp, order[0].0), order[0].1)
+        else {
+            continue;
+        };
+        let Some(done) =
+            plane::round_by_contacts(&first, plane::ending_at(&first, order[1].0), order[1].1)
+        else {
+            continue;
+        };
+        let h = r.range(3.0, 8.0);
+        let z = h * r.range(0.2, 0.8);
+        let steps = order
+            .iter()
+            .map(|&(p, rad)| Step::Act(blend(Act::Fillet, vec![[p[0], p[1], z]], rad, vec![])))
+            .collect();
+        let measure = |lp: &[Seg]| {
+            let p = one_loop(lp.to_vec());
+            (p.area().abs(), p.perimeter())
+        };
+        let (area, length) = measure(&done);
+        let (base, want, volume, surface) = if pocket {
+            // A block 4 clear of the outline all round.
+            let (lo, hi) = pts.iter().fold(
+                ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+                |(lo, hi), p| {
+                    (
+                        [lo[0].min(p[0]), lo[1].min(p[1])],
+                        [hi[0].max(p[0]), hi[1].max(p[1])],
+                    )
+                },
+            );
+            let outer = plane::sharp(&[
+                [lo[0] - 4.0, lo[1] - 4.0],
+                [hi[0] + 4.0, lo[1] - 4.0],
+                [hi[0] + 4.0, hi[1] + 4.0],
+                [lo[0] - 4.0, hi[1] + 4.0],
+            ]);
+            let (oa, ol) = measure(&outer);
+            let block = |hole: Vec<Seg>| Primitive::Extrude {
+                frame: Frame::at([0.0; 3]),
+                profile: Profile {
+                    loops: vec![outer.clone(), hole],
+                },
+                height: h,
+            };
+            (
+                block(lp),
+                block(done),
+                (oa - area) * h,
+                2.0 * (oa - area) + (ol + length) * h,
+            )
+        } else {
+            (
+                extruded(lp, h),
+                extruded(done, h),
+                area * h,
+                2.0 * area + length * h,
+            )
+        };
+        let exact = Exact {
+            result_volume: Some(volume),
+            result_area: Some(surface),
+            chain: Some(steps),
+            variant: Some("fillets/onto-an-earlier-round/prism"),
+            ..Default::default()
+        };
+        return (base.into(), want.into(), exact);
+    }
+}
+
 /// Two corners of a loop next to each other, each named by where it stands.
 type Pair = ([f64; 2], [f64; 2]);
 
@@ -1693,6 +1803,33 @@ mod tests {
 
     /// The issue's worked figures: a hemisphere R 10 rounded 2 has its round's centre at (√60, 2);
     /// a quarter tube R 20, r 5 rounded 1 at (20 + √15, 1).
+    /// The short-side family draws rounds that stay clear, land and sweep, convex and as pockets.
+    #[test]
+    fn the_short_side_family_clears_lands_and_sweeps() {
+        let mut rng = Rng::new(3);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..300 {
+            let (_, want, _) = onto_an_earlier_round_short_side(&mut rng);
+            let Shape::Prim(Primitive::Extrude { profile, .. }) = want else {
+                panic!("a prism");
+            };
+            let lp = profile.loops.last().unwrap();
+            let arcs = lp.iter().filter(|s| matches!(s, Seg::Arc { .. })).count();
+            let ab = lp.iter().any(|s| match *s {
+                Seg::Line { a, b } => a[1].abs() < 1e-12 && b[1].abs() < 1e-12,
+                _ => false,
+            });
+            let kind = match (arcs, ab) {
+                (2, true) => "clear",
+                (2, false) => "lands",
+                (1, false) => "sweeps",
+                other => panic!("{other:?}"),
+            };
+            seen.insert((profile.loops.len() == 2, kind));
+        }
+        assert_eq!(seen.len(), 6, "{seen:?}");
+    }
+
     #[test]
     fn turned_rims_round_about_their_closed_form_centres() {
         let hemi = vec![

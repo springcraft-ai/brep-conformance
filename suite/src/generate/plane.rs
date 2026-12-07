@@ -239,21 +239,26 @@ fn rebuilt(lp: &[Seg], i: usize, ti: f64, mid: Vec<Seg>, j: usize, tj: f64) -> V
 /// The smooth runs either side of the corner after segment `at`: the indices back from `at`, and
 /// on from the next, while the loop carries on without a turn.
 fn runs(lp: &[Seg], at: usize) -> (Vec<usize>, Vec<usize>) {
+    runs_within(lp, at, lp.len() / 2)
+}
+
+/// As [`runs`], each run at most `cap` long, and the two never sharing a segment.
+fn runs_within(lp: &[Seg], at: usize, cap: usize) -> (Vec<usize>, Vec<usize>) {
     let n = lp.len();
     let mut back = vec![at];
-    while back.len() < n / 2 {
+    while back.len() < cap && back.len() < n - 1 {
         let k = *back.last().unwrap_or(&at);
         let prev = (k + n - 1) % n;
-        if !smooth(&lp[prev], &lp[k]) {
+        if prev == (at + 1) % n || !smooth(&lp[prev], &lp[k]) {
             break;
         }
         back.push(prev);
     }
     let mut on = vec![(at + 1) % n];
-    while on.len() < n / 2 {
+    while on.len() < cap {
         let k = *on.last().unwrap_or(&at);
         let next = (k + 1) % n;
-        if !smooth(&lp[k], &lp[next]) {
+        if back.contains(&next) || !smooth(&lp[k], &lp[next]) {
             break;
         }
         on.push(next);
@@ -271,11 +276,49 @@ pub(super) fn turns_left(lp: &[Seg], at: usize) -> bool {
 /// smooth run on each side, on the material's side of a convex corner and outside a concave one,
 /// that touches each run within it and crosses no part of the loop. `None` where no circle does.
 pub(super) fn round(lp: &[Seg], at: usize, r: f64) -> Option<Vec<Seg>> {
+    candidates(lp, at, r, true)
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, _, b)| b)
+}
+
+/// The corner after segment `at` rounded by the contract's own rule: a ball of radius `r` whose
+/// contacts lie on the two smooth runs that meet at the corner, each on its material's side, the
+/// ball free to reach past other sides' lines. `None` where no ball fits, and where more than one
+/// does, since the contract does not choose between them.
+pub(super) fn round_by_contacts(lp: &[Seg], at: usize, r: f64) -> Option<Vec<Seg>> {
+    let scale = lp.iter().map(Seg::length).sum::<f64>();
+    let mut found: Vec<([f64; 2], Vec<Seg>)> = Vec::new();
+    for (_, c, b) in candidates(lp, at, r, false) {
+        if !found
+            .iter()
+            .any(|(d, _)| len2(sub2(*d, c)).sqrt() < 1e-9 * scale)
+        {
+            found.push((c, b));
+        }
+    }
+    if found.len() == 1 {
+        found.pop().map(|(_, b)| b)
+    } else {
+        None
+    }
+}
+
+/// Every circle of radius `r` tangent to a segment of each run that meets at the corner after
+/// `at`, its feet on those segments and the circle on the material's side of each; where `fits`,
+/// also crossing no segment of the loop. Each with its centre's squared distance from the corner
+/// over the loop's length, its centre and the loop it leaves.
+fn candidates(lp: &[Seg], at: usize, r: f64, fits: bool) -> Vec<(f64, [f64; 2], Vec<Seg>)> {
     let side = if turns_left(lp, at) { 1.0 } else { -1.0 };
-    let (back, on) = runs(lp, at);
+    // The contract's rule reaches along the whole of each smooth face.
+    let (back, on) = if fits {
+        runs(lp, at)
+    } else {
+        runs_within(lp, at, lp.len())
+    };
     let corner = ends(&lp[at]).1;
     let scale = lp.iter().map(Seg::length).sum::<f64>();
-    let mut best: Option<(f64, Vec<Seg>)> = None;
+    let mut out = Vec::new();
     for &i in &back {
         for &j in &on {
             for c in crossings(carrier(&lp[i], side * r), carrier(&lp[j], side * r)) {
@@ -286,12 +329,12 @@ pub(super) fn round(lp: &[Seg], at: usize, r: f64) -> Option<Vec<Seg>> {
                     continue;
                 }
                 // The circle must lie on its side of each run it touches, and cross nothing.
-                let fits = lp.iter().all(|s| distance(s, c) >= r * (1.0 - 1e-9));
+                let clear = !fits || lp.iter().all(|s| distance(s, c) >= r * (1.0 - 1e-9));
                 let sided = [(i, fi), (j, fj)].iter().all(|&(k, f)| {
                     let (_, d) = lp[k].eval(param(&lp[k], f).clamp(0.0, 1.0));
                     side * cross2(d, sub2(c, f)) > 0.0
                 });
-                if !fits || !sided {
+                if !clear || !sided {
                     continue;
                 }
                 let (ti, tj) = (ti.clamp(0.0, 1.0), tj.clamp(0.0, 1.0));
@@ -305,14 +348,11 @@ pub(super) fn round(lp: &[Seg], at: usize, r: f64) -> Option<Vec<Seg>> {
                     sweep,
                 };
                 let blended = rebuilt(lp, i, ti, vec![arc], j, tj);
-                let near = len2(sub2(c, corner)) / scale;
-                if best.as_ref().is_none_or(|(d, _)| near < *d) {
-                    best = Some((near, blended));
-                }
+                out.push((len2(sub2(c, corner)) / scale, c, blended));
             }
         }
     }
-    best.map(|(_, b)| b)
+    out
 }
 
 /// The point of the segment, from its end back (`back`) or from its start on, at the straight
@@ -424,5 +464,66 @@ pub(super) mod tests {
         let outer = round(&inner, at, 1.0).unwrap();
         let d = len2(sub2(centre(&outer, 1.0), centre(&inner, 1.5)));
         assert!((d - 2.5).abs() < 1e-12, "{d}");
+    }
+
+    /// Where the short side AB survives, the two rounds stay clear; the arc of the first round
+    /// `r1` survives unless the second swept it away.
+    fn outcome(lp: &[Seg], r1: f64) -> (bool, bool) {
+        let ab = lp.iter().any(|s| match *s {
+            Seg::Line { a, b } => a[1].abs() < 1e-12 && b[1].abs() < 1e-12,
+            _ => false,
+        });
+        let first = lp
+            .iter()
+            .any(|s| matches!(*s, Seg::Arc { radius, .. } if radius == r1));
+        (ab, first)
+    }
+
+    fn two(pts: &[[f64; 2]], r1: f64, r2: f64, pocket: bool) -> Option<Vec<Seg>> {
+        let lp = if pocket {
+            let rev: Vec<[f64; 2]> = pts.iter().rev().copied().collect();
+            sharp(&rev)
+        } else {
+            sharp(pts)
+        };
+        let (a, b) = (pts[0], pts[1]);
+        let first = round_by_contacts(&lp, ending_at(&lp, a), r1)?;
+        round_by_contacts(&first, ending_at(&first, b), r2)
+    }
+
+    /// The bounds of two convex rounds at the ends of a short side, by the contract's rule that
+    /// each contact stays on its face: on a rectangle 2 wide after a first round of 1.5, a second
+    /// stays clear below 0.5 and lands up to 1; with sides at 120° to AB and a first round of 3,
+    /// it stays clear below 2√3 − 3, lands up to 1 + 2/√3 and sweeps the first away past that; and
+    /// after a first round of 1 there, two balls fit a second of 2, so the contract leaves it open.
+    /// A pocket, the solid outside the same outline, has the same rounds concave.
+    #[test]
+    fn convex_rounds_at_a_short_sides_ends_land_and_sweep_by_their_contacts() {
+        let rect = [[0.0, 0.0], [2.0, 0.0], [2.0, 10.0], [0.0, 10.0]];
+        for pocket in [false, true] {
+            let lp = two(&rect, 1.5, 0.4, pocket).unwrap();
+            assert_eq!(outcome(&lp, 1.5), (true, true));
+            let lp = two(&rect, 1.5, 0.75, pocket).unwrap();
+            assert_eq!(outcome(&lp, 1.5), (false, true));
+            let c = centre(&lp, 0.75);
+            assert!((c[0] - 1.25).abs() < 1e-12 && (c[1] - (1.5 - 0.5f64.sqrt())).abs() < 1e-12);
+            assert!(two(&rect, 1.5, 1.2, pocket).is_none());
+        }
+        let (h, w) = (10.0 * 3f64.sqrt() / 2.0, 5.0);
+        let lean = [[0.0, 0.0], [2.0, 0.0], [2.0 + w, h], [-w, h]];
+        let meet = 2.0 * 3f64.sqrt() - 3.0;
+        let far = 1.0 + 2.0 / 3f64.sqrt();
+        for pocket in [false, true] {
+            let at = |r2: f64| outcome(&two(&lean, 3.0, r2, pocket).unwrap(), 3.0);
+            assert_eq!(at(0.3), (true, true));
+            assert_eq!(at(meet - 1e-3), (true, true));
+            assert_eq!(at(meet + 1e-3), (false, true));
+            assert_eq!(at(1.0), (false, true));
+            assert_eq!(at(far - 1e-3), (false, true));
+            assert_eq!(at(far + 1e-3), (false, false));
+            assert_eq!(at(2.5), (false, false));
+            assert!(two(&lean, 1.0, 1.0, pocket).is_some());
+            assert!(two(&lean, 1.0, 2.0, pocket).is_none());
+        }
     }
 }
