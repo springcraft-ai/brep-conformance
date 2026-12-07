@@ -12,8 +12,8 @@ that go with it land before the release, which is a major one because of them.
 
 No field changes on the wire, and adapters written to 1.1.0 run unchanged. Every function is now
 specified; only patches stay open within limits (the setback patch, the corner of unequal radii or
-distances, the variable fillet's surface, a corner of four or more mixed named edges, and the side
-of a loft).
+distances, the variable fillet's surface, a corner of four or more mixed named edges, the corner of
+a chain tighter than the ball, and the side of a loft).
 
 - [`fillet`](doc/api.md#fillet) states its corners as a rule in place of "other corners are not yet
   specified":
@@ -31,10 +31,11 @@ of a loft).
   from outside the solid, a concave one from inside), and a chain turning from convex to concave
   narrows to nothing and carries on; where the convexity changes at a vertex, the chain stops there.
   The end rule decides only where a round ends: along its run the ball rides any rim it can touch.
-  Where a chain turns tighter than the ball, the ball pivots on the trimmed path of centres, leaving
-  part of a sphere. Smooth edges and earlier rounds are faces like any other to the ball. A fillet
-  changes nothing farther than the ball's contacts, in place of twice the radius, which was false at
-  knife edges.
+  Where a chain turns tighter than the ball, the fillet follows the trimmed path of centres, and the
+  corner where that path turns sharply is open within limits, between `s` and the ball pivoting
+  there. Smooth edges and earlier rounds are faces like any other to the ball. A fillet changes
+  nothing farther than the ball's contacts, in place of twice the radius, which was false at knife
+  edges.
 
 - [`chamfer`](doc/api.md#chamfer), [`chamfer_two`](doc/api.md#chamfer_two) and
   [`fillet_conic`](doc/api.md#fillet_conic) measure their distances straight from the edge, in the

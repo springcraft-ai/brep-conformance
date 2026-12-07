@@ -716,8 +716,11 @@ fillet ends as at a vertex with one named edge. That rule decides only where a f
 its run, wherever a face the ball touches ends within the ball's reach, the ball rides the edge
 where it ends, as at a rim, if it can touch that edge, and otherwise runs straight on. Where a chain
 turns more tightly than the ball can follow, the fillet is the envelope of the balls whose centres
-follow the path of centres with its self-crossing cut away; the ball pivots where that path turns
-sharply, leaving part of a sphere.
+follow the path of centres with its self-crossing cut away. Where that path turns sharply, the
+corner is open within limits: within a cube of side `4·radius` centred on the turn, the result lies,
+point for point, between `s` and what `s` becomes when the ball pivots there, leaving part of a
+sphere. Outside that cube the fillet is as specified. The corner joins the fillets and faces it
+meets with no crease.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets. Where
 the boundary of the result is not the boundary of `s`, the boundary of the result has a tangent
