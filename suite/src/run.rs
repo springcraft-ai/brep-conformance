@@ -3195,7 +3195,11 @@ fn refusal(c: &Case, name: &str, r: Result<(), Ran>) -> Value {
     };
     let ops = vec![json!({"op": name, "outcome": if r.is_ok() { "done" } else { "refused" }})];
     let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
-    finish(c, outcome, ops, checks)
+    // B18 records what the kernel said; the outcome is the answer's own, so a kernel that says
+    // it cannot do this is unsupported, not failed, as api.md's table of refusals scores it.
+    let mut v = finish(c, outcome, ops, checks);
+    v["outcome"] = json!(outcome.word());
+    v
 }
 
 /// The result object of a case that checks one call's answer under one clause.
@@ -5387,6 +5391,75 @@ mod tests {
                 "{}: {est} against {v} ± {allow}",
                 c.id
             );
+        }
+    }
+
+    /// A kernel that declines every sewing with one kind of refusal.
+    struct DeclinesSewing(Kind);
+
+    impl Kernel for DeclinesSewing {
+        type Solid = ();
+        fn supports(&self) -> Vec<String> {
+            brep_protocol::FUNCTIONS
+                .iter()
+                .map(|&f| f.to_string())
+                .collect()
+        }
+        fn name(&self) -> String {
+            "declines-sewing".into()
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn tolerance(&self) -> f64 {
+            TOLERANCE
+        }
+        fn make(&mut self, _p: &Primitive) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn union(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn intersection(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn difference(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn volume(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(0.0)
+        }
+        fn area(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(0.0)
+        }
+        fn check(&mut self, _s: &()) -> Result<Vec<String>, Refusal> {
+            Ok(Vec::new())
+        }
+        fn transform(&mut self, _s: &(), _m: [[f64; 4]; 3]) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn sew(&mut self, _text: &str, _tolerance: f64) -> Result<(), Refusal> {
+            Err(Refusal::new(self.0, "the sheets do not close"))
+        }
+    }
+
+    #[test]
+    fn a_must_refuse_sewing_declined_as_unsupported_is_unsupported_and_otherwise_passes() {
+        let all = cases(1);
+        let c = all
+            .iter()
+            .find(|c| c.family == "fixture-sew-two-squares")
+            .unwrap();
+        let fx = c.exact.fixture.as_ref().unwrap();
+        for (kind, word, ok) in [
+            (Kind::Unsupported, "unsupported", false),
+            (Kind::Failed, "pass", true),
+            (Kind::Invalid, "pass", true),
+        ] {
+            let v = run_fixture(&mut DeclinesSewing(kind), c, fx);
+            assert_eq!(v["outcome"], word, "{v}");
+            assert_eq!(v["checks"][0]["clause"], "B18", "{v}");
+            assert_eq!(v["checks"][0]["ok"], ok, "{v}");
         }
     }
 

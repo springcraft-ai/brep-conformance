@@ -851,7 +851,7 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
     },
     Family {
         name: "invalid-calls",
-        version: 3,
+        version: 4,
         count: 8,
         draw: invalid_call,
     },
@@ -1037,7 +1037,7 @@ pub const STEP_FAMILIES: &[Family] = &[
     },
     Family {
         name: "fixture-sew-two-squares",
-        version: 1,
+        version: 2,
         count: 1,
         draw: files::sew_two_squares,
     },
@@ -8891,13 +8891,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e2dc20729fbce0b4" {
+        if got != "34ec2f3883b5f625" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e2dc20729fbce0b4");
+        assert_eq!(got, "34ec2f3883b5f625");
     }
 
     #[test]
