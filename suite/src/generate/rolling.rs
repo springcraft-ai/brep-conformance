@@ -5,7 +5,7 @@
 use super::plane;
 use super::*;
 use crate::portable::Portable;
-use std::f64::consts::{FRAC_1_SQRT_2, SQRT_2};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_6, SQRT_2};
 
 /// The point of a turned part's meridian at `p`, turned to `phi` about the z axis.
 fn turned(p: [f64; 2], phi: f64) -> Vec3 {
@@ -435,6 +435,156 @@ pub(super) fn turned_rim(r: &mut Rng) -> FeatureDraw {
         let feature = blend(act, points, size, radii);
         return (revolved(lp), feature, revolved(done).into(), exact);
     }
+}
+
+/// The spheroid `x²/a² + z²/c² ≤ 1` turned about z, as its meridian's ellipse
+/// `(a cos θ, c sin θ)`.
+#[derive(Clone, Copy, Debug)]
+struct Spheroid {
+    a: f64,
+    c: f64,
+}
+
+impl Spheroid {
+    fn point(&self, th: f64) -> [f64; 2] {
+        let (s, co) = th.psin_cos();
+        [self.a * co, self.c * s]
+    }
+
+    /// The outward unit normal at `th`.
+    fn normal(&self, th: f64) -> [f64; 2] {
+        let (s, co) = th.psin_cos();
+        let n = [self.c * co, self.a * s];
+        let q = n[0].phypot(n[1]);
+        [n[0] / q, n[1] / q]
+    }
+
+    /// The meridian's arc from `t0` to `t1` (`t0 < t1`, less than a half turn apart) as one conic:
+    /// the image of a circle's arc under the map that stretches the circle to the ellipse, so its
+    /// apex is where the end tangents meet, `(a cos m, c sin m)/cos δ` with `m` the middle and
+    /// `δ` half the sweep, and its weight `cos δ` (L. Piegl and W. Tiller, *The NURBS Book*,
+    /// 2nd ed., Springer, 1997, §7.3).
+    fn arc(&self, t0: f64, t1: f64) -> Seg {
+        let (m, d) = ((t0 + t1) / 2.0, (t1 - t0) / 2.0);
+        let w = d.pcos();
+        let mid = self.point(m);
+        Seg::Conic {
+            a: self.point(t0),
+            apex: [mid[0] / w, mid[1] / w],
+            b: self.point(t1),
+            w,
+        }
+    }
+}
+
+/// A spheroid cap's rim rounded, chamfered or cut by two distances: the spheroid `(a, c)` above
+/// the plane `z = c/2`, with `(a, c)` one of (3, 2), (2, 3) and (2, 2), the size from 0.15 to
+/// 0.35 so the ball keeps clear of the axis on the flattest cap, 1 high. The rim is the circle
+/// `x = a√3/2` where the plane meets the spheroid, at the latitude π/6. A round's ball lies `r`
+/// above the plane and `r` in from the spheroid, so its centre is `p(θ) − r·n(θ)` at the latitude
+/// θ where `c·sin θ − r·n_z(θ) = c/2 + r`, found by Brent's method. A chamfer's contacts lie the
+/// straight distance from the rim along the flat and on the spheroid, the latter by Brent's method,
+/// and its cut is the cone through the two contact circles. The result is the meridian so cut,
+/// turned: Pappus gives its volume and area from the meridian.
+pub(super) fn spheroid_cap_rim(r: &mut Rng) -> FeatureDraw {
+    let (a, c) = [(3.0, 2.0), (2.0, 3.0), (2.0, 2.0)][(r.next_u64() % 3) as usize];
+    let sp = Spheroid { a, c };
+    let h = c / 2.0;
+    let t0 = FRAC_PI_6;
+    let corner = sp.point(t0);
+    let phi = r.range(0.0, TAU);
+    let edge = turned(corner, phi);
+    let axis = Seg::Line {
+        a: [0.0, c],
+        b: [0.0, h],
+    };
+    let size = match r.next_u64() % 4 {
+        0 => 0.3,
+        _ => r.range(0.15, 0.35),
+    };
+    let kind = r.next_u64() % 3;
+    let (lp, feature) = if kind == 0 {
+        let th = crate::swept::brent(
+            |t| sp.point(t)[1] - size * sp.normal(t)[1] - (h + size),
+            t0,
+            FRAC_PI_2,
+            1e-15,
+        )
+        .expect("the ball touches the spheroid above the rim");
+        let (p, n) = (sp.point(th), sp.normal(th));
+        let centre = [p[0] - size * n[0], p[1] - size * n[1]];
+        assert!(centre[0] > 2.0 * size, "the ball keeps clear of the axis");
+        let lp = vec![
+            Seg::Line {
+                a: [0.0, h],
+                b: [centre[0], h],
+            },
+            Seg::Arc {
+                center: centre,
+                radius: size,
+                start: -FRAC_PI_2,
+                sweep: n[1].patan2(n[0]) + FRAC_PI_2,
+            },
+            sp.arc(th, FRAC_PI_2),
+            axis,
+        ];
+        (lp, blend(Act::Fillet, vec![edge], size, vec![]))
+    } else {
+        // The first distance along the flat, the second on the spheroid.
+        let (d1, d2) = if kind == 1 {
+            (size, size)
+        } else {
+            (size, size * r.range(0.4, 0.9))
+        };
+        let th = crate::swept::brent(
+            |t| {
+                let p = sp.point(t);
+                (p[0] - corner[0]).phypot(p[1] - corner[1]) - d2
+            },
+            t0,
+            FRAC_PI_2,
+            1e-15,
+        )
+        .expect("the chamfer's contact lies on the cap");
+        let lp = vec![
+            Seg::Line {
+                a: [0.0, h],
+                b: [corner[0] - d1, h],
+            },
+            Seg::Line {
+                a: [corner[0] - d1, h],
+                b: sp.point(th),
+            },
+            sp.arc(th, FRAC_PI_2),
+            axis,
+        ];
+        let feature = if kind == 1 {
+            blend(Act::Chamfer, vec![edge], d1, vec![])
+        } else {
+            let face = turned([corner[0] - 1.5 * d1, h], phi);
+            blend(Act::ChamferTwo, vec![edge, face], d1, vec![d2])
+        };
+        (lp, feature)
+    };
+    let base = vec![
+        Seg::Line {
+            a: [0.0, h],
+            b: corner,
+        },
+        sp.arc(t0, FRAC_PI_2),
+        Seg::Line {
+            a: [0.0, c],
+            b: [0.0, h],
+        },
+    ];
+    let want = revolved(lp);
+    let exact = Exact {
+        result_volume: Some(want.volume()),
+        result_area: Some(want.area()),
+        variant: Some("fillets/turned-rim-on-a-sphere-spheroid-or-torus"),
+        ..Default::default()
+    };
+    (revolved(base), feature, want.into(), exact)
 }
 
 /// The section a convex round of radius `r` takes off a square edge, `r²(1 − π/4)`, and its
@@ -2091,5 +2241,46 @@ mod tests {
             }
         }
         assert!(checked > 20000, "{checked}");
+    }
+
+    /// The spheroid cap's meridian as conics against the cap's closed-form volume
+    /// `πa²((c − h) − (c³ − h³)/(3c²))`, and the round's centre on a ball against the closed form
+    /// `(√((R − r)² − (h + r)²), h + r)`.
+    #[test]
+    fn spheroid_caps_meet_their_closed_forms() {
+        let mut rng = Rng::new(9);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..60 {
+            let (base, feature, want, exact) = spheroid_cap_rim(&mut rng);
+            let Primitive::Revolve { profile, .. } = &base else {
+                panic!("a turned cap");
+            };
+            let [Seg::Line { b, .. }, ..] = profile.loops[0][..] else {
+                panic!("the flat first");
+            };
+            let a = b[0] / (3f64.sqrt() / 2.0);
+            let c = 2.0 * b[1];
+            let h = c / 2.0;
+            let cap = PI * a * a * ((c - h) - (c.ppowi(3) - h.ppowi(3)) / (3.0 * c * c));
+            assert!(
+                (base.volume() - cap).abs() < 1e-12 * cap,
+                "{} {cap}",
+                base.volume()
+            );
+            let v = exact.result_volume.unwrap();
+            assert!(v < cap && v > 0.7 * cap, "{v} {cap}");
+            seen.insert(format!("{:?}", feature.act));
+            if feature.act == Act::Fillet && (a - c).abs() < 1e-12 {
+                let Shape::Prim(Primitive::Revolve { profile, .. }) = want else {
+                    panic!("a turned result");
+                };
+                let Seg::Arc { center, radius, .. } = profile.loops[0][1] else {
+                    panic!("the round second");
+                };
+                let x = ((a - radius).ppowi(2) - (h + radius).ppowi(2)).sqrt();
+                assert!((center[0] - x).abs() < 1e-12 && (center[1] - h - radius).abs() < 1e-12);
+            }
+        }
+        assert_eq!(seen.len(), 3, "{seen:?}");
     }
 }

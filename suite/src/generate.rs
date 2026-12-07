@@ -1664,6 +1664,12 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: rolling::turned_rim,
     },
     FeatureFamily {
+        name: "blend-spheroid-cap-rim",
+        version: 1,
+        count: 12,
+        draw: rolling::spheroid_cap_rim,
+    },
+    FeatureFamily {
         name: "fillet-edge-named-twice",
         version: 1,
         count: 3,
@@ -9009,13 +9015,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "3187af5ea74d1627" {
+        if got != "e2304e54b5f9fc39" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "3187af5ea74d1627");
+        assert_eq!(got, "e2304e54b5f9fc39");
     }
 
     #[test]
