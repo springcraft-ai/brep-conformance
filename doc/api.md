@@ -189,7 +189,8 @@ A **solid set** is a bounded set of points that is equal to the closure of its i
 empty, or it may be several separate pieces. Pieces may touch at points or along curves, but they
 never share an area of boundary, because sharing an area would make them one. A piece may touch
 itself in the same way. Every function takes a solid that touches itself and must build its result,
-except a blend on an edge where the solid touches itself, which is refused.
+except a blend on an edge where the solid touches itself. There four faces meet, and either pair may
+be the edge's two faces, so a kernel may refuse that blend, or build either piece's blend.
 
 A frame's **local coordinates** `(u, v, w)` name the point `o + u·x + v·y + w·z`. Every constructor
 below defines its solid in local coordinates, and the constructor's frame places the solid.
@@ -297,8 +298,8 @@ Makes a ball centred on the frame's origin.
 Makes a ring lying round the frame's z axis: a tube of radius `minor` whose centre runs round a
 circle of radius `major` in the xy plane.
 
-`major > minor > 0` must hold. The result is the set of points where
-`(√(u² + v²) − major)² + w² ≤ minor²`.
+`major > minor > 0` must hold; at `major = minor`, a horn torus, a kernel may build or refuse. The
+result is the set of points where `(√(u² + v²) − major)² + w² ≤ minor²`.
 
 **Example.**
 
@@ -431,10 +432,11 @@ passes smoothly from one section to the next. How the side runs between sections
 interpolate differently, and no tool's interpolation is the answer.
 
 There must be two or more profiles and one height for each profile, and every height must be above
-the one before. A profile may have holes. Every section must have as many holes, and each hole joins
-the hole of the next section that overlaps it, one to one, so the solid's section at each height is
-that profile, holes included. Holes pair by where they are, not by the order the profile lists its
-loops. How a hole's side runs between sections is open, as the outside is.
+the one before. A profile may have holes. Every section must have as many holes. Where each hole
+overlaps one hole of the next section, one to one, the two join, so the solid's section at each
+height is that profile, holes included; where they do not pair so, which holes join is open. Holes
+pair by where they are, not by the order the profile lists its loops. How a hole's side runs between
+sections is open, as the outside is.
 
 A section means the profile's region, not the way the profile's loop is written. The result does not
 depend on which segment a loop starts with, nor on how a curve is cut into segments, so the side has
@@ -764,10 +766,11 @@ with their tangent planes. The pieces, tunnels and voids of the result are those
 Rounds one edge as `fillet` does, but by a ball whose radius changes evenly with length along the
 edge, from `r_from` at the end nearest `from` to `r_to` at the other end. Both radii must be
 positive, the ball must fit all along the edge, and `from` must be nearer one end of the edge than
-the other. The ball touches each face along the line where the foot of the ball's centre falls, and
-the blend meets each face there tangentially. The surface of the blend between those two lines is
-open within limits. The blend has no crease. A ball reaches no farther along the edge than its
-radius. So at each point along the edge, the result lies between the edge filleted at the least
+the other. A closed edge has no end, so there the radii must be equal, and the blend is `fillet`'s
+round at that radius. The ball touches each face along the line where the foot of the ball's centre
+falls, and the blend meets each face there tangentially. The surface of the blend between those two
+lines is open within limits. The blend has no crease. A ball reaches no farther along the edge than
+its radius. So at each point along the edge, the result lies between the edge filleted at the least
 radius and the edge filleted at the greatest radius that the ball has within a distance of the
 larger of `r_from` and `r_to` from that point.
 
@@ -919,18 +922,19 @@ Bevels edges. Each named edge is cut by the surface through the two lines that l
 from the edge, one along each face. The distance is the straight distance from the edge, in the
 plane square to the edge, not the length along a curved face.
 
-`edges` must name one edge or more, `distance` must be positive, and each cut must stay on its
-faces. Where the faces are planes, the cut is the plane through those two lines. About a circular
-edge of a solid of revolution, the cut is the cone through the two circles. Elsewhere the cut is
-ruled: in each plane square to the edge, it is the straight line between the two points where that
-plane meets the two lines. Where the edge ends, the cut runs on and is cut by the face at its end,
-as a fillet is at one named edge. So that the cut does not fold back on itself, each contact's
-component along the edge's principal normal, toward its centre of curvature, must be no greater than
-the edge's radius of curvature. Where a contact lies at exactly that distance, the cut's lines meet
-there in the centre of curvature, as a cone's meet at its apex when a turned circle is chamfered at
-its full radius. Where three or more chamfers meet at a corner in one call, their planes run on to
-the point where they meet or are cut flat across the corner short of it; either is a result.
-Chamfered one call after another, they run to the point. `s` is left as it was.
+`edges` must name one edge or more, `distance` must be positive, and each cut should stay on its
+faces. A cut that runs off its faces may be refused, or cut as if the faces ran on. Where the faces
+are planes, the cut is the plane through those two lines. About a circular edge of a solid of
+revolution, the cut is the cone through the two circles. Elsewhere the cut is ruled: in each plane
+square to the edge, it is the straight line between the two points where that plane meets the two
+lines. Where the edge ends, the cut runs on and is cut by the face at its end, as a fillet is at one
+named edge. So that the cut does not fold back on itself, each contact's component along the edge's
+principal normal, toward its centre of curvature, must be no greater than the edge's radius of
+curvature. Where a contact lies at exactly that distance, the cut's lines meet there in the centre
+of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full radius.
+Where three or more chamfers meet at a corner in one call, their planes run on to the point where
+they meet or are cut flat across the corner short of it; either is a result. Chamfered one call
+after another, they run to the point. `s` is left as it was.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -951,8 +955,9 @@ and each of its two contacts is held to `chamfer`'s limit at the edge's centre o
 chamfer given by a distance and an angle from the named face is a `chamfer_two` with
 `d2 = d1·tan(angle)`.
 
-Both distances must be positive, each cut must be on its face, and `face` must name one of the two
-faces that meet at the edge.
+Both distances must be positive, each cut should be on its face (a cut that runs off it may be
+refused, or cut as if the face ran on), and `face` must name one of the two faces that meet at the
+edge.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1026,10 +1031,10 @@ Where a moved face comes to lie on another face's plane, the two faces merge int
 face between them that shrinks to nothing is removed. Any other face the move leaves with no area is
 removed too: a ball cut flat, its spherical face pulled in until it no longer reaches the flat,
 loses the flat. A step pushed level becomes one top, and a slot's wall pushed across to the other
-wall closes the slot. A fillet that the move takes past its radius drops out, and the faces beside
-it meet in the sharp edge again, as in `shell`. `faces` must name one face or more, `distance` must
-not be zero, and no face may pass beyond the face it meets. A face the move leaves with no area is
-removed, and is not one passed.
+wall closes the slot. A fillet that the move takes to or past its radius drops out, and the faces
+beside it meet in the sharp edge again, as in `shell`. `faces` must name one face or more,
+`distance` must not be zero, and no face may pass beyond the face it meets. A face the move leaves
+with no area is removed, and is not one passed.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin. The point names its top
 face.
@@ -1114,7 +1119,7 @@ face, and the cavity has a sharp corner inside each concave edge of `s`. Where a
 opening only through a convex round, the moved wall runs straight on to the surface of the open
 face, past the round's moved face, and the cavity ends where it passes outside `s`, so the opening
 widens there. With no faces named, the walls close round a void. `thickness` must be positive, and
-the walls must not meet: a shell exactly as thick as the part is refused.
+the walls must not cross: a shell thicker than the part is refused.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1180,6 +1185,7 @@ How a refusal is scored, under clause B18 of [contract.md](contract.md):
 | --------------- | -------------------------------- | --------------------------------- |
 | Must be refused | Refuses as `invalid` or `failed` | Pass                              |
 | Must be refused | Returns a solid                  | Fail, however plausible the solid |
+| Is at a limit   | Refuses, or returns a solid      | Pass, the solid judged as built   |
 | Is allowed      | Refuses as `invalid` or `failed` | Refused                           |
 | Either          | Refuses as `unsupported`         | Unsupported: no judgement         |
 | Either          | Crashes or hangs                 | Crash or timeout                  |
@@ -1191,37 +1197,49 @@ marked down for saying plainly what it cannot do, and is not given a pass for an
 judged. An input that has no answer, such as a fillet too big for its faces, is `invalid`, not
 `unsupported`.
 
+**Inputs at a limit.** A limit is a bound on a length, an angle or a ratio that separates the inputs
+a function must build from the inputs it must refuse. Each limit holds with a margin of `10·ε`,
+measured in the geometry: the largest distance any point of the solid, or of the result, would move
+if the input were put exactly onto the limit. For an angle, that is the angle times the distance
+from its pivot; for a ratio, it is the length the ratio sets. An input within that margin of a
+limit, on either side, may be built or refused. A refusal there is not marked down, and a build is
+judged against what the definition gives at the limit, where it says. Where the result pinches to a
+point there, as a horn torus does at its centre, its Betti numbers may be those of the closed set or
+of its interior. The input is the number as sent: a float a little below π/2 is below π/2. Outside
+the margin, this table and the definitions decide.
+
+A row of the table holds where the function's construction breaks: where a surface it makes would
+fold, cross itself or turn inside out, where no ball or cut can sit on its faces, or where the
+result would have no interior. Where parts of the result only touch, the result is a solid and the
+function builds it.
+
 The inputs every kernel must refuse:
 
-| Input                                                                             | Functions                                              | Tested |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------ | ------ |
-| A profile whose loops cross themselves or each other                              | Every constructor that takes a profile                 | Yes    |
-| A profile whose hole lies outside it                                              | Every constructor that takes a profile                 | Yes    |
-| A profile that crosses the axis                                                   | `revolve`, `screw`                                     | Yes    |
-| Turns that meet                                                                   | `screw`                                                | Yes    |
-| A tube wider than its ring                                                        | `torus`                                                | Yes    |
-| Heights that do not rise                                                          | `loft_through`                                         | Yes    |
-| Sections whose holes do not pair one to one by overlap                            | `loft_through`                                         | No     |
-| Faces moved through the part                                                      | `move_faces`                                           | No     |
-| A profile swept so that the solid meets itself                                    | `sweep`, `sweep_path`                                  | No     |
-| Sections that cross each other                                                    | `loft_through`                                         | No     |
-| A tolerance of zero or less                                                       | `display`, `mesh`, `project`                           | No     |
-| A draft angle of π/2 or more                                                      | `draft`                                                | No     |
-| A height of zero or less                                                          | `slab`                                                 | No     |
-| A variable fillet on a closed chain, which has no end for `from`                  | `fillet_variable`                                      | No     |
-| An instance that names a part the file does not hold                              | `read_step`                                            | No     |
-| Faces that leave a gap                                                            | `sew`                                                  | No     |
-| A blend on an edge where the solid touches itself                                 | Every fillet and chamfer                               | No     |
-| A similarity matrix further off than `transform` allows                           | `transform`                                            | No     |
-| A radius or distance too large for the faces it must fit on                       | Every fillet and chamfer                               | Yes    |
-| A chamfer contact lying past its curved edge's centre of curvature                | `chamfer`, `chamfer_two`, `chamfer_distances`          | No     |
-| One radius or distance of several, or a variable fillet's ball, that is too large | `fillet_radii`, `chamfer_distances`, `fillet_variable` | Yes    |
-| A shell as thick as the part                                                      | `shell`                                                | Yes    |
-| A face pushed through the part, or past the face it meets                         | `offset_faces`                                         | Yes    |
-| A side, radius or height of zero, or a side or radius below it                    | `box`, `cylinder`, `sphere`, `extrude`                 | Yes    |
-| A radius or distance of zero or less                                              | `fillet`, `chamfer`                                    | Yes    |
-| A cone with no radius at either end                                               | `cone`                                                 | Yes    |
-| A point that names no edge or face                                                | `fillet`, `chamfer`, `offset_faces`                    | Yes    |
+| Input                                                                 | Functions                                     | Tested |
+| --------------------------------------------------------------------- | --------------------------------------------- | ------ |
+| A profile whose loops cross, or run along, themselves or each other   | Every constructor that takes a profile        | Yes    |
+| A profile whose hole lies outside it                                  | Every constructor that takes a profile        | Yes    |
+| A profile that crosses the axis                                       | `revolve`, `screw`                            | Yes    |
+| Turns that overlap                                                    | `screw`                                       | Yes    |
+| A tube wider than its ring                                            | `torus`                                       | Yes    |
+| Heights that do not rise                                              | `loft_through`                                | Yes    |
+| Sections with different numbers of holes                              | `loft_through`                                | No     |
+| Faces moved through the part                                          | `move_faces`                                  | No     |
+| A profile swept so that the solid overlaps itself                     | `sweep`, `sweep_path`                         | No     |
+| A tolerance below zero                                                | `display`, `mesh`, `project`                  | No     |
+| A draft angle above π/2                                               | `draft`                                       | No     |
+| A height below zero                                                   | `slab`                                        | No     |
+| A variable fillet on a closed chain, with `r_from` and `r_to` unequal | `fillet_variable`                             | No     |
+| Faces that leave a gap wider than `tolerance`                         | `sew`                                         | No     |
+| A radius too large for the faces its ball must fit on                 | Every fillet                                  | Yes    |
+| A chamfer contact lying past its curved edge's centre of curvature    | `chamfer`, `chamfer_two`, `chamfer_distances` | No     |
+| One radius of several, or a variable fillet's ball, that is too large | `fillet_radii`, `fillet_variable`             | Yes    |
+| A shell thicker than the part                                         | `shell`                                       | Yes    |
+| A face pushed through the part, or past the face it meets             | `offset_faces`                                | Yes    |
+| A side, radius or height of zero, or a side or radius below it        | `box`, `cylinder`, `sphere`, `extrude`        | Yes    |
+| A radius or distance below zero                                       | `fillet`, `chamfer`                           | Yes    |
+| A cone with no radius at either end                                   | `cone`                                        | Yes    |
+| A point that names no edge or face                                    | `fillet`, `chamfer`, `offset_faces`           | Yes    |
 
 A point names nothing when no edge, or no face, of the solid passes within `10·ε` of the point.
 Where a kernel takes its edges and faces by its own handles, the kernel's adapter finds the handle
@@ -1294,9 +1312,10 @@ box's 6000 to within the shifts.
 
 `read_step(text: string) -> Solid`
 
-Reads the solids that a STEP file holds, together as one solid set. `text` is the contents of a STEP
-file, in AP203, AP214 or AP242. A file written by `write_step` reads back as the same solid, which
-means the same set of points within the tolerance.
+Reads the solids that a STEP file holds, together as one solid set. A file with an instance that
+names a part it does not hold may be refused, or read as the parts it holds. `text` is the contents
+of a STEP file, in AP203, AP214 or AP242. A file written by `write_step` reads back as the same
+solid, which means the same set of points within the tolerance.
 
 **Example.** The text is the file `write_step` returned for the box.
 
@@ -1770,11 +1789,11 @@ Moves the solid by `p ↦ M·p + t`, where the rows of `matrix` are `[M | t]`.
 
 `M` must be a similarity: an orthogonal matrix (a rotation or a mirror) times a nonzero scale `c`.
 `M` counts as one when `‖MᵀM − c²I‖ ≤ 1e-8·c²`; the kernel may use `M` as given or the nearest
-similarity. A matrix further off is refused. The result's volume is `|c|³` times the solid's volume,
-and its area is `c²` times the solid's area. A mirror keeps the result a valid solid, with its faces
-still facing outward. A part is joined to its own mirror image by a `transform` and a
-[`union`](#booleans). Where the part has a face on the mirror plane, the part and its image meet
-face to face.
+similarity. A matrix further off is no similarity: a kernel may refuse it, or map the solid by it as
+`affine` does. The result's volume is `|c|³` times the solid's volume, and its area is `c²` times
+the solid's area. A mirror keeps the result a valid solid, with its faces still facing outward. A
+part is joined to its own mirror image by a `transform` and a [`union`](#booleans). Where the part
+has a face on the mirror plane, the part and its image meet face to face.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 

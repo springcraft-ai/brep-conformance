@@ -299,8 +299,9 @@ as its row in the table above says:
 
 - **B18, refusals.** The kernel is given an input that [api.md](api.md#refusals) rules out, and it
   passes only when it refuses the input. The fault is in the shape itself (such as a profile that
-  crosses itself), in one number (such as a radius of zero), or in a point that names no edge or
-  face.
+  crosses itself), in one number (such as a radius below zero), or in a point that names no edge or
+  face. Every such input lies clear of its limit: an input within `10·ε` of a limit is scored as
+  [api.md](api.md#refusals) says, and either answer passes.
 - **B19, Betti numbers.** The suite asks for the Betti numbers where the case knows them. It knows
   them from a primitive's kind, a drilled plate's holes, a solid inside a box, two solids apart, the
   union of two solids that touch (one piece), and a bore flush to a face (a tunnel).
