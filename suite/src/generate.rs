@@ -404,6 +404,12 @@ pub enum Limits {
     /// that edge rounded at the least and at the greatest radius the ball has within the largest
     /// radius of that height.
     Growing { block: Vec3, from: f64, to: f64 },
+    /// As `Between`, for limits no boolean of primitives makes, such as a ball's round along a
+    /// curved edge: every acceptable result holds all of `inner` and nothing outside `outer`.
+    Swept {
+        inner: Box<crate::swept::Truth>,
+        outer: Box<crate::swept::Truth>,
+    },
 }
 
 impl Limits {
@@ -414,6 +420,15 @@ impl Limits {
                 if crate::oracle::contains(inner, p) {
                     Some(true)
                 } else if !crate::oracle::contains(outer, p) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Limits::Swept { inner, outer } => {
+                if inner.contains(p) {
+                    Some(true)
+                } else if !outer.contains(p) {
                     Some(false)
                 } else {
                     None
