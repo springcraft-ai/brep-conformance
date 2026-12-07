@@ -1023,10 +1023,13 @@ onto its offset surface: a plane is moved, and a cylinder's radius is changed. T
 named face are extended or trimmed to meet it. A negative distance pulls the face in.
 
 Where a moved face comes to lie on another face's plane, the two faces merge into one face, and a
-face between them that shrinks to nothing is removed. A step pushed level becomes one top, and a
-slot's wall pushed across to the other wall closes the slot. A fillet that the move takes past its
-radius drops out, and the faces beside it meet in the sharp edge again, as in `shell`. `faces` must
-name one face or more, `distance` must not be zero, and no face may pass beyond the face it meets.
+face between them that shrinks to nothing is removed. Any other face the move leaves with no area is
+removed too: a ball cut flat, its spherical face pulled in until it no longer reaches the flat,
+loses the flat. A step pushed level becomes one top, and a slot's wall pushed across to the other
+wall closes the slot. A fillet that the move takes past its radius drops out, and the faces beside
+it meet in the sharp edge again, as in `shell`. `faces` must name one face or more, `distance` must
+not be zero, and no face may pass beyond the face it meets. A face the move leaves with no area is
+removed, and is not one passed.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin. The point names its top
 face.
