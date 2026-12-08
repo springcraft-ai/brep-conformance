@@ -1308,4 +1308,71 @@ mod tests {
         let got = outside_change(false, s, TAU * rad);
         assert!((got - (cone - lost)).abs() < 1e-12, "{got}");
     }
+
+    /// Each sloped rim's base, face by face and apart from the profile's own measures: the
+    /// block's bottom, sides, ends and slope in closed form; the outline as a polygon of 4096 and
+    /// 8192 steps, extrapolated (Richardson), for the slope it pierces (`√(17/16)` times the
+    /// shoelace area), the boss's top or the hole's floor, the wall's trapezoids up to 16 or down
+    /// to the floor, and the base's volume by the polygon's area and first moment (`∫∫ x dA`
+    /// by `∮ x² dy / 2`). The case's volume and area, less the round's measures, are these.
+    #[test]
+    fn sloped_rims_bases_meet_their_faces() {
+        let r = 1.0;
+        let q = lift(1.0);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut seed = 0;
+        while seen.len() < 6 {
+            seed += 1;
+            let mut twin = Rng::new(seed);
+            let boss = twin.next_u64().is_multiple_of(2);
+            let kind = twin.next_u64() % 3;
+            if !seen.insert((kind, boss)) {
+                continue;
+            }
+            let (_, _, exact) = sloped_rim(&mut Rng::new(seed));
+            let (pieces, lp, bends, spans) = sloped_outline(kind);
+            let (lo, hi) = Profile { loops: vec![lp] }.bounds();
+            let (bx, by) = (lo[0].abs().max(hi[0]) + 6.0, lo[1].abs().max(hi[1]) + 6.0);
+            // The polygon's area, its `∫∫ x dA` and its walls' areas, at n steps a piece.
+            let poly = |n: usize| {
+                let (mut a, mut mx, mut up, mut down) = (0.0, 0.0, 0.0, 0.0);
+                for (at, t0, t1, _) in &pieces {
+                    for i in 0..n {
+                        let (p, ..) = at(t0 + (t1 - t0) * i as f64 / n as f64);
+                        let (w, ..) = at(t0 + (t1 - t0) * (i + 1) as f64 / n as f64);
+                        a += (p[0] * w[1] - w[0] * p[1]) / 2.0;
+                        // ∮ x² dy / 2 along the chord, exact for a straight piece.
+                        mx += (p[0] * p[0] + p[0] * w[0] + w[0] * w[0]) / 6.0 * (w[1] - p[1]);
+                        let ds = (w[0] - p[0]).hypot(w[1] - p[1]);
+                        let h = (slope(p[0]) + slope(w[0])) / 2.0;
+                        up += (16.0 - h) * ds;
+                        down += h * ds;
+                    }
+                }
+                [a, mx, up, down]
+            };
+            let (p1, p2) = (poly(4096), poly(8192));
+            let [a, mx, up, down] = [0, 1, 2, 3].map(|k| (4.0 * p2[k] - p1[k]) / 3.0);
+            let block = 4.0 * bx * by + 2.0 * 15.0 * bx + 2.0 * by * 15.0 + q * 4.0 * bx * by;
+            let block_v = 4.0 * bx * by * 7.5;
+            let under = 7.5 * a - mx / 4.0;
+            let (base_a, base_v) = if boss {
+                (block - q * a + up + a, block_v + 16.0 * a - under)
+            } else {
+                (block - q * a + down - a, block_v - under)
+            };
+            let (fill, plan, strip, round) = sloped_measures(&pieces, &bends, &spans, r, boss);
+            let area = exact.result_area.unwrap() + q * plan + strip - round;
+            let volume = exact.result_volume.unwrap() - if boss { fill } else { -fill };
+            let key = format!("{kind} {boss}");
+            assert!(
+                (area - base_a).abs() < 1e-12 * base_a,
+                "{key}: {area} {base_a}"
+            );
+            assert!(
+                (volume - base_v).abs() < 1e-12 * base_v,
+                "{key}: {volume} {base_v}"
+            );
+        }
+    }
 }

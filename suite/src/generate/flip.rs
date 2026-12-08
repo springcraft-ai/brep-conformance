@@ -40,9 +40,10 @@ fn saddle_normal(x: f64, y: f64) -> Vec3 {
 /// The round's radius.
 const R: f64 = 1.0;
 
-/// How far from the flush point the truth's spines start: there the round is thinner than
-/// `R·β²/8` with `β ≈ K·0.01`, some 10⁻⁸ of `ε`.
-const FLUSH: f64 = 0.01;
+/// How far from the flush point the truth's spines start: there the faces turn from flush by
+/// `β ≈ K·0.001`, and the round lies within `R·β²/8 = 5·10⁻¹¹` of the edge, under a thousandth
+/// of `ε`.
+const FLUSH: f64 = 0.001;
 
 fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
@@ -272,7 +273,7 @@ fn sweep(s: f64) -> crate::swept::Sweep {
 /// normal, on the concave half outside, `r` over both; each centre solved station by station
 /// ([`lean`]). At y = 0 the tops meet flush, the round narrows to nothing and carries on as the
 /// other kind. At each end the round runs on past the edge and is cut by the end face. The round
-/// is known point for point (the truth: one sweep a side, from 1/100 off the flush point, where
+/// is known point for point (the truth: one sweep a side, from 1/1000 off the flush point, where
 /// it is far thinner than `ε`, and the end faces cutting it), its volume and area by the suite's
 /// quadrature along the centre's path ([`side`]).
 pub(super) fn convexity_flips_along_an_edge(rng: &mut Rng) -> Drawn {

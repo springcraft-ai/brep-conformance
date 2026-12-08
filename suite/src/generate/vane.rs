@@ -578,14 +578,14 @@ mod tests {
                 let (sn, co) = (l * kk.pacos()).psin_cos();
                 add(c, scale(add(scale(d1, co), scale(e2, sn)), r))
             };
-            arcs += crate::swept::mesh_area(&ball, ends[k], ends[k + 1], 400, 16);
+            arcs += crate::swept::mesh_area(&ball, ends[k], ends[k + 1], 800, 32);
             let up = |t: f64, l: f64| {
                 let p = ball(t, 0.0);
                 [p[0], p[1], p[2] + l * (TOP - p[2])]
             };
             wall += crate::swept::mesh_area(&up, ends[k], ends[k + 1], 400, 1);
         }
-        assert!(rel(arcs, got.blend) < 1e-7, "{arcs} {}", got.blend);
+        assert!(rel(arcs, got.blend) < 1e-8, "{arcs} {}", got.blend);
         assert!(
             rel(wall, got.wall_above) < 1e-9,
             "{wall} {}",
