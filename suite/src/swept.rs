@@ -290,30 +290,53 @@ pub fn round_area(r: f64, f: impl Fn(f64) -> (Vec3, Vec3, Vec3, Vec3), a: f64, b
 /// field's divergence is 1, the flux through every face of a region adds up to its volume (the
 /// divergence theorem); through an upright face it is nothing.
 pub fn round_flux_z(r: f64, s: Vec3, s1: Vec3, s2: Vec3, d1: Vec3, d2: Vec3) -> f64 {
+    let (e2, th) = arc_frame(d1, d2);
+    round_flux_z_over(r, s, s1, s2, d1, e2, [0.0, th])
+}
+
+/// The unit direction `e2` square to `d1` toward `d2`, and the angle from `d1` to `d2`, taken by
+/// its sine and cosine so that it keeps its precision where the two nearly agree.
+pub fn arc_frame(d1: Vec3, d2: Vec3) -> (Vec3, f64) {
     use crate::portable::Portable;
-    let k = dot(d1, d2).clamp(-1.0, 1.0);
-    let th = k.pacos();
+    let k = dot(d1, d2);
     let off = sub(d2, scale(d1, k));
-    let e2 = scale(off, 1.0 / norm(off));
-    let (sn, co) = th.psin_cos();
-    // ∫ cosⁱθ sinʲθ dθ over [0, Θ].
-    let i = |a: usize, b: usize| match (a, b) {
-        (1, 0) => sn,
-        (0, 1) => 1.0 - co,
-        (2, 0) => th / 2.0 + sn * co / 2.0,
-        (0, 2) => th / 2.0 - sn * co / 2.0,
-        (1, 1) => sn * sn / 2.0,
-        (3, 0) => sn - sn * sn * sn / 3.0,
-        (0, 3) => 2.0 / 3.0 - co + co * co * co / 3.0,
-        (2, 1) => (1.0 - co * co * co) / 3.0,
-        (1, 2) => sn * sn * sn / 3.0,
-        _ => unreachable!(),
+    let l = norm(off);
+    (scale(off, 1.0 / l), l.patan2(k))
+}
+
+/// [`round_flux_z`] over the part of the arc from `θ₀` to `θ₁`, `θ` from `d1` toward the unit
+/// `e2` square to it.
+pub fn round_flux_z_over(
+    r: f64,
+    s: Vec3,
+    s1: Vec3,
+    s2: Vec3,
+    d1: Vec3,
+    e2: Vec3,
+    [t0, t1]: [f64; 2],
+) -> f64 {
+    use crate::portable::Portable;
+    // Antiderivatives of cosⁱθ sinʲθ.
+    let anti = |a: usize, b: usize, t: f64| {
+        let (sn, co) = t.psin_cos();
+        match (a, b) {
+            (1, 0) => sn,
+            (0, 1) => -co,
+            (2, 0) => t / 2.0 + sn * co / 2.0,
+            (0, 2) => t / 2.0 - sn * co / 2.0,
+            (1, 1) => sn * sn / 2.0,
+            (3, 0) => sn - sn * sn * sn / 3.0,
+            (0, 3) => -co + co * co * co / 3.0,
+            (2, 1) => -co * co * co / 3.0,
+            (1, 2) => sn * sn * sn / 3.0,
+            _ => unreachable!(),
+        }
     };
+    let i = |a: usize, b: usize| anti(a, b, t1) - anti(a, b, t0);
     // n_z = α cos θ + β sin θ and n·S″ = a cos θ + b sin θ.
     let (al, be) = (d1[2], e2[2]);
     let (a, b) = (dot(d1, s2), dot(e2, s2));
     let l = norm(s1);
-    // n_z: (α, β); n_z²: (α², 2αβ, β²) on (c², cs, s²).
     let nz = al * i(1, 0) + be * i(0, 1);
     let nz2 = al * al * i(2, 0) + 2.0 * al * be * i(1, 1) + be * be * i(0, 2);
     let nz_ns = al * a * i(2, 0) + (al * b + be * a) * i(1, 1) + be * b * i(0, 2);
@@ -322,6 +345,16 @@ pub fn round_flux_z(r: f64, s: Vec3, s1: Vec3, s2: Vec3, d1: Vec3, d2: Vec3) -> 
         + (2.0 * al * be * b + be * be * a) * i(1, 2)
         + be * be * b * i(0, 3);
     r * (s[2] * l * nz + r * l * nz2 - r / l * s[2] * nz_ns - r * r / l * nz2_ns)
+}
+
+/// The area element of [`round_area`] over the part of the arc from `θ₀` to `θ₁`, per unit `t`:
+/// `r ∫ (|S′| − r n·S″/|S′|) dθ`.
+pub fn round_area_over(r: f64, s1: Vec3, s2: Vec3, d1: Vec3, e2: Vec3, [t0, t1]: [f64; 2]) -> f64 {
+    use crate::portable::Portable;
+    let l = norm(s1);
+    let (s0, c0) = t0.psin_cos();
+    let (sa, ca) = t1.psin_cos();
+    r * (l * (t1 - t0) - r / l * (dot(d1, s2) * (sa - s0) + dot(e2, s2) * (c0 - ca)))
 }
 
 /// The area of the surface `x(t, λ)` over `[a, b] × [0, 1]` by a mesh of `n × m` quads, each two
