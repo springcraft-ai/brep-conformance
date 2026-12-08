@@ -6833,6 +6833,27 @@ mod tests {
     }
 
     #[test]
+    fn a_file_whose_void_lies_outside_its_shell_is_refused_or_found_invalid() {
+        // Its shells bound no solid: a reading as the box, valid, with the box's measures fails.
+        let c = cases(1)
+            .into_iter()
+            .find(|c| c.family == "fixture-void-outside")
+            .unwrap();
+        let run = |refuses: bool, issues: &[&str]| {
+            let mut k = Reads {
+                volume: 6000.0,
+                area: 2200.0,
+                refuses,
+                issues: issues.iter().map(|s| s.to_string()).collect(),
+            };
+            run_case(&mut k, &c, None)["outcome"].clone()
+        };
+        assert_eq!(run(true, &[]), "pass");
+        assert_eq!(run(false, &["a void outside its shell"]), "pass");
+        assert_eq!(run(false, &[]), "fail");
+    }
+
+    #[test]
     fn a_fixture_is_read_and_judged_by_its_own_closed_forms_or_refused() {
         use crate::generate::{Fixture, ReadAs};
         let mut c = cases(1)

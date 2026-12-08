@@ -575,13 +575,15 @@ pub(super) fn box_zero_length_edge(_r: &mut Rng) -> Drawn {
     )
 }
 
-/// A box whose void, a box of the same size, lies 30 clear of it: refused, read and found invalid,
-/// or read as what the file says, the box less a void it does not meet, the box itself.
+/// A box whose void, a box of the same size, lies 30 clear of it: its shells bound no solid, so
+/// the file must be refused, or read as a solid the kernel's checker finds invalid. A reading as
+/// the box alone, the void dropped, is a wrong answer. The measures are the outer shell's, and are
+/// not judged.
 pub(super) fn void_outside(_r: &mut Rng) -> Drawn {
     read(
         "void-outside-its-shell.stp",
         fixture_text!("void-outside-its-shell.stp"),
-        ReadAs::HeldOrRefused,
+        ReadAs::Flagged,
         axis_box([0.0; 3], [10.0, 20.0, 30.0]).into(),
         6000.0,
         2200.0,
