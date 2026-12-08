@@ -699,14 +699,14 @@ result as the sharp corner filleted.
 
 Where a fillet reaches a vertex, the edges that meet there set the corner:
 
-| At the vertex                                                        | The corner                                                                                                             |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| One named edge                                                       | The fillet runs on and is cut by the face at its end, that face's surface continued                                    |
-| Two named edges of one convexity, the third edge sharp, of the other | The ball rolls round the sharp edge, touching it: the corner is part of a horn torus about that edge                   |
-| Two named edges of one convexity, the third edge sharp, of the same  | Each fillet runs to its edge's end, and the two are trimmed against each other; the sharp edge carries on between them |
-| Every edge named, all convex                                         | What the balls inside `s` leave                                                                                        |
-| Every edge named, all concave                                        | What the balls outside `s` leave                                                                                       |
-| Named edges of both convexities, one edge the odd one out            | The odd edge's fillet is made first; the other edges, now one smooth chain across it, then roll over it                |
+| At the vertex                                                        | The corner                                                                                                                                           |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One named edge                                                       | The fillet runs on and is cut by the face at its end, that face's surface continued                                                                  |
+| Two named edges of one convexity, the third edge sharp, of the other | The ball rolls round the sharp edge, touching it, and the corner is what it leaves there: part of a horn torus where the face it rolls on is a plane |
+| Two named edges of one convexity, the third edge sharp, of the same  | Each fillet runs to its edge's end, and the two are trimmed against each other; the sharp edge carries on between them                               |
+| Every edge named, all convex                                         | What the balls inside `s` leave                                                                                                                      |
+| Every edge named, all concave                                        | What the balls outside `s` leave                                                                                                                     |
+| Named edges of both convexities, one edge the odd one out            | The odd edge's fillet is made first; the other edges, now one smooth chain across it, then roll over it                                              |
 
 Each row holds with the solid and the space round it exchanged, so a fillet of the concave edges of
 `B − C` gives the same surface as the convex fillet of `C`. Filleting every edge of a convex solid,
@@ -738,12 +738,12 @@ part of a sphere. Outside that ball the fillet is as specified. The corner joins
 faces it meets with no crease.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets, where
-it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away from those creases, where
-the boundary of the result is not the boundary of `s`, the boundary of the result has a tangent
-plane, and shares that tangent plane with each face it meets. A fillet changes nothing farther from
-the named edges than the ball's contacts with their faces. Where a motion leaves `s` and the named
-edges as they were round a blend, the motion also leaves the result as it was there, within a
-thousandth of the radius.
+it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away
+from those creases, where the boundary of the result is not the boundary of `s`, the boundary of the
+result has a tangent plane, and shares that tangent plane with each face it meets. A fillet changes
+nothing farther from the named edges than the ball's contacts with their faces. Where a motion
+leaves `s` and the named edges as they were round a blend, the motion also leaves the result as it
+was there, within a thousandth of the radius.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin. The point names its
 vertical edge at the origin.
@@ -762,9 +762,12 @@ fillets of unequal radii meet at shared corners. `radii` must give one radius fo
 each radius must be as `fillet` requires. Away from those corners, each edge is as `fillet` makes it
 at that edge's radius. The corner itself is open within limits. The result lies, point for point,
 between the solid filleted at the largest of the corner's radii and the solid filleted at the
-smallest: the result holds every point of the first solid and no point outside the second. The
-surface of the result is closed and has no crease: the corner joins every fillet and face it meets
-with their tangent planes. The pieces, tunnels and voids of the result are those of `s`.
+smallest: the result holds every point of the first solid and no point outside the second. At a
+corner of concave edges the solid and the space around it change places: the result holds every
+point of the solid filleted at the smallest radius and no point outside the solid filleted at the
+largest. The surface of the result is closed and has no crease: the corner joins every fillet and
+face it meets with their tangent planes. The pieces, tunnels and voids of the result are those of
+`s`.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 

@@ -56,12 +56,14 @@ run only count their cases.
 **A check** that compares an error with a bound is judged at four tolerances: 1e-7, 1e-6, 1e-5 and
 1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. A normal's
 bound is an angle of 10 rad per mm of the tolerance: 1e-6 rad at 1e-7 mm, 1e-5 at 1e-6, 1e-4 at 1e-5
-and 1e-2 at 1e-3. A point of the exact boundary holds at a tier when the kernel places it on the
-boundary, or places the points that tolerance to either side of it, across the boundary, in and out
-as the exact solid holds them. Its tier is the tightest of the four tolerances at which it holds.
-Some checks do not depend on a tolerance, such as a result's validity, its Betti numbers, a point
-placed on the wrong side, a normal where there is a crease or none where there is not, or a refusal
-that was due. Such a check holds at every tier or at none.
+and 1e-2 at 1e-3. A principal curvature's bound is 10 per mm of the tolerance, relative to the
+larger of the curvature and the reciprocal of the solid's size. A point of the exact boundary holds
+at a tier when the kernel places it on the boundary, or places the points that tolerance to either
+side of it, across the boundary, in and out as the exact solid holds them. Its tier is the tightest
+of the four tolerances at which it holds. Some checks do not depend on a tolerance, such as a
+result's validity, its Betti numbers, a point placed on the wrong side, a normal where there is a
+crease or none where there is not, or a refusal that was due. Such a check holds at every tier or at
+none.
 
 **A case** takes the loosest of its checks' tiers. One check that holds only at 1e-3 mm makes the
 case 1e-3, however many of its other checks hold at 1e-7. A case fails if any of its checks holds at
@@ -366,8 +368,10 @@ as its row in the table above says:
   hole's wall straight out from the axis, and the answer must be that point.
 - **B41, points on the boundary** (`boundary-points`). The cases call [`classify`](api.md#classify)
   on a turned primitive, at points of its faces, edges and rims, and at points a hundredth of a
-  millimetre to either side of a face. The points of the first kind are `"on"`. The points to either
-  side are `"in"` and `"out"`.
+  millimetre to either side of a face. The points to either side must be `"in"` and `"out"`. A point
+  of the boundary holds at a tier when it is `"on"`, or when the points that tolerance to either
+  side of it are `"in"` and `"out"` as the exact solid holds them. Those points lie along the face's
+  outward normal or, at a crease, along the sum of the normals of the faces that meet there.
 - **B42, displays** (`displays`). The cases call [`display`](api.md#display) on a box, a cylinder, a
   ball, a cone, a drilled box, a box whose four upright edges are rounded, or a box drawn as a
   prism with one side in two faces, within 0.01 mm. The faces, once joined, must close, with every
