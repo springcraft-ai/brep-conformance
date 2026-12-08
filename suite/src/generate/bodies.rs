@@ -689,6 +689,24 @@ fn spandrel(from: [f64; 2], t: [f64; 2], n: [f64; 2], len: f64, r: f64) -> Shape
     Shape::bool(Op::Difference, corner, ball)
 }
 
+/// The area after the valley's foot is rounded `r`: the floor's prism, 6 deep, and the wall's,
+/// 5 deep, less the floor's profile twice where they meet at y = 0; then, along the flat and the
+/// ramp, 18 long, the round's quarter turn `πr/2` for the two strips `r` wide it takes; through the
+/// 30° turn about the round's axis, by Pappus, the round's quarter circle, its centre `ρ ∓ r` from
+/// the axis, `(π/6)·r((ρ ∓ r)π/2 ± r)`, for the floor's strip `(π/6)ρr` and the wall's annular
+/// sector `(π/12)(2ρr ∓ r²)`; and the spandrel `r²(1 − π/4)` added to each end face.
+fn valley_area(floor: &Primitive, wall: &Primitive, rho: f64, r: f64, ridge: bool) -> f64 {
+    let k = Valley { rho, ridge }.sign();
+    let shared = floor.volume() / 6.0;
+    let base = floor.area() + wall.area() - 2.0 * shared;
+    let turn = PI / 6.0;
+    let straight = (10.0 + RAMP) * r * (FRAC_PI_2 - 2.0);
+    let round = turn * r * ((rho - k * r) * FRAC_PI_2 + k * r);
+    let taken = turn * rho * r + turn / 2.0 * (2.0 * rho * r - k * r * r);
+    let ends = 2.0 * r * r * (1.0 - FRAC_PI_4);
+    base + straight + round - taken + ends
+}
+
 /// The foot of a wall on a floor that runs flat, through a valley round of radius `rho` (or a
 /// ridge) turning 30°, and up (or down) a ramp, rounded `r`: one tangent chain. The wall is square
 /// to the floor everywhere and the ends are square to the foot, so the fill is the square
@@ -792,6 +810,7 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
         .fold(base.clone(), |s, p| Shape::bool(Op::Union, s, p));
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(valley_area(&floor, &wall, rho, rad, ridge)),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![[r.range(-9.0, -1.0), 0.0, 0.0]],
@@ -806,8 +825,195 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// `s` as it is within the box `bx`: the primitives that miss it dropped, `None` where nothing
+    /// of it is left there.
+    fn pruned(s: &Shape, bx: crate::oracle::Bounds) -> Option<Shape> {
+        match s {
+            Shape::Prim(_) => {
+                crate::oracle::overlap(crate::oracle::bounds(s)?, bx).map(|_| s.clone())
+            }
+            Shape::Bool(op, a, b) => match (op, pruned(a, bx), pruned(b, bx)) {
+                (Op::Union, Some(a), Some(b)) => Some(Shape::bool(Op::Union, a, b)),
+                (Op::Union, a, b) => a.or(b),
+                (Op::Difference, Some(a), Some(b)) => Some(Shape::bool(Op::Difference, a, b)),
+                (Op::Difference, a, None) => a,
+                (Op::Difference, None, _) => None,
+                (Op::Intersection, Some(a), Some(b)) => Some(Shape::bool(Op::Intersection, a, b)),
+                (Op::Intersection, ..) => None,
+            },
+        }
+    }
+
+    /// How much more boundary `want` has than `base`, where `want` is `base` with pieces joined to
+    /// it or cut from it one after another, by the Cauchy–Crofton formula (L. A. Santaló,
+    /// *Integral Geometry and Geometric Probability*, 1976, ch. 14): over all lines, `∫ n dℓ` is
+    /// `2π` times the area of a surface that `n` of them cross, counting directions over the
+    /// whole sphere. Each piece changes the boundary only inside its own box, grown by `margin`:
+    /// a box's frame and size where the piece is a box less something, else its world box. The
+    /// change is the difference in the crossings of lines through that box, each solid's found as
+    /// its membership changes along the line in steps of `step`. The box is cut into cells near
+    /// cubes, each counting only the crossings within it, so that few of the lines miss it; each
+    /// cell takes `n` lines by a shifted Halton sequence (J. H. Halton, *Numerische Mathematik*
+    /// 2, 1960), a direction and a point of the square across it that covers the cell's ball.
+    pub(crate) fn crofton_change(
+        base: &Shape,
+        want: &Shape,
+        n: u64,
+        step: f64,
+        margin: f64,
+    ) -> f64 {
+        let mut layers = Vec::new();
+        let mut s = want;
+        while s != base {
+            let Shape::Bool(_, prev, piece) = s else {
+                panic!("not the base with pieces joined or cut")
+            };
+            layers.push((&**prev, s, &**piece));
+            s = prev;
+        }
+        const SHIFT: [f64; 4] = [
+            0.414_213_562_373_095,
+            0.732_050_807_568_877,
+            0.236_067_977_499_79,
+            0.645_751_311_064_59,
+        ];
+        let h = |i: u64, k: usize| {
+            (crate::oracle::radical_inverse(i, [2, 3, 5, 7][k]) + SHIFT[k]).fract()
+        };
+        let cross = |a: Vec3, b: Vec3| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let dot = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let contains = crate::oracle::contains;
+        let mut change = 0.0;
+        let mut first = 0;
+        for (prev, next, piece) in layers {
+            let (frame, lo, size) = match piece {
+                Shape::Bool(Op::Difference, a, _)
+                    if matches!(&**a, Shape::Prim(Primitive::Box { .. })) =>
+                {
+                    let Shape::Prim(Primitive::Box { frame, size }) = &**a else {
+                        unreachable!()
+                    };
+                    (*frame, [0.0; 3], *size)
+                }
+                _ => {
+                    let (lo, hi) = crate::oracle::bounds(piece).unwrap();
+                    (Frame::at([0.0; 3]), lo, [0, 1, 2].map(|k| hi[k] - lo[k]))
+                }
+            };
+            let axes = [frame.x, frame.y, frame.z];
+            let size = size.map(|x| x + 2.0 * margin);
+            let lo = lo.map(|x| x - margin);
+            let side = size.iter().copied().fold(f64::INFINITY, f64::min);
+            let cuts = size.map(|x| (x / side).round().max(1.0) as usize);
+            let cell = [0, 1, 2].map(|k| size[k] / cuts[k] as f64);
+            let ball = cell.iter().map(|x| x * x).sum::<f64>().sqrt() / 2.0;
+            for ci in 0..cuts[0] * cuts[1] * cuts[2] {
+                let at = [
+                    ci % cuts[0],
+                    ci / cuts[0] % cuts[1],
+                    ci / (cuts[0] * cuts[1]),
+                ];
+                // The cell's centre in the box's frame, and lines through it in the same frame.
+                let mid = [0, 1, 2].map(|k| lo[k] + (at[k] as f64 + 0.5) * cell[k]);
+                let to_world = |l: Vec3| {
+                    [0, 1, 2]
+                        .map(|k| frame.origin[k] + (0..3).map(|a| l[a] * axes[a][k]).sum::<f64>())
+                };
+                // Only the primitives that reach the cell's world box decide membership in it.
+                let corners = (0..8).map(|c| {
+                    to_world([0, 1, 2].map(|k| mid[k] + (f64::from(c >> k & 1) - 0.5) * cell[k]))
+                });
+                let (mut wlo, mut whi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                for q in corners {
+                    for k in 0..3 {
+                        wlo[k] = wlo[k].min(q[k] - 1e-6);
+                        whi[k] = whi[k].max(q[k] + 1e-6);
+                    }
+                }
+                let empty = Shape::from(Primitive::Box {
+                    frame: Frame::at([1e9; 3]),
+                    size: [1.0; 3],
+                });
+                let (prev, next) = (
+                    pruned(prev, (wlo, whi)).unwrap_or_else(|| empty.clone()),
+                    pruned(next, (wlo, whi)).unwrap_or(empty),
+                );
+                let (prev, next) = (&prev, &next);
+                let mut sum = 0i64;
+                for i in 1..=n {
+                    // Each cell its own run of the sequence, so their errors do not add up.
+                    let i = i + (ci as u64 + first) * n;
+                    let z = 2.0 * h(i, 0) - 1.0;
+                    let (sn, cs) = (TAU * h(i, 1)).sin_cos();
+                    let w = (1.0 - z * z).sqrt();
+                    let u = [w * cs, w * sn, z];
+                    let other = if u[0].abs() < 0.9 {
+                        [1.0, 0.0, 0.0]
+                    } else {
+                        [0.0, 1.0, 0.0]
+                    };
+                    let e1 = cross(u, other);
+                    let e1 = e1.map(|x| x / dot(e1, e1).sqrt());
+                    let e2 = cross(u, e1);
+                    let (a, b) = ((2.0 * h(i, 2) - 1.0) * ball, (2.0 * h(i, 3) - 1.0) * ball);
+                    let p = [0, 1, 2].map(|k| mid[k] + a * e1[k] + b * e2[k]);
+                    // The line's run through the cell.
+                    let (mut t0, mut t1) = (-2.0 * ball, 2.0 * ball);
+                    for k in 0..3 {
+                        let (c0, c1) = (mid[k] - cell[k] / 2.0, mid[k] + cell[k] / 2.0);
+                        if u[k] == 0.0 {
+                            if p[k] < c0 || p[k] > c1 {
+                                t1 = t0;
+                            }
+                            continue;
+                        }
+                        let (ta, tb) = ((c0 - p[k]) / u[k], (c1 - p[k]) / u[k]);
+                        t0 = t0.max(ta.min(tb));
+                        t1 = t1.min(ta.max(tb));
+                    }
+                    if t1 <= t0 {
+                        continue;
+                    }
+                    let o = to_world([0, 1, 2].map(|k| p[k] + t0 * u[k]));
+                    let d = to_world(u);
+                    let d = [0, 1, 2].map(|k| d[k] - frame.origin[k]);
+                    // Only the number of crossings counts, so each is found to a step: a pair
+                    // closer than that, as where the line clips an edge, is missed. That loss
+                    // falls with the step, so the count in half steps, twice over, less that in
+                    // whole ones (Richardson) takes it out.
+                    let steps = 2 * ((t1 - t0) / step).ceil().max(1.0) as usize;
+                    let at = |j: usize| {
+                        let t = (t1 - t0) * j as f64 / steps as f64;
+                        let q = [0, 1, 2].map(|k| o[k] + t * d[k]);
+                        (contains(next, q), contains(prev, q))
+                    };
+                    let (mut half, mut whole) = (at(0), at(0));
+                    for j in 1..=steps {
+                        let is = at(j);
+                        sum += 2 * (i64::from(is.0 != half.0) - i64::from(is.1 != half.1));
+                        half = is;
+                        if j % 2 == 0 {
+                            sum -= i64::from(is.0 != whole.0) - i64::from(is.1 != whole.1);
+                            whole = is;
+                        }
+                    }
+                }
+                // Directions over the sphere, 4π, times the square, (2·ball)², over 2π.
+                change += 8.0 * ball * ball * sum as f64 / n as f64;
+            }
+            first += (cuts[0] * cuts[1] * cuts[2]) as u64;
+        }
+        change
+    }
 
     /// Steiner's formula against the union of balls it describes, by a jittered sample, and the
     /// half disc and lens outlines against their closed-form areas.
@@ -921,6 +1127,84 @@ mod tests {
         }
     }
 
+    /// The half cylinder's area against the prism it is: its profile, the half disc with each
+    /// chamfered corner cut by the chord between the contacts, twice, and the profile's perimeter
+    /// along the length; its volume, the profile's area along the length, as drawn.
+    #[test]
+    fn a_half_cylinders_chamfer_meets_its_prisms_area() {
+        let mut rng = Rng::new(1);
+        for _ in 0..12 {
+            let (base, f, _, exact) = half_cylinder_chamfers(&mut rng);
+            let Primitive::Extrude {
+                profile, height, ..
+            } = &base
+            else {
+                unreachable!()
+            };
+            let Seg::Arc { radius: big, .. } = profile.loops[0][1] else {
+                unreachable!()
+            };
+            let (d1, d2) = (f.size, f.radii.first().copied().unwrap_or(f.size));
+            let both = f.act == Act::Chamfer && f.points.len() == 2;
+            let ([bx, by], ..) = corner_cut(big, d1, d2);
+            let tb = by.patan2(bx);
+            let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+            let left = if both { -(big - d1) } else { -big };
+            let mut lp = vec![
+                line([left, 0.0], [big - d1, 0.0]),
+                line([big - d1, 0.0], [bx, by]),
+            ];
+            if both {
+                lp.push(Seg::Arc {
+                    center: [0.0, 0.0],
+                    radius: big,
+                    start: tb,
+                    sweep: PI - 2.0 * tb,
+                });
+                lp.push(line([-bx, by], [left, 0.0]));
+            } else {
+                lp.push(Seg::Arc {
+                    center: [0.0, 0.0],
+                    radius: big,
+                    start: tb,
+                    sweep: PI - tb,
+                });
+            }
+            let cut = prism(lp, 0.0, *height);
+            let (v, a) = (exact.result_volume.unwrap(), exact.result_area.unwrap());
+            assert!((cut.volume() - v).abs() < 1e-12 * v, "{} {v}", cut.volume());
+            assert!((cut.area() - a).abs() < 1e-12 * a, "{} {a}", cut.area());
+        }
+    }
+
+    /// The bored ball's area against its faces' closed forms: the ball's zone `2πRΔz` from the
+    /// lower rim to the chamfer's contact, the bore `2π·2` along its height to the chamfer, and the
+    /// chamfer's frustum `π(r₁ + r₂)` along its slant.
+    #[test]
+    fn a_bored_balls_chamfer_meets_its_faces_areas() {
+        let mut rng = Rng::new(4);
+        for _ in 0..6 {
+            let (_, f, want, exact) = bored_ball_chamfer(&mut rng);
+            let (on_bore, on_ball) = (f.size, f.radii[0]);
+            let (big, bore) = (5.0f64, 2.0f64);
+            let top = 21f64.sqrt();
+            // The contact on the ball: `on_ball` straight from the rim (2, √21), on the circle.
+            let Shape::Prim(Primitive::Revolve { profile, .. }) = want else {
+                unreachable!()
+            };
+            let Seg::Line { a: p, .. } = profile.loops[0][1] else {
+                unreachable!()
+            };
+            assert!(((p[0] - bore).hypot(p[1] - top) - on_ball).abs() < 1e-12);
+            let zone = TAU * big * (p[1] + top);
+            let side = TAU * bore * (2.0 * top - on_bore);
+            let cone = PI * (p[0] + bore) * (p[0] - bore).hypot(p[1] - (top - on_bore));
+            let got = exact.result_area.unwrap();
+            let want = zone + side + cone;
+            assert!((got - want).abs() < 1e-12 * want, "{got} {want}");
+        }
+    }
+
     /// The bored ball's contact on the ball is 1 (or 2) straight from the rim.
     #[test]
     fn a_bored_balls_chamfer_cuts_one_rim() {
@@ -982,6 +1266,40 @@ mod tests {
             assert!(
                 (got - fill).abs() < 0.03 * fill + 2.0 * cell,
                 "{got} {fill} {r}"
+            );
+        }
+    }
+
+    /// The valley's area against its pieces' own: the base by its prisms' profiles, the wall's
+    /// `2W + 5P_w` and the floor's side `6P_f` (its face at y = 0 meeting the wall's), and the
+    /// round's change by the Cauchy–Crofton formula over lines through each piece, to within its
+    /// sampling, about a percent. A valley and a ridge.
+    #[test]
+    fn a_valleys_foot_meets_its_area() {
+        let mut rng = Rng::new(8);
+        let mut seen = [false; 2];
+        while seen != [true; 2] {
+            let (base, want, exact) = foot_through_a_valley_round(&mut rng);
+            let Shape::Bool(_, floor, wall) = &base else {
+                unreachable!()
+            };
+            let profile = |s: &Shape| match s {
+                Shape::Prim(Primitive::Extrude { profile, .. }) => profile.clone(),
+                _ => unreachable!(),
+            };
+            let (f, w) = (profile(floor), profile(wall));
+            let ridge = f.loops[0]
+                .iter()
+                .any(|s| matches!(s, Seg::Arc { center, .. } if center[1] < 0.0));
+            if std::mem::replace(&mut seen[usize::from(ridge)], true) {
+                continue;
+            }
+            let base_a = 2.0 * w.area() + 5.0 * w.perimeter() + 6.0 * f.perimeter();
+            let change = exact.result_area.unwrap() - base_a;
+            let got = crofton_change(&base, &want, 12_000, 0.02, 0.05);
+            assert!(
+                (got - change).abs() < 0.03 * change.abs(),
+                "{ridge} {got} {change}"
             );
         }
     }
