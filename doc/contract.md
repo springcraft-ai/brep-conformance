@@ -56,12 +56,14 @@ run only count their cases.
 **A check** that compares an error with a bound is judged at four tolerances: 1e-7, 1e-6, 1e-5 and
 1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. A normal's
 bound is an angle of 10 rad per mm of the tolerance: 1e-6 rad at 1e-7 mm, 1e-5 at 1e-6, 1e-4 at 1e-5
-and 1e-2 at 1e-3. A point of the exact boundary holds at a tier when the kernel places it on the
-boundary, or places the points that tolerance to either side of it, across the boundary, in and out
-as the exact solid holds them. Its tier is the tightest of the four tolerances at which it holds.
-Some checks do not depend on a tolerance, such as a result's validity, its Betti numbers, a point
-placed on the wrong side, a normal where there is a crease or none where there is not, or a refusal
-that was due. Such a check holds at every tier or at none.
+and 1e-2 at 1e-3. A principal curvature's bound is 10 per mm of the tolerance, relative to the
+larger of the curvature and the reciprocal of the solid's size. A point of the exact boundary holds
+at a tier when the kernel places it on the boundary, or places the points that tolerance to either
+side of it, across the boundary, in and out as the exact solid holds them. Its tier is the tightest
+of the four tolerances at which it holds. Some checks do not depend on a tolerance, such as a
+result's validity, its Betti numbers, a point placed on the wrong side, a normal where there is a
+crease or none where there is not, or a refusal that was due. Such a check holds at every tier or at
+none.
 
 **A case** takes the loosest of its checks' tiers. One check that holds only at 1e-3 mm makes the
 case 1e-3, however many of its other checks hold at 1e-7. A case fails if any of its checks holds at
@@ -329,8 +331,9 @@ as its row in the table above says:
   built: by the case's closed forms, where the definition says what it gives there, and otherwise by
   B1 alone. Within `10·ε` of the limit, and not on it, a build is judged against what the definition
   gives for the input as sent or at the limit, and passes if it meets either: the two differ by no
-  more than the margin. Each check that compares the result with the expected shape (B14, B15,
-  B31, B41, and B43's sample points) is held to one of the two, and its detail says which.
+  more than the margin. Each check that compares the result with the expected shape (B14, B15, B31,
+  B41, and B43's sample points) is held to the one it meets at the tighter tier, the shape as sent
+  where they tie, and its detail says which.
 - **B19, Betti numbers.** The suite asks for the Betti numbers where the case knows them. It knows
   them from a primitive's kind, a drilled plate's holes, a solid inside a box, two solids apart, the
   union of two solids that touch (one piece), and a bore flush to a face (a tunnel). Where a solid
@@ -388,12 +391,14 @@ as its row in the table above says:
   hole's wall straight out from the axis, and the answer must be that point.
 - **B41, points on the boundary** (`boundary-points`). The cases call [`classify`](api.md#classify)
   on a turned primitive, at points of its faces, edges and rims, and at points a hundredth of a
-  millimetre to either side of a face. The points of the first kind are `"on"`. The points to either
-  side are `"in"` and `"out"`. Every feature case whose result's membership the suite holds exactly
-  (boxes, cylinders, balls, rings and cones, and prisms and revolutions of lines and arcs, combined)
-  asks it too, of up to 64 points of the result's exact boundary: each found by halving, 60 times,
-  the segment between two consecutive sample points that lie on either side of it. Each must be
-  `"on"`.
+  millimetre to either side of a face. The points to either side must be `"in"` and `"out"`. Every
+  feature case whose result's membership the suite holds exactly (boxes, cylinders, balls, rings and
+  cones, and prisms and revolutions of lines and arcs, combined) asks it too, of up to 64 points of
+  the result's exact boundary: each found by halving, 60 times, the segment between two consecutive
+  sample points that lie on either side of it. A point of the boundary holds at a tier when it is
+  `"on"`, or when the points that tolerance to either side of it are `"in"` and `"out"` as the exact
+  solid holds them. Those points lie along the face's outward normal or, at a crease, along the sum
+  of the normals of the faces that meet there; for a feature's result, along the halving segment.
 - **B42, displays** (`displays`). The cases call [`display`](api.md#display) on a box, a cylinder, a
   ball, a cone, a drilled box, a box whose four upright edges are rounded, or a box drawn as a
   prism with one side in two faces, within 0.01 mm. The faces, once joined, must close, with every
