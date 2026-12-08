@@ -2987,6 +2987,28 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
             step_words(std::slice::from_ref(st)).join("+")
         );
         let t = Instant::now();
+        if c.refuse && i + 1 == steps.len() {
+            // B18: the last act, which the solid so far does not allow, must be refused.
+            let r = attempt(|| apply_step(k, &s, st).map(|_| ()));
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            let (outcome, detail) = match &r {
+                Ok(()) => (
+                    Outcome::Fail,
+                    "accepted an act the input does not allow".to_string(),
+                ),
+                // A kernel that says it cannot do this has not judged the input.
+                Err(Ran::Refused(e)) if e.kind != Kind::Unsupported => {
+                    (Outcome::Pass, format!("refused, {e}"))
+                }
+                Err(e) => (e.outcome(), e.message()),
+            };
+            ops.push(
+                json!({"op": name, "outcome": if r.is_ok() { "done" } else { "refused" },
+                            "ms": ms}),
+            );
+            let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
+            return finish(c, outcome, ops, checks);
+        }
         let r = attempt(|| match (i, st, &c.a) {
             // The base itself joined to its mirror image: the image may be a stand-in.
             (0, crate::generate::Step::MirrorJoin(m), Shape::Prim(p)) => {
@@ -6014,6 +6036,23 @@ mod tests {
             clear.exact.chain.as_ref().unwrap(),
         );
         assert_eq!(v["outcome"], "refused", "{v}");
+    }
+
+    #[test]
+    fn a_chain_whose_last_fillet_must_be_refused_passes_refused_and_fails_built() {
+        let all = cases(1);
+        let c = all
+            .iter()
+            .find(|c| c.family == "fillet-hole-rims-in-a-ball-past-their-limit")
+            .unwrap();
+        assert!(c.refuse);
+        let steps = c.exact.chain.as_ref().unwrap();
+        let v = run_chain(&mut RefusesBlends, c, steps);
+        assert_eq!(v["outcome"], "pass", "{v}");
+        assert_eq!(v["checks"][0]["clause"], "B18", "{v}");
+        // The test kernel builds every fillet.
+        let v = run_chain(&mut Declines(Kind::Unsupported), c, steps);
+        assert_eq!(v["outcome"], "fail", "{v}");
     }
 
     #[test]

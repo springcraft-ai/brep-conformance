@@ -251,6 +251,36 @@ pub fn tube_volume(f: impl Fn(f64) -> (Vec3, Vec3, f64, Vec3), a: f64, b: f64) -
     )
 }
 
+/// The area a ball of radius `r` sweeps between its two contacts along a spine `S(t)`, `t` over
+/// [a, b]: `f(t)` gives `S′(t)`, `S″(t)` and the unit directions `d1`, `d2` from the centre to the
+/// contacts, both square to `S′`. The sweep is a canal surface `S + r·n`, `n` square to `S′`, whose
+/// element is `r(|S′| − r n·S″/|S′|)` per unit angle and unit `t`, since differentiating
+/// `n·S′ = 0` gives `n′·S′ = −n·S″` (M. P. do Carmo, *Differential Geometry of Curves and
+/// Surfaces*, 1976, §2-8 on area). Across the arc from `d1` through `θ` toward `d2` the angle
+/// integral of `n` is `sin θ d1 + (1 − cos θ) e2`.
+pub fn round_area(r: f64, f: impl Fn(f64) -> (Vec3, Vec3, Vec3, Vec3), a: f64, b: f64) -> f64 {
+    use crate::portable::Portable;
+    integrate(
+        |t| {
+            let (s1, s2, d1, d2) = f(t);
+            let k = dot(d1, d2).clamp(-1.0, 1.0);
+            let theta = k.pacos();
+            let speed = norm(s1);
+            let off = [d2[0] - k * d1[0], d2[1] - k * d1[1], d2[2] - k * d1[2]];
+            let len = norm(off);
+            if len == 0.0 {
+                return r * theta * speed;
+            }
+            let e2 = off.map(|x| x / len);
+            let (s, c) = theta.psin_cos();
+            let n = [0, 1, 2].map(|i| s * d1[i] + (1.0 - c) * e2[i]);
+            r * (theta * speed - r * dot(n, s2) / speed)
+        },
+        a,
+        b,
+    )
+}
+
 /// The area of the surface `X(u, v)` over [u0, u1] × [v0, v1], from its partial derivatives:
 /// `f(u, v)` gives `(∂X/∂u, ∂X/∂v)`.
 pub fn surface_area(f: impl Fn(f64, f64) -> (Vec3, Vec3), u: [f64; 2], v: [f64; 2]) -> f64 {
@@ -397,6 +427,15 @@ fn coords(d: Vec3, x: Vec3, y: Vec3) -> (f64, f64) {
     ((dx * yy - dy * xy) / det, (dy * xx - dx * xy) / det)
 }
 
+/// Whether `(a, b)`, in the coordinates of a section's two sides, lies in the lens between the
+/// chord from `(1, 0)` to `(0, 1)` and the conic arc between them with its corner at `apex` and
+/// weight `w`: see [`Section::Conic`].
+fn in_lens(a: f64, b: f64, apex: [f64; 2], w: f64) -> bool {
+    let l1 = (1.0 - a - b) / (1.0 - apex[0] - apex[1]);
+    let (l0, l2) = (a - l1 * apex[0], b - l1 * apex[1]);
+    l0 >= 0.0 && l2 >= 0.0 && l1 >= 0.0 && l1 * l1 <= 4.0 * w * w * l0 * l2
+}
+
 /// What a blend takes off or fills in, in each plane square to its spine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
@@ -411,6 +450,18 @@ pub enum Section {
     /// the contacts' distance. The base's own faces bound it, so where they bulge past the
     /// triangle the slivers between them and the chord are taken (or filled) too.
     Chord { reach: f64 },
+    /// A conic blend's: as [`Section::Chord`], less the lens between the chord and the conic arc
+    /// from one contact to the other whose corner, where its end tangents cross, lies at `apex`
+    /// in the sides' coordinates (`apex[0]` of the first side and `apex[1]` of the second, on the
+    /// edge's side of the chord), its weight `weight`. In barycentric coordinates `λ` on the
+    /// first contact, the corner and the second contact, the arc is `λ₁² = 4w²λ₀λ₂` (the
+    /// implicit form of the rational quadratic: L. Piegl and W. Tiller, *The NURBS Book*, 2nd
+    /// ed., Springer, 1997, §7.2), and the lens holds `λ₁² ≤ 4w²λ₀λ₂` with every `λ` at least 0.
+    Conic {
+        apex: [f64; 2],
+        weight: f64,
+        reach: f64,
+    },
 }
 
 /// One blend along one spine: the region it sweeps, taken off the base where `fill` is false (a
@@ -444,6 +495,14 @@ impl Sweep {
                         let (a, b) = coords(d, x, y);
                         a + b <= 1.0 && norm(d) <= reach
                     }
+                    Section::Conic {
+                        apex,
+                        weight,
+                        reach,
+                    } => {
+                        let (a, b) = coords(d, x, y);
+                        a + b <= 1.0 && norm(d) <= reach && !in_lens(a, b, apex, weight)
+                    }
                 }
             })
     }
@@ -451,7 +510,9 @@ impl Sweep {
     /// The farthest the region reaches from its spine.
     fn reach(&self) -> f64 {
         match self.section {
-            Section::Round { reach, .. } | Section::Chord { reach } => reach,
+            Section::Round { reach, .. }
+            | Section::Chord { reach }
+            | Section::Conic { reach, .. } => reach,
             Section::Ruled => self
                 .spine
                 .sides
@@ -776,6 +837,52 @@ mod tests {
                 && (0.0..=4.0).contains(&p[1])
                 && (0.0..=3.0).contains(&p[2]);
             let cut = (4.0 - p[1]) + (3.0 - p[2]) < d;
+            assert_eq!(truth.contains(p), in_box && !cut, "{p:?}");
+        }
+    }
+
+    /// A box's top edge blended by the conic whose corner is the edge and whose weight is
+    /// `cos 45°`: the quarter circle of radius `d` tangent to both faces, so the cut is what a
+    /// round of `d` takes off.
+    #[test]
+    fn a_conic_at_a_square_edge_with_the_circles_weight_cuts_the_round() {
+        let (len, d) = (8.0, 1.5);
+        let spine = Spine::sample(
+            |t| {
+                (
+                    [t, 4.0, 3.0],
+                    [1.0, 0.0, 0.0],
+                    [[0.0, -d, 0.0], [0.0, 0.0, -d]],
+                )
+            },
+            0.0,
+            len,
+            8,
+            false,
+        );
+        let truth = Truth {
+            base: Shape::Prim(Primitive::Box {
+                frame: Frame::at([0.0; 3]),
+                size: [len, 4.0, 3.0],
+            }),
+            sweeps: vec![Sweep {
+                spine,
+                section: Section::Conic {
+                    apex: [0.0, 0.0],
+                    weight: (PI / 4.0).pcos(),
+                    reach: d * 1.5,
+                },
+                fill: false,
+            }],
+            cut: vec![],
+            join: vec![],
+        };
+        for p in oracle::samples(truth.bounds().unwrap(), 4000) {
+            let in_box = (0.0..=len).contains(&p[0])
+                && (0.0..=4.0).contains(&p[1])
+                && (0.0..=3.0).contains(&p[2]);
+            let (u, v) = (p[1] - (4.0 - d), p[2] - (3.0 - d));
+            let cut = u > 0.0 && v > 0.0 && u.hypot(v) > d;
             assert_eq!(truth.contains(p), in_box && !cut, "{p:?}");
         }
     }

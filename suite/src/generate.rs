@@ -11,6 +11,7 @@ use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 mod asked;
 mod bends;
 mod blends;
+mod bodies;
 mod chains;
 mod conics;
 mod curved;
@@ -19,6 +20,7 @@ mod drawing;
 mod edits;
 mod faces;
 mod files;
+mod flip;
 mod hair;
 mod hard;
 mod limits;
@@ -26,8 +28,12 @@ mod pairs;
 mod parts;
 mod paths;
 mod plane;
+mod posts;
+mod ride;
+mod rims;
 mod robust;
 mod rolling;
+mod slant;
 mod tight;
 
 pub use paths::{DIRS, test_path};
@@ -907,6 +913,12 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         count: 4,
         draw: bends::sweep_past_bend,
     },
+    Family {
+        name: "fillet-hole-rims-in-a-ball-past-their-limit",
+        version: 1,
+        count: 8,
+        draw: posts::hole_rims_past_their_limit,
+    },
 ];
 
 /// How many transform cases there are: half rigid motions, a quarter scaled, a quarter mirrored.
@@ -1115,6 +1127,18 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
         draw: tight::plate_past_half_thickness,
     },
     FeatureFamily {
+        name: "chamfer-elliptic-rim-past-the-curvature",
+        version: 1,
+        count: 3,
+        draw: rims::elliptic_chamfer_past_the_curvature,
+    },
+    FeatureFamily {
+        name: "fillet-every-edge-past-the-widest",
+        version: 1,
+        count: 3,
+        draw: bodies::every_edge_past_the_widest,
+    },
+    FeatureFamily {
         name: "invalid-acts",
         version: 4,
         count: 18,
@@ -1230,6 +1254,48 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 3,
         count: 16,
         draw: tight::plate_all_edges_at_half_thickness,
+    },
+    FeatureFamily {
+        name: "blend-elliptic-prism-rim",
+        version: 2,
+        count: 12,
+        draw: rims::elliptic_prism_rim,
+    },
+    FeatureFamily {
+        name: "blend-spline-prism-rim",
+        version: 1,
+        count: 8,
+        draw: rims::spline_prism_rim,
+    },
+    FeatureFamily {
+        name: "chamfer-two-elliptic-drum",
+        version: 1,
+        count: 10,
+        draw: rims::elliptic_drum_chamfer_two,
+    },
+    FeatureFamily {
+        name: "fillet-every-edge-of-a-curved-solid",
+        version: 1,
+        count: 12,
+        draw: bodies::every_edge_of_a_curved_solid,
+    },
+    FeatureFamily {
+        name: "chamfer-half-cylinder-straight-distances",
+        version: 1,
+        count: 8,
+        draw: bodies::half_cylinder_chamfers,
+    },
+    FeatureFamily {
+        name: "chamfer-bored-ball-upper-rim",
+        version: 1,
+        count: 4,
+        draw: bodies::bored_ball_chamfer,
+    },
+    FeatureFamily {
+        name: "fillet-groove-mouth",
+        version: 1,
+        count: 6,
+        draw: bodies::groove_mouth,
     },
     FeatureFamily {
         name: "rounded-boxes",
@@ -1628,6 +1694,12 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: rolling::turned_rim,
     },
     FeatureFamily {
+        name: "blend-spheroid-cap-rim",
+        version: 1,
+        count: 12,
+        draw: rolling::spheroid_cap_rim,
+    },
+    FeatureFamily {
         name: "fillet-edge-named-twice",
         version: 1,
         count: 3,
@@ -1902,6 +1974,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 30,
         draw: |r| pair(sphere_halfspace(r)),
+    },
+    Family {
+        name: "post-on-a-ball",
+        version: 1,
+        count: 16,
+        draw: |r| pair(posts::post_on_a_ball(r)),
     },
     Family {
         name: "torus-halfspace",
@@ -2408,10 +2486,112 @@ pub const FAMILIES: &[Family] = &[
         draw: curved::pipe_tee_junction,
     },
     Family {
-        name: "fillet-rides-a-hole-rim",
+        name: "chamfer-pipe-tee-junction",
         version: 1,
         count: 6,
+        draw: curved::pipe_tee_chamfers,
+    },
+    Family {
+        name: "fillet-rides-a-hole-rim",
+        version: 2,
+        count: 6,
         draw: curved::rides_a_hole_rim,
+    },
+    Family {
+        name: "fillet-tangent-run-on-into-other-convexity",
+        version: 2,
+        count: 4,
+        draw: ride::tangent_run_on,
+    },
+    Family {
+        name: "fillet-rim-round-ending-at-a-cusp",
+        version: 1,
+        count: 4,
+        draw: ride::rim_round_ending_at_a_cusp,
+    },
+    Family {
+        name: "fillet-foot-through-a-valley-round",
+        version: 2,
+        count: 8,
+        draw: bodies::foot_through_a_valley_round,
+    },
+    Family {
+        name: "fillet-convexity-flips-along-an-edge",
+        version: 1,
+        count: 4,
+        draw: flip::convexity_flips_along_an_edge,
+    },
+    Family {
+        name: "fillet-post-foot-on-a-ball",
+        version: 2,
+        count: 12,
+        draw: posts::post_foot_round,
+    },
+    Family {
+        name: "chamfer-post-foot-on-a-ball",
+        version: 2,
+        count: 8,
+        draw: posts::post_foot_chamfer,
+    },
+    Family {
+        name: "fillet-post-feet-on-a-ball",
+        version: 1,
+        count: 12,
+        draw: posts::post_feet_round,
+    },
+    Family {
+        name: "blend-post-foot-on-a-ball-by-kind",
+        version: 1,
+        count: 12,
+        draw: posts::post_foot_kinds,
+    },
+    Family {
+        name: "blend-vane-on-a-crown",
+        version: 1,
+        count: 4,
+        draw: posts::vane_on_a_crown,
+    },
+    Family {
+        name: "blend-square-hole-rim-in-a-ball",
+        version: 1,
+        count: 12,
+        draw: posts::hole_rim,
+    },
+    Family {
+        name: "fillet-sloped-rim",
+        version: 1,
+        count: 12,
+        draw: rims::sloped_rim,
+    },
+    Family {
+        name: "fillet-rides-a-hole-rim-in-a-turned-wall",
+        version: 2,
+        count: 4,
+        draw: ride::rides_a_hole_rim_turned,
+    },
+    Family {
+        name: "blend-elliptic-foot-and-hole",
+        version: 2,
+        count: 8,
+        draw: rims::elliptic_foot_and_hole,
+    },
+    Family {
+        name: "fillet-leaning-cylinder-foot",
+        version: 2,
+        count: 6,
+        draw: slant::leaning_cylinder_foot,
+    },
+    Family {
+        name: "fillet-slant-cut-cylinder-rim",
+        version: 2,
+        count: 4,
+        draw: slant::slant_cut_cylinder_rim,
+    },
+    Family {
+        name: "fillet-rides-a-leaning-hole-rim",
+        version: 2,
+        count: 4,
+        draw: ride::rides_a_leaning_hole_rim,
     },
     Family {
         name: "fillet-edge-turning-convex-to-concave",
@@ -2428,8 +2608,14 @@ pub const FAMILIES: &[Family] = &[
     Family {
         name: "fillet-analytic-pairs-off-axis",
         version: 1,
-        count: 4,
+        count: 6,
         draw: pairs::analytic_pairs_off_axis,
+    },
+    Family {
+        name: "fillet-analytic-pairs-ring-ring",
+        version: 1,
+        count: 3,
+        draw: pairs::analytic_pairs_ring_ring,
     },
     Family {
         name: "chain-after-union-l",
@@ -3219,6 +3405,7 @@ pub fn cases(seed: u64) -> Vec<Case> {
             let held = [
                 exact.assembly.as_ref().map(|x| format!("{x:?}")),
                 exact.loft.as_ref().map(|x| format!("{x:?}")),
+                exact.chain.as_ref().map(|x| format!("{x:?}")),
             ];
             for h in held.into_iter().flatten() {
                 key = format!("{key}|{:016x}", fnv(&rounded_floats(&h)));
@@ -8913,13 +9100,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "adc57ee2381fa613" {
+        if got != "50680559339c53b6" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "adc57ee2381fa613");
+        assert_eq!(got, "50680559339c53b6");
     }
 
     #[test]
