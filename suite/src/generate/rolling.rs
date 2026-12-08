@@ -1780,6 +1780,19 @@ fn corner_term(r: f64) -> f64 {
     r.ppowi(3) * (5.0 / 3.0 - FRAC_PI_2)
 }
 
+/// What a round of radius `r` along `len` of right-angled edges adds to the area, with `crossed`
+/// corners where two rounds meet in a mitre and `swung` where the ball swings a quarter turn round
+/// a sharp upright. Each face loses a strip `r` wide and the round gains `(π/2)·r` a unit of edge;
+/// at a crossing the strips share an `r` square and each quarter cylinder ends at the mitre,
+/// `r²(π/2 − 1)` short; at a swing the face loses a quarter disc and the horn torus about the
+/// upright gains `(π/2)·r²(π/2 − 1)`. In all,
+/// `−(2 − π/2)·r·len + (3 − π)·r²·crossed + (π/4)(π − 3)·r²·swung`.
+fn sharp_round_area_change(r: f64, len: f64, crossed: f64, swung: f64) -> f64 {
+    -(2.0 - FRAC_PI_2) * r * len
+        + (3.0 - PI) * r * r * crossed
+        + FRAC_PI_4 * (PI - 3.0) * r * r * swung
+}
+
 /// A block with a square pocket, its upright corners rounded ρ in a first call (ρ = 0 leaves them
 /// sharp), then its top rim rounded `r`. The rim's ball rolls round each concave corner, about a
 /// torus of major radius `ρ + r`, a horn torus at ρ = 0 where it swings round the sharp edge:
@@ -1818,6 +1831,15 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
     let (q, _) = spandrel(rad);
     let removed = (4.0 * a - (8.0 - TAU) * rho) * q + PI * corner_term(rad);
     let volume = w * w * h - (a * a - (4.0 - PI) * rho * rho) * depth - removed;
+    // The pocket's rim, `4a − (8 − 2π)ρ` round, loses a strip `r` wide from the top, the ring
+    // between the rim and its outward offset by `r`, and a strip `r` high from the wall; it gains a
+    // quarter cylinder `(π/2)·r` a unit of straight run and, round the four corners, the side of
+    // the torus of major radius `ρ + r` facing its axis, `2π·r·((ρ + r)π/2 − r)`.
+    let rim_len = 4.0 * a - (8.0 - TAU) * rho;
+    let before = 2.0 * w * w + 4.0 * w * h + rim_len * depth;
+    let area = before - 2.0 * rim_len * rad - PI * rad * rad
+        + FRAC_PI_2 * rad * (4.0 * a - 8.0 * rho)
+        + TAU * rad * ((rho + rad) * FRAC_PI_2 - rad);
     let z = h - depth * r.range(0.3, 0.7);
     let mut steps = Vec::new();
     if rho > 0.0 {
@@ -1835,6 +1857,7 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
     steps.push(Step::Act(blend(Act::Fillet, rims, rad, vec![])));
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(steps),
         variant: Some("fillets/pocket-rim-over-corner-rounds"),
         ..Default::default()
@@ -1995,13 +2018,15 @@ fn mids(pts: &[[f64; 2]], z: f64) -> Vec<Vec3> {
 /// the ball swinging round the boss's convex upright and each run cut flush at its far end. With
 /// `L` the edges' length and `S = r²(1 − π/4)`, removed `= S·L − n_crossed·r³(5/3 − π/2) +
 /// n_swung·(π/4)·r³(5/3 − π/2)`, and a foot adds what a rim removes. A sharp corner ends a
-/// tangent chain, so the call names every edge of the loop or run, by its middle.
+/// tangent chain, so the call names every edge of the loop or run, by its middle. The area is
+/// the solid's less what [`sharp_round_area_change`] says, and a foot's two flush ends add a
+/// spandrel `S` each.
 pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
     let rad = r.range(1.0, 2.0);
     let (q, _) = spandrel(rad);
     let c = corner_term(rad);
     let variant = Some("fillets/sharp-chain-mixed-corners");
-    let (base, want, volume, point): (Shape, Shape, f64, Vec<Vec3>) = match r.next_u64() % 4 {
+    let (base, want, volume, area, point): (Shape, Shape, f64, f64, _) = match r.next_u64() % 4 {
         0 => {
             let size = [r.range(8.0, 14.0), r.range(8.0, 14.0), r.range(5.0, 8.0)];
             let pts = rect([0.0, 0.0], [size[0], size[1]]);
@@ -2019,7 +2044,9 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
             );
             let len = 2.0 * (size[0] + size[1]);
             let v = size[0] * size[1] * size[2] - q * len + 4.0 * c;
-            (b.into(), want, v, mids(&pts, size[2]))
+            let s = 2.0 * (size[0] * size[1] + (size[0] + size[1]) * size[2])
+                + sharp_round_area_change(rad, len, 4.0, 0.0);
+            (b.into(), want, v, s, mids(&pts, size[2]))
         }
         1 => {
             let (w, t, h) = (r.range(14.0, 20.0), r.range(5.0, 8.0), r.range(5.0, 8.0));
@@ -2037,7 +2064,10 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 band.pieces(&plane::sharp(&pts), true),
             );
             let v = (w * w - (w - t) * (w - t)) * h - q * 4.0 * w + 5.0 * c - FRAC_PI_4 * c;
-            (b.into(), want, v, mids(&pts, h))
+            let s = 2.0 * (w * w - (w - t) * (w - t))
+                + 4.0 * w * h
+                + sharp_round_area_change(rad, 4.0 * w, 5.0, 1.0);
+            (b.into(), want, v, s, mids(&pts, h))
         }
         2 => {
             let (w, a, h, depth) = (40.0, r.range(10.0, 14.0), 12.0, r.range(5.0, 7.0));
@@ -2060,7 +2090,11 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 band.pieces(&plane::sharp(&rect(lo, hi)), true),
             );
             let v = w * w * h - a * a * depth - q * 4.0 * a - PI * c;
-            (b, want, v, mids(&rect(lo, hi), h))
+            let s = 2.0 * w * w
+                + 4.0 * w * h
+                + 4.0 * a * depth
+                + sharp_round_area_change(rad, 4.0 * a, 0.0, 4.0);
+            (b, want, v, s, mids(&rect(lo, hi), h))
         }
         _ => {
             let (w, s, h, tall) = (20.0, r.range(8.0, 12.0), 10.0, r.range(3.0, 5.0));
@@ -2090,12 +2124,18 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
             };
             let want = Shape::bool(Op::Union, b.clone(), band.pieces(&chain, false));
             let v = w * w * h + s * s * tall + q * 2.0 * s + FRAC_PI_4 * c;
+            let area = 2.0 * w * w
+                + 4.0 * w * h
+                + 4.0 * s * tall
+                + sharp_round_area_change(rad, 2.0 * s, 0.0, 1.0)
+                + 2.0 * q;
             let pts = vec![[w / 2.0, lo[1], h], [hi[0], w / 2.0, h]];
-            (b, want, v, pts)
+            (b, want, v, area, pts)
         }
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(Act::Fillet, point, rad, vec![]))]),
         variant,
         ..Default::default()
@@ -2504,6 +2544,242 @@ mod tests {
             }
         }
         assert!(checked > 20000, "{checked}");
+    }
+
+    /// The length of a run of segments.
+    fn length(lp: &[Seg]) -> f64 {
+        lp.iter().map(Seg::length).sum()
+    }
+
+    /// A loop of lines and arcs, each line moved `d` to its left and each arc's radius changed to
+    /// match: the loop's level line at distance `d` to its left, where its runs meet tangent.
+    fn moved_left(lp: &[Seg], d: f64) -> Vec<Seg> {
+        lp.iter()
+            .map(|s| match *s {
+                Seg::Line { a, b } => {
+                    let l = (b[0] - a[0]).phypot(b[1] - a[1]);
+                    let n = [-(b[1] - a[1]) / l * d, (b[0] - a[0]) / l * d];
+                    Seg::Line {
+                        a: [a[0] + n[0], a[1] + n[1]],
+                        b: [b[0] + n[0], b[1] + n[1]],
+                    }
+                }
+                Seg::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => Seg::Arc {
+                    center,
+                    radius: radius - d * sweep.signum(),
+                    start,
+                    sweep,
+                },
+                _ => unreachable!("a loop of lines and arcs"),
+            })
+            .collect()
+    }
+
+    /// A round of radius `r` over a band of plan whose level line at distance `d` from the edge
+    /// is `level(d)` long: the band's plan area `∫ level`, and the round's area as a graph over it.
+    /// The round rises `√(r² − (r − d)²)` across the band, so its element is
+    /// `r/√(d(2r − d))·level(d)`; with `d = r(1 − cos θ)` that is `r·level` over a quarter turn.
+    fn band_under_a_round(r: f64, level: impl Fn(f64) -> f64) -> (f64, f64) {
+        let plan = crate::swept::integrate(&level, 0.0, r);
+        let graph = crate::swept::integrate(|t| r * level(r * (1.0 - t.pcos())), 0.0, FRAC_PI_2);
+        (plan, graph)
+    }
+
+    /// A pocket's rim round has the area of its faces taken another way: the top and the round
+    /// together as a graph over the plan outside the pocket, integrated across the band by the
+    /// length of the pocket's outward offsets, and the wall only below the round.
+    #[test]
+    fn a_pocket_rim_rounds_area_is_its_top_as_a_graph() {
+        let mut rng = Rng::new(17);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            let (base, _, e) = pocket_rim_over_corner_rounds(&mut rng);
+            let Some(steps) = &e.chain else {
+                unreachable!()
+            };
+            let Some(Step::Act(rim)) = steps.last() else {
+                unreachable!()
+            };
+            let rad = rim.size;
+            let rho = match steps.first() {
+                Some(Step::Act(f)) if steps.len() == 2 => f.size,
+                _ => 0.0,
+            };
+            let Shape::Bool(Op::Difference, _, cut) = &base else {
+                unreachable!()
+            };
+            let Shape::Prim(Primitive::Box { frame, .. }) = &**cut else {
+                unreachable!()
+            };
+            let depth = 10.0 - frame.origin[2];
+            let lo = rim.points[0][1];
+            let square = rect([lo, lo], [20.0 - lo, 20.0 - lo]);
+            let pocket = rounded(&square, &[rho; 4]);
+            let (inside, round) = (one_loop(pocket.clone()).area(), length(&pocket));
+            let (plan, graph) = band_under_a_round(rad, |d| {
+                length(&rounded(&inset(&square, -d), &[rho + d; 4]))
+            });
+            let want =
+                400.0 + 800.0 + inside + round * (depth - rad) + (400.0 - inside) - plan + graph;
+            let got = e.result_area.unwrap();
+            assert!(
+                (got - want).abs() < 1e-10 * want,
+                "{got} {want} {rho} {rad}"
+            );
+            seen.insert(rho > 0.0);
+        }
+        assert_eq!(seen.len(), 2);
+    }
+
+    /// Sharp chains' areas taken another way: the top and the round as a graph over the plan,
+    /// integrated across the band by the length of the outline's offsets, which cross at a
+    /// convex corner and swing round a concave one; the walls only below the round, and a foot's
+    /// flush end faces as the spandrel's integral.
+    #[test]
+    fn sharp_chains_areas_are_their_tops_as_graphs() {
+        let mut rng = Rng::new(19);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            let (base, _, e) = sharp_chain_mixed_corners(&mut rng);
+            let Some([Step::Act(f)]) = e.chain.as_deref() else {
+                unreachable!()
+            };
+            let r = f.size;
+            let got = e.result_area.unwrap();
+            let (kind, want) = match &base {
+                Shape::Prim(Primitive::Box { size, .. }) => {
+                    let pts = rect([0.0, 0.0], [size[0], size[1]]);
+                    let outline = plane::sharp(&pts);
+                    let (a, l) = (one_loop(outline.clone()).area(), length(&outline));
+                    let (plan, graph) =
+                        band_under_a_round(r, |d| length(&rounded(&inset(&pts, d), &[0.0; 4])));
+                    ("box", a + l * (size[2] - r) + a - plan + graph)
+                }
+                Shape::Prim(Primitive::Extrude {
+                    profile, height, ..
+                }) => {
+                    let lp = &profile.loops[0];
+                    let (Seg::Line { b: p, .. }, Seg::Line { b: q, .. }) = (&lp[0], &lp[1]) else {
+                        unreachable!()
+                    };
+                    let (w, t) = (p[0], q[1]);
+                    let pts = [[0.0, 0.0], [w, 0.0], [w, t], [t, t], [t, w], [0.0, w]];
+                    let (a, l) = (profile.area(), profile.perimeter());
+                    let (plan, graph) = band_under_a_round(r, |d| {
+                        length(&rounded(&inset(&pts, d), &[0.0, 0.0, 0.0, d, 0.0, 0.0]))
+                    });
+                    ("l", a + l * (height - r) + a - plan + graph)
+                }
+                Shape::Bool(op, block, other) => {
+                    let (
+                        Shape::Prim(Primitive::Box { size: bs, .. }),
+                        Shape::Prim(Primitive::Box { frame, size }),
+                    ) = (&**block, &**other)
+                    else {
+                        unreachable!()
+                    };
+                    let (w, h) = (bs[0], bs[2]);
+                    let (lo, s) = (frame.origin[0], size[0]);
+                    let square = rect([lo, lo], [lo + s, lo + s]);
+                    if *op == Op::Difference {
+                        let depth = h - frame.origin[2];
+                        let (plan, graph) = band_under_a_round(r, |d| {
+                            length(&rounded(&inset(&square, -d), &[d; 4]))
+                        });
+                        let want =
+                            w * w + 4.0 * w * h + s * s + 4.0 * s * (depth - r) + (w * w - s * s)
+                                - plan
+                                + graph;
+                        ("pocket", want)
+                    } else {
+                        let hi = lo + s;
+                        let (plan, graph) = band_under_a_round(r, |d| {
+                            length(&[
+                                Seg::Line {
+                                    a: [lo, lo - d],
+                                    b: [hi, lo - d],
+                                },
+                                Seg::Arc {
+                                    center: [hi, lo],
+                                    radius: d,
+                                    start: -FRAC_PI_2,
+                                    sweep: FRAC_PI_2,
+                                },
+                                Seg::Line {
+                                    a: [hi + d, lo],
+                                    b: [hi + d, hi],
+                                },
+                            ])
+                        });
+                        // The spandrel `r − √(d(2r − d))` high across the band, with
+                        // `d = r(1 − cos θ)`.
+                        let end = crate::swept::integrate(
+                            |t| (r - r * t.psin()) * r * t.psin(),
+                            0.0,
+                            FRAC_PI_2,
+                        );
+                        let want = w * w
+                            + 4.0 * w * h
+                            + (w * w - s * s - plan)
+                            + graph
+                            + s * s
+                            + 4.0 * s * size[2]
+                            - 2.0 * s * r
+                            + 2.0 * end;
+                        ("foot", want)
+                    }
+                }
+                _ => unreachable!(),
+            };
+            assert!((got - want).abs() < 1e-10 * want, "{kind}: {got} {want}");
+            seen.insert(kind);
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
+    /// The rounded prisms' blended top loops have the area of their faces taken another way:
+    /// the top and the blend as a graph over the plan, integrated across the band by the length
+    /// of the outline's level lines, a round's by [`band_under_a_round`] and a chamfer's, at a
+    /// slope of one, `√2` times the band's plan.
+    #[test]
+    fn blended_top_loops_areas_are_their_tops_as_graphs() {
+        let mut rng = Rng::new(23);
+        let mut plates = 0;
+        for k in 0..48 {
+            let (base, f, _, e) = if k % 2 == 0 {
+                chamfered_top_loop(&mut rng)
+            } else {
+                corner_radius_equals_round(&mut rng)
+            };
+            let Primitive::Extrude {
+                profile, height: h, ..
+            } = &base
+            else {
+                unreachable!()
+            };
+            let size = f.size;
+            let edge = profile.loops.last().unwrap();
+            let level = |d: f64| length(&moved_left(edge, d));
+            let (plan, top) = if f.act == Act::Chamfer {
+                let plan = crate::swept::integrate(level, 0.0, size);
+                (plan, SQRT_2 * plan)
+            } else {
+                band_under_a_round(size, level)
+            };
+            let a = profile.area();
+            // The outer wall whole, the blended loop's wall to the blend.
+            let walls = profile.perimeter() * h - length(edge) * size;
+            let want = a + walls + a - plan + top;
+            let got = e.result_area.unwrap();
+            assert!((got - want).abs() < 1e-10 * want, "{k}: {got} {want}");
+            plates += usize::from(profile.loops.len() == 2);
+        }
+        assert!(plates > 0);
     }
 
     /// The spheroid cap's meridian as conics against the cap's closed-form volume
