@@ -825,195 +825,8 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    /// `s` as it is within the box `bx`: the primitives that miss it dropped, `None` where nothing
-    /// of it is left there.
-    fn pruned(s: &Shape, bx: crate::oracle::Bounds) -> Option<Shape> {
-        match s {
-            Shape::Prim(_) => {
-                crate::oracle::overlap(crate::oracle::bounds(s)?, bx).map(|_| s.clone())
-            }
-            Shape::Bool(op, a, b) => match (op, pruned(a, bx), pruned(b, bx)) {
-                (Op::Union, Some(a), Some(b)) => Some(Shape::bool(Op::Union, a, b)),
-                (Op::Union, a, b) => a.or(b),
-                (Op::Difference, Some(a), Some(b)) => Some(Shape::bool(Op::Difference, a, b)),
-                (Op::Difference, a, None) => a,
-                (Op::Difference, None, _) => None,
-                (Op::Intersection, Some(a), Some(b)) => Some(Shape::bool(Op::Intersection, a, b)),
-                (Op::Intersection, ..) => None,
-            },
-        }
-    }
-
-    /// How much more boundary `want` has than `base`, where `want` is `base` with pieces joined to
-    /// it or cut from it one after another, by the Cauchy–Crofton formula (L. A. Santaló,
-    /// *Integral Geometry and Geometric Probability*, 1976, ch. 14): over all lines, `∫ n dℓ` is
-    /// `2π` times the area of a surface that `n` of them cross, counting directions over the
-    /// whole sphere. Each piece changes the boundary only inside its own box, grown by `margin`:
-    /// a box's frame and size where the piece is a box less something, else its world box. The
-    /// change is the difference in the crossings of lines through that box, each solid's found as
-    /// its membership changes along the line in steps of `step`. The box is cut into cells near
-    /// cubes, each counting only the crossings within it, so that few of the lines miss it; each
-    /// cell takes `n` lines by a shifted Halton sequence (J. H. Halton, *Numerische Mathematik*
-    /// 2, 1960), a direction and a point of the square across it that covers the cell's ball.
-    pub(crate) fn crofton_change(
-        base: &Shape,
-        want: &Shape,
-        n: u64,
-        step: f64,
-        margin: f64,
-    ) -> f64 {
-        let mut layers = Vec::new();
-        let mut s = want;
-        while s != base {
-            let Shape::Bool(_, prev, piece) = s else {
-                panic!("not the base with pieces joined or cut")
-            };
-            layers.push((&**prev, s, &**piece));
-            s = prev;
-        }
-        const SHIFT: [f64; 4] = [
-            0.414_213_562_373_095,
-            0.732_050_807_568_877,
-            0.236_067_977_499_79,
-            0.645_751_311_064_59,
-        ];
-        let h = |i: u64, k: usize| {
-            (crate::oracle::radical_inverse(i, [2, 3, 5, 7][k]) + SHIFT[k]).fract()
-        };
-        let cross = |a: Vec3, b: Vec3| {
-            [
-                a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0],
-            ]
-        };
-        let dot = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let contains = crate::oracle::contains;
-        let mut change = 0.0;
-        let mut first = 0;
-        for (prev, next, piece) in layers {
-            let (frame, lo, size) = match piece {
-                Shape::Bool(Op::Difference, a, _)
-                    if matches!(&**a, Shape::Prim(Primitive::Box { .. })) =>
-                {
-                    let Shape::Prim(Primitive::Box { frame, size }) = &**a else {
-                        unreachable!()
-                    };
-                    (*frame, [0.0; 3], *size)
-                }
-                _ => {
-                    let (lo, hi) = crate::oracle::bounds(piece).unwrap();
-                    (Frame::at([0.0; 3]), lo, [0, 1, 2].map(|k| hi[k] - lo[k]))
-                }
-            };
-            let axes = [frame.x, frame.y, frame.z];
-            let size = size.map(|x| x + 2.0 * margin);
-            let lo = lo.map(|x| x - margin);
-            let side = size.iter().copied().fold(f64::INFINITY, f64::min);
-            let cuts = size.map(|x| (x / side).round().max(1.0) as usize);
-            let cell = [0, 1, 2].map(|k| size[k] / cuts[k] as f64);
-            let ball = cell.iter().map(|x| x * x).sum::<f64>().sqrt() / 2.0;
-            for ci in 0..cuts[0] * cuts[1] * cuts[2] {
-                let at = [
-                    ci % cuts[0],
-                    ci / cuts[0] % cuts[1],
-                    ci / (cuts[0] * cuts[1]),
-                ];
-                // The cell's centre in the box's frame, and lines through it in the same frame.
-                let mid = [0, 1, 2].map(|k| lo[k] + (at[k] as f64 + 0.5) * cell[k]);
-                let to_world = |l: Vec3| {
-                    [0, 1, 2]
-                        .map(|k| frame.origin[k] + (0..3).map(|a| l[a] * axes[a][k]).sum::<f64>())
-                };
-                // Only the primitives that reach the cell's world box decide membership in it.
-                let corners = (0..8).map(|c| {
-                    to_world([0, 1, 2].map(|k| mid[k] + (f64::from(c >> k & 1) - 0.5) * cell[k]))
-                });
-                let (mut wlo, mut whi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-                for q in corners {
-                    for k in 0..3 {
-                        wlo[k] = wlo[k].min(q[k] - 1e-6);
-                        whi[k] = whi[k].max(q[k] + 1e-6);
-                    }
-                }
-                let empty = Shape::from(Primitive::Box {
-                    frame: Frame::at([1e9; 3]),
-                    size: [1.0; 3],
-                });
-                let (prev, next) = (
-                    pruned(prev, (wlo, whi)).unwrap_or_else(|| empty.clone()),
-                    pruned(next, (wlo, whi)).unwrap_or(empty),
-                );
-                let (prev, next) = (&prev, &next);
-                let mut sum = 0i64;
-                for i in 1..=n {
-                    // Each cell its own run of the sequence, so their errors do not add up.
-                    let i = i + (ci as u64 + first) * n;
-                    let z = 2.0 * h(i, 0) - 1.0;
-                    let (sn, cs) = (TAU * h(i, 1)).sin_cos();
-                    let w = (1.0 - z * z).sqrt();
-                    let u = [w * cs, w * sn, z];
-                    let other = if u[0].abs() < 0.9 {
-                        [1.0, 0.0, 0.0]
-                    } else {
-                        [0.0, 1.0, 0.0]
-                    };
-                    let e1 = cross(u, other);
-                    let e1 = e1.map(|x| x / dot(e1, e1).sqrt());
-                    let e2 = cross(u, e1);
-                    let (a, b) = ((2.0 * h(i, 2) - 1.0) * ball, (2.0 * h(i, 3) - 1.0) * ball);
-                    let p = [0, 1, 2].map(|k| mid[k] + a * e1[k] + b * e2[k]);
-                    // The line's run through the cell.
-                    let (mut t0, mut t1) = (-2.0 * ball, 2.0 * ball);
-                    for k in 0..3 {
-                        let (c0, c1) = (mid[k] - cell[k] / 2.0, mid[k] + cell[k] / 2.0);
-                        if u[k] == 0.0 {
-                            if p[k] < c0 || p[k] > c1 {
-                                t1 = t0;
-                            }
-                            continue;
-                        }
-                        let (ta, tb) = ((c0 - p[k]) / u[k], (c1 - p[k]) / u[k]);
-                        t0 = t0.max(ta.min(tb));
-                        t1 = t1.min(ta.max(tb));
-                    }
-                    if t1 <= t0 {
-                        continue;
-                    }
-                    let o = to_world([0, 1, 2].map(|k| p[k] + t0 * u[k]));
-                    let d = to_world(u);
-                    let d = [0, 1, 2].map(|k| d[k] - frame.origin[k]);
-                    // Only the number of crossings counts, so each is found to a step: a pair
-                    // closer than that, as where the line clips an edge, is missed. That loss
-                    // falls with the step, so the count in half steps, twice over, less that in
-                    // whole ones (Richardson) takes it out.
-                    let steps = 2 * ((t1 - t0) / step).ceil().max(1.0) as usize;
-                    let at = |j: usize| {
-                        let t = (t1 - t0) * j as f64 / steps as f64;
-                        let q = [0, 1, 2].map(|k| o[k] + t * d[k]);
-                        (contains(next, q), contains(prev, q))
-                    };
-                    let (mut half, mut whole) = (at(0), at(0));
-                    for j in 1..=steps {
-                        let is = at(j);
-                        sum += 2 * (i64::from(is.0 != half.0) - i64::from(is.1 != half.1));
-                        half = is;
-                        if j % 2 == 0 {
-                            sum -= i64::from(is.0 != whole.0) - i64::from(is.1 != whole.1);
-                            whole = is;
-                        }
-                    }
-                }
-                // Directions over the sphere, 4π, times the square, (2·ball)², over 2π.
-                change += 8.0 * ball * ball * sum as f64 / n as f64;
-            }
-            first += (cuts[0] * cuts[1] * cuts[2]) as u64;
-        }
-        change
-    }
 
     /// Steiner's formula against the union of balls it describes, by a jittered sample, and the
     /// half disc and lens outlines against their closed-form areas.
@@ -1270,15 +1083,21 @@ pub(crate) mod tests {
         }
     }
 
-    /// The valley's area against its pieces' own: the base by its prisms' profiles, the wall's
-    /// `2W + 5P_w` and the floor's side `6P_f` (its face at y = 0 meeting the wall's), and the
-    /// round's change by the Cauchy–Crofton formula over lines through each piece, to within its
-    /// sampling, about a percent. A valley and a ridge.
+    /// The valley's area face by face, each face built from the solid's own geometry and checked
+    /// against `want` (see `Plane` and `surface_area`): the planes by their faces' loops, the
+    /// wall's front from the round's contact line up, each end the wall's and the floor's ends
+    /// and the round's section; the floor's top and the round by meshes of their points along the
+    /// foot, the round as the ball's quarter turn about its centre `r` from the wall and from the
+    /// floor. To 10⁻¹⁰ of the whole, at every branch of the draw: a valley at 0.5ρ, ρ(1 − 10⁻⁵), ρ
+    /// and between, and a ridge at 0.5ρ and between, below ρ and above it.
     #[test]
     fn a_valleys_foot_meets_its_area() {
+        use super::super::tests::{Plane, rect, spandrel, surface_area};
         let mut rng = Rng::new(8);
-        let mut seen = [false; 2];
-        while seen != [true; 2] {
+        // The draws still wanted of each branch.
+        let mut wanted = [1u32, 1, 1, 2, 1, 3];
+        let mut ridge_above = false;
+        while wanted != [0; 6] || !ridge_above {
             let (base, want, exact) = foot_through_a_valley_round(&mut rng);
             let Shape::Bool(_, floor, wall) = &base else {
                 unreachable!()
@@ -1287,19 +1106,163 @@ pub(crate) mod tests {
                 Shape::Prim(Primitive::Extrude { profile, .. }) => profile.clone(),
                 _ => unreachable!(),
             };
-            let (f, w) = (profile(floor), profile(wall));
-            let ridge = f.loops[0]
+            let (fp, wp) = (profile(floor), profile(wall));
+            let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
+                unreachable!()
+            };
+            let r = f.size;
+            let ridge = fp.loops[0]
                 .iter()
                 .any(|s| matches!(s, Seg::Arc { center, .. } if center[1] < 0.0));
-            if std::mem::replace(&mut seen[usize::from(ridge)], true) {
+            let branch = match (ridge, r) {
+                (false, 0.5) => 0,
+                (false, x) if x == 1.0 - 1e-5 => 1,
+                (false, 1.0) => 2,
+                (false, _) => 3,
+                (true, 0.5) => 4,
+                (true, _) => 5,
+            };
+            if wanted[branch] == 0 && !(branch == 5 && r > 1.0 && !ridge_above) {
                 continue;
             }
-            let base_a = 2.0 * w.area() + 5.0 * w.perimeter() + 6.0 * f.perimeter();
-            let change = exact.result_area.unwrap() - base_a;
-            let got = crofton_change(&base, &want, 12_000, 0.02, 0.05);
+            wanted[branch] = wanted[branch].saturating_sub(1);
+            ridge_above |= ridge && r > 1.0;
+
+            let rho = 1.0;
+            let v = Valley { rho, ridge };
+            let k = v.sign();
+            let (p1, t, n) = v.ramp();
+            let p2 = [p1[0] + RAMP * t[0], p1[1] + RAMP * t[1]];
+            // The square end at height z, and its distance along n from p2.
+            let at = |z: f64| [p2[0] + (z - p2[1]) / n[1] * n[0], z];
+            let w = |z: f64| (z - p2[1]) / n[1];
+            let axis = [0.0, k * rho];
+            let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+            let off = |q: [f64; 2], m: [f64; 2]| [q[0] + r * m[0], q[1] + r * m[1]];
+
+            // The wall's front, in (x, z): above the round's contact line, r along the floor's
+            // normal, which runs about the axis at ρ ∓ r through the turn.
+            let mut front = vec![line([-10.0, r], [0.0, r])];
+            if rho - k * r > 0.0 {
+                front.push(Seg::Arc {
+                    center: axis,
+                    radius: rho - k * r,
+                    start: -k * FRAC_PI_2,
+                    sweep: k * PI / 6.0,
+                });
+            }
+            front.extend([
+                line(off(p1, n), off(p2, n)),
+                line(off(p2, n), at(12.0)),
+                line(at(12.0), [-10.0, 12.0]),
+                line([-10.0, 12.0], [-10.0, r]),
+            ]);
+            let front = Profile { loops: vec![front] };
+            let far = at(-10.0)[0].max(at(12.0)[0]) + 1.0;
+            let (ex, ey, ez) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+            // Each end: the wall's, from the bottom to the top, the floor's up to its top, and
+            // the round's section in the corner, in (y, height along the end).
+            let end = |lo: f64, hi: f64| {
+                vec![
+                    (1.0, rect(-5.0, lo, 0.0, hi)),
+                    (1.0, rect(0.0, lo, 6.0, 0.0)),
+                    (1.0, spandrel([0.0, 0.0], [1.0, 1.0], r)),
+                ]
+            };
+            let planes = [
+                Plane {
+                    o: [0.0; 3],
+                    u: ex,
+                    v: ez,
+                    lo: [-11.0, -11.0],
+                    hi: [far, 13.0],
+                    faces: vec![(1.0, front)],
+                },
+                Plane {
+                    o: [0.0, -5.0, 0.0],
+                    u: ex,
+                    v: ez,
+                    lo: [-11.0, -11.0],
+                    hi: [far, 13.0],
+                    faces: vec![(1.0, wp)],
+                },
+                Plane {
+                    o: [0.0, 6.0, 0.0],
+                    u: ex,
+                    v: ez,
+                    lo: [-11.0, -11.0],
+                    hi: [far, 13.0],
+                    faces: vec![(1.0, fp)],
+                },
+                Plane {
+                    o: [-10.0, 0.0, 0.0],
+                    u: ey,
+                    v: ez,
+                    lo: [-6.0, -11.0],
+                    hi: [7.0, 13.0],
+                    faces: end(-10.0, 12.0),
+                },
+                Plane {
+                    o: [p2[0], 0.0, p2[1]],
+                    u: ey,
+                    v: [n[0], 0.0, n[1]],
+                    lo: [-6.0, w(-10.0) - 1.0],
+                    hi: [7.0, w(12.0) + 1.0],
+                    faces: end(w(-10.0), w(12.0)),
+                },
+                Plane {
+                    o: [0.0, 0.0, -10.0],
+                    u: ex,
+                    v: ey,
+                    lo: [-11.0, -6.0],
+                    hi: [far, 7.0],
+                    faces: vec![(1.0, rect(-10.0, -5.0, at(-10.0)[0], 6.0))],
+                },
+                Plane {
+                    o: [0.0, 0.0, 12.0],
+                    u: ex,
+                    v: ey,
+                    lo: [-11.0, -6.0],
+                    hi: [far, 7.0],
+                    faces: vec![(1.0, rect(-10.0, -5.0, at(12.0)[0], 0.0))],
+                },
+            ];
+            let flat: f64 = planes.iter().map(|p| p.area(&want)).sum();
+
+            // The foot's three runs, each a point of the floor's top and its upward normal, in
+            // (x, z), at s in [0, 1]: the flat, the turn about the axis and the ramp.
+            let run = |i: usize, s: f64| -> ([f64; 2], [f64; 2]) {
+                match i {
+                    0 => ([-10.0 + 10.0 * s, 0.0], [0.0, 1.0]),
+                    1 => {
+                        let (sn, cs) = (s * PI / 6.0).sin_cos();
+                        ([axis[0] + rho * sn, axis[1] - k * rho * cs], [-k * sn, cs])
+                    }
+                    _ => ([p1[0] + RAMP * s * t[0], p1[1] + RAMP * s * t[1]], n),
+                }
+            };
+            let mut curved = 0.0;
+            for i in 0..3 {
+                // The floor's top beyond the round's contact, y from r to 6.
+                curved += surface_area(&want, |s, u| {
+                    let (q, _) = run(i, s);
+                    [q[0], r + (6.0 - r) * u, q[1]]
+                });
+                // The round: the ball's centre r up the normal and r from the wall, and its
+                // quarter turn from the floor's contact to the wall's.
+                curved += surface_area(&want, |s, u| {
+                    let (q, m) = run(i, s);
+                    let (sn, cs) = (u * FRAC_PI_2).sin_cos();
+                    let c = off(q, m);
+                    [c[0] - r * cs * m[0], r - r * sn, c[1] - r * cs * m[1]]
+                });
+            }
+            let got = flat + curved;
+            let a = exact.result_area.unwrap();
             assert!(
-                (got - change).abs() < 0.03 * change.abs(),
-                "{ridge} {got} {change}"
+                (got - a).abs() < 1e-10 * a,
+                "{ridge} {r} {got} {a} {:e}",
+                (got - a) / a
             );
         }
     }

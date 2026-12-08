@@ -717,37 +717,240 @@ pub(super) mod tests {
         }
     }
 
-    /// The stepped boss's area against its base, the block's and the boss's less where they meet,
-    /// and the rounds' change by the Cauchy–Crofton formula over lines through each round, to
-    /// within its sampling, about a percent. A convex draw and a concave one.
+    /// The stepped boss's area face by face, each face built from the solid's own geometry and
+    /// checked against `want` (see `Plane` and `surface_area`): in each plane of the block and the
+    /// boss, the rectangles of its faces the rounds' strips leave, and each round's section where
+    /// it ends on solid (a convex round's cut) or on nothing (a concave round's fill); and each
+    /// round by a mesh of its quarter turn about its ball's centre line, `r` from both faces. To
+    /// 10⁻¹⁰ of the whole, convex and concave, at r = 1 and between.
     #[test]
     fn an_edge_turning_convex_to_concave_meets_its_area() {
+        use super::super::tests::{Plane, rect, spandrel, surface_area};
         let mut rng = Rng::new(5);
-        let mut seen = [false; 2];
-        while seen != [true; 2] {
-            let (base, want, exact) = edge_turning_convex_to_concave(&mut rng);
+        // The draws still wanted: concave and convex, at r = 1 and drawn.
+        let mut wanted = [[1u32, 2], [1, 2]];
+        while wanted != [[0; 2]; 2] {
+            let (_, want, exact) = edge_turning_convex_to_concave(&mut rng);
             let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
                 unreachable!()
             };
             // Four named edges where the convex ones are rounded, three for the concave.
             let convex = f.points.len() == 4;
-            if std::mem::replace(&mut seen[usize::from(convex)], true) {
+            let r = f.size;
+            let slot = &mut wanted[usize::from(convex)][usize::from(r != 1.0)];
+            if *slot == 0 {
                 continue;
             }
-            let Shape::Bool(_, block, boss) = &base else {
-                unreachable!()
+            *slot -= 1;
+
+            let (ex, ey, ez) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+            let plane = |axis: usize, at: f64, faces: Vec<(f64, Profile)>| {
+                // The other two axes in order, and the solid's box about them, grown by 1.
+                let (lo, hi) = ([-11.0, -11.0, -1.0], [16.0, 11.0, 16.0]);
+                let (i, j) = match axis {
+                    0 => (1, 2),
+                    1 => (0, 2),
+                    _ => (0, 1),
+                };
+                let mut o = [0.0; 3];
+                o[axis] = at;
+                Plane {
+                    o,
+                    u: [ex, ey, ez][i],
+                    v: [ex, ey, ez][j],
+                    lo: [lo[i], lo[j]],
+                    hi: [hi[i], hi[j]],
+                    faces,
+                }
             };
-            let area = |s: &Shape| match s {
-                Shape::Prim(p) => p.area(),
-                _ => unreachable!(),
+            let s = |p: [f64; 2], q: [f64; 2]| (1.0, spandrel(p, q, r));
+            let cut = |p: [f64; 2], q: [f64; 2]| (-1.0, spandrel(p, q, r));
+            let b = |a0: f64, b0: f64, a1: f64, b1: f64| (1.0, rect(a0, b0, a1, b1));
+            // Each round: its edge from `e0` to `e1` and the directions `d1`, `d2` the two faces
+            // run from it; the ball's centre is `r` along both.
+            type Round = (Vec3, Vec3, Vec3, Vec3);
+            let (planes, rounds): (Vec<Plane>, Vec<Round>) = if convex {
+                (
+                    vec![
+                        plane(2, 0.0, vec![b(-10.0, -10.0, 10.0, 10.0)]),
+                        plane(2, 15.0, vec![b(5.0, -5.0, 15.0, 5.0)]),
+                        plane(0, -10.0, vec![b(-10.0, 0.0, 10.0, 10.0)]),
+                        plane(0, 5.0, vec![b(-5.0, 10.0, 5.0, 15.0)]),
+                        // The boss's far end less each round's section.
+                        plane(
+                            0,
+                            15.0,
+                            vec![
+                                b(-5.0, 10.0, 5.0, 15.0),
+                                cut([5.0, 10.0], [-1.0, 1.0]),
+                                cut([-5.0, 10.0], [1.0, 1.0]),
+                            ],
+                        ),
+                        // The block's sides beyond the boss less the section of the round
+                        // along x = 10.
+                        plane(
+                            1,
+                            10.0,
+                            vec![b(-10.0, 0.0, 10.0, 10.0), cut([10.0, 10.0], [-1.0, -1.0])],
+                        ),
+                        plane(
+                            1,
+                            -10.0,
+                            vec![b(-10.0, 0.0, 10.0, 10.0), cut([10.0, 10.0], [-1.0, -1.0])],
+                        ),
+                        // The boss's sides above the strip the round over the overhang takes,
+                        // and the section the round along x = 10 leaves on the block below.
+                        plane(
+                            1,
+                            5.0,
+                            vec![
+                                b(5.0, 10.0, 10.0, 15.0),
+                                b(10.0, 10.0 + r, 15.0, 15.0),
+                                s([10.0, 10.0], [-1.0, -1.0]),
+                            ],
+                        ),
+                        plane(
+                            1,
+                            -5.0,
+                            vec![
+                                b(5.0, 10.0, 10.0, 15.0),
+                                b(10.0, 10.0 + r, 15.0, 15.0),
+                                s([10.0, 10.0], [-1.0, -1.0]),
+                            ],
+                        ),
+                        // The block's side less the strips beyond the boss, and the sections
+                        // the rounds over the overhang leave on the boss.
+                        plane(
+                            0,
+                            10.0,
+                            vec![
+                                b(-10.0, 0.0, 10.0, 10.0 - r),
+                                b(-5.0, 10.0 - r, 5.0, 10.0),
+                                s([5.0, 10.0], [-1.0, 1.0]),
+                                s([-5.0, 10.0], [1.0, 1.0]),
+                            ],
+                        ),
+                        // The block's top outside the boss's foot and the strips, and the
+                        // overhang's underside between its strips.
+                        plane(
+                            2,
+                            10.0,
+                            vec![
+                                b(-10.0, -10.0, 5.0, 10.0),
+                                b(5.0, 5.0, 10.0 - r, 10.0),
+                                b(5.0, -10.0, 10.0 - r, -5.0),
+                                b(10.0, -5.0 + r, 15.0, 5.0 - r),
+                            ],
+                        ),
+                    ],
+                    vec![
+                        ([10.0, 5.0, 10.0], [15.0, 5.0, 10.0], ez, [0.0, -1.0, 0.0]),
+                        ([10.0, -5.0, 10.0], [15.0, -5.0, 10.0], ez, ey),
+                        (
+                            [10.0, 5.0, 10.0],
+                            [10.0, 10.0, 10.0],
+                            [-1.0, 0.0, 0.0],
+                            [0.0, 0.0, -1.0],
+                        ),
+                        (
+                            [10.0, -10.0, 10.0],
+                            [10.0, -5.0, 10.0],
+                            [-1.0, 0.0, 0.0],
+                            [0.0, 0.0, -1.0],
+                        ),
+                    ],
+                )
+            } else {
+                (
+                    vec![
+                        plane(2, 0.0, vec![b(-10.0, -10.0, 10.0, 10.0)]),
+                        plane(2, 15.0, vec![b(5.0, -5.0, 15.0, 5.0)]),
+                        plane(0, -10.0, vec![b(-10.0, 0.0, 10.0, 10.0)]),
+                        plane(0, 15.0, vec![b(-5.0, 10.0, 5.0, 15.0)]),
+                        plane(1, 10.0, vec![b(-10.0, 0.0, 10.0, 10.0)]),
+                        plane(1, -10.0, vec![b(-10.0, 0.0, 10.0, 10.0)]),
+                        // The boss's near end and the fills' sections that end there.
+                        plane(
+                            0,
+                            5.0,
+                            vec![
+                                b(-5.0, 10.0, 5.0, 15.0),
+                                s([5.0, 10.0], [1.0, 1.0]),
+                                s([-5.0, 10.0], [-1.0, 1.0]),
+                            ],
+                        ),
+                        // The boss's sides above the fill's strip, and the section of the fill
+                        // under the overhang, which ends there.
+                        plane(
+                            1,
+                            5.0,
+                            vec![
+                                b(5.0, 10.0 + r, 10.0, 15.0),
+                                b(10.0, 10.0, 15.0, 15.0),
+                                s([10.0, 10.0], [1.0, -1.0]),
+                            ],
+                        ),
+                        plane(
+                            1,
+                            -5.0,
+                            vec![
+                                b(5.0, 10.0 + r, 10.0, 15.0),
+                                b(10.0, 10.0, 15.0, 15.0),
+                                s([10.0, 10.0], [1.0, -1.0]),
+                            ],
+                        ),
+                        // The block's side less the strip under the overhang, and the sections of
+                        // the fills along the boss's sides, which end there.
+                        plane(
+                            0,
+                            10.0,
+                            vec![
+                                b(-10.0, 0.0, 10.0, 10.0 - r),
+                                b(5.0, 10.0 - r, 10.0, 10.0),
+                                b(-10.0, 10.0 - r, -5.0, 10.0),
+                                s([5.0, 10.0], [1.0, 1.0]),
+                                s([-5.0, 10.0], [-1.0, 1.0]),
+                            ],
+                        ),
+                        // The block's top outside the boss's foot and the fills' strips, and the
+                        // overhang's underside beyond the fill's strip.
+                        plane(
+                            2,
+                            10.0,
+                            vec![
+                                b(-10.0, -10.0, 5.0, 10.0),
+                                b(5.0, 5.0 + r, 10.0, 10.0),
+                                b(5.0, -10.0, 10.0, -5.0 - r),
+                                b(10.0 + r, -5.0, 15.0, 5.0),
+                            ],
+                        ),
+                    ],
+                    vec![
+                        ([5.0, 5.0, 10.0], [10.0, 5.0, 10.0], ez, ey),
+                        ([5.0, -5.0, 10.0], [10.0, -5.0, 10.0], ez, [0.0, -1.0, 0.0]),
+                        ([10.0, -5.0, 10.0], [10.0, 5.0, 10.0], [0.0, 0.0, -1.0], ex),
+                    ],
+                )
             };
-            // The boss stands on [5, 10] × [−5, 5] of the block's top.
-            let base_a = area(block) + area(boss) - 2.0 * 50.0;
-            let change = exact.result_area.unwrap() - base_a;
-            let got = super::super::bodies::tests::crofton_change(&base, &want, 16_000, 0.02, 0.05);
+            let flat: f64 = planes.iter().map(|p| p.area(&want)).sum();
+            let curved: f64 = rounds
+                .iter()
+                .map(|&(e0, e1, d1, d2)| {
+                    surface_area(&want, |s, u| {
+                        let (sn, cs) = (u * FRAC_PI_2).sin_cos();
+                        [0, 1, 2].map(|k| {
+                            e0[k] + s * (e1[k] - e0[k]) + r * (d1[k] + d2[k])
+                                - r * (cs * d2[k] + sn * d1[k])
+                        })
+                    })
+                })
+                .sum();
+            let got = flat + curved;
+            let a = exact.result_area.unwrap();
             assert!(
-                (got - change).abs() < 0.03 * change.abs(),
-                "{convex} {got} {change}"
+                (got - a).abs() < 1e-10 * a,
+                "{convex} {r} {got} {a} {:e}",
+                (got - a) / a
             );
         }
     }
