@@ -39,6 +39,10 @@ mod slant;
 mod splines;
 mod tight;
 mod vane;
+// Pocket floor loops, a rim over eaves round a house, slight kinks (cover-b).
+mod eaves;
+mod floor_loops;
+mod kinks;
 
 pub use paths::{DIRS, test_path};
 
@@ -3296,6 +3300,37 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: tight::pocket_floor_loop_tight,
+    },
+    // Pocket floor loops, a rim over eaves round a house, slight kinks (cover-b).
+    Family {
+        name: "fillet-pocket-floor-loop-sharp",
+        version: 1,
+        count: 12,
+        draw: floor_loops::pocket_floor_loop_sharp,
+    },
+    Family {
+        name: "fillet-runs-on-past-a-narrow-chamfer",
+        version: 1,
+        count: 8,
+        draw: floor_loops::runs_on_past_a_narrow_chamfer,
+    },
+    Family {
+        name: "fillet-eaves-under-a-rolled-rim",
+        version: 1,
+        count: 12,
+        draw: eaves::eaves_under_a_rolled_rim,
+    },
+    Family {
+        name: "fillet-slight-kinks-between-arcs",
+        version: 1,
+        count: 15,
+        draw: kinks::kinked_arcs,
+    },
+    Family {
+        name: "fillet-slight-corners-of-a-top-loop",
+        version: 1,
+        count: 8,
+        draw: kinks::slight_corners,
     },
 ];
 
@@ -9375,13 +9410,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5918c7a46f5f6f12" {
+        if got != "8c00821ec9757c88" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5918c7a46f5f6f12");
+        assert_eq!(got, "8c00821ec9757c88");
     }
 
     #[test]

@@ -1,0 +1,560 @@
+//! A pocket's floor loop with sharp corners, rounded in one call: the concave twin of a box's top
+//! loop, closed or opened at one end by a slot. And runs along a pocket's floor that end on narrow
+//! chamfers in its upright corners, run on and cut by the chamfers' planes.
+
+use super::*;
+use std::f64::consts::SQRT_2;
+
+/// The spandrel `S = r²(1 − π/4)` and the corner term `c = r³(5/3 − π/2)`: what two runs crossing
+/// in a corner share there, `∫₀ʳ w(h)² dh` with `w(h) = r − √(r² − (r − h)²)` the depth a run
+/// reaches at height `h`.
+fn spandrel(r: f64) -> (f64, f64) {
+    (
+        r * r * (1.0 - FRAC_PI_4),
+        r.ppowi(3) * (5.0 / 3.0 - FRAC_PI_2),
+    )
+}
+
+/// The fill a concave round of radius `r` leaves along the floor edge from `a` to `b` at height
+/// `z`, the wall standing on the edge and the pocket's space lying to the edge's left: the strip
+/// `r` wide and `r` high less the rod the ball's centre runs along.
+fn fill(a: [f64; 2], b: [f64; 2], z: f64, r: f64) -> Shape {
+    let len = (b[0] - a[0]).phypot(b[1] - a[1]);
+    let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+    let n = [-u[1], u[0]];
+    let strip = Primitive::Box {
+        frame: Frame {
+            origin: [a[0], a[1], z],
+            x: [u[0], u[1], 0.0],
+            y: [n[0], n[1], 0.0],
+            z: [0.0, 0.0, 1.0],
+        },
+        size: [len, r, r],
+    };
+    let c = [n[0] * r, n[1] * r];
+    let line = rod(
+        [a[0] + c[0] - u[0], a[1] + c[1] - u[1], z + r],
+        [b[0] + c[0] + u[0], b[1] + c[1] + u[1], z + r],
+        r,
+    );
+    Shape::bool(Op::Difference, strip, line)
+}
+
+/// What the ball leaves where it swings round a convex upright at `o` on the floor at `z`, between
+/// the pocket's directions `lo` and `hi`, a right angle apart: the quarter of the can of radius
+/// and height `r` there less the horn torus about the upright.
+fn swing(o: [f64; 2], lo: [f64; 2], hi: [f64; 2], z: f64, r: f64) -> Shape {
+    // Right-handed with z up.
+    let (lo, hi) = if lo[0] * hi[1] - lo[1] * hi[0] > 0.0 {
+        (lo, hi)
+    } else {
+        (hi, lo)
+    };
+    let quarter = Primitive::Box {
+        frame: Frame {
+            origin: [o[0], o[1], z],
+            x: [lo[0], lo[1], 0.0],
+            y: [hi[0], hi[1], 0.0],
+            z: [0.0, 0.0, 1.0],
+        },
+        size: [r, r, r],
+    };
+    let can = Primitive::Cylinder {
+        frame: Frame::at([o[0], o[1], z]),
+        radius: r,
+        height: r,
+    };
+    let horn = Primitive::Revolve {
+        frame: Frame::at([o[0], o[1], z + r]),
+        profile: Profile {
+            loops: vec![circle([r, 0.0], r, true)],
+        },
+        angle: TAU,
+    };
+    Shape::bool(
+        Op::Difference,
+        Shape::bool(Op::Intersection, quarter, can),
+        horn,
+    )
+}
+
+/// What a round of radius `r` along `len` of right-angled concave edges adds to the area, with
+/// `crossed` corners where two runs meet in the corner of the pocket and `swung` where the ball
+/// swings round a convex upright, by the exchange of solid and space the same as the convex twin's:
+/// each face loses a strip `r` wide and the round gains `(π/2)·r` a unit of edge; at a crossing the
+/// strips share an `r` square and each quarter cylinder ends `r²(π/2 − 1)` short; at a swing the
+/// floor loses a quarter disc and the horn torus gains `(π/2)·r²(π/2 − 1)`.
+fn area_change(r: f64, len: f64, crossed: f64, swung: f64) -> f64 {
+    -(2.0 - FRAC_PI_2) * r * len
+        + (3.0 - PI) * r * r * crossed
+        + FRAC_PI_4 * (PI - 3.0) * r * r * swung
+}
+
+/// `fillets/pocket-floor-loop` with sharp corners: a block `w × d × h` less a box pocket sunk
+/// `depth`, its floor loop rounded `r` in one call naming every edge by its middle. At each corner
+/// two named concave edges meet the concave upright, so the two runs are trimmed against each
+/// other and fill the corner once: added `= S·ΣL − 4c`. Or a slot opens the pocket's end wall at
+/// `x = x0`, its floor the pocket's: naming the pocket's edges alone, each stub of the end wall is
+/// the one named edge at the slot's side, so its run is cut flush by the side's plane and shows a
+/// spandrel `S` there; naming the slot's floor edges too, the ball swings round the slot's two
+/// convex uprights, adding `(π/4)·c` each, and the slot's runs are cut flush by the block's end.
+pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
+    let (w, d, h) = (rng.range(26.0, 34.0), rng.range(18.0, 24.0), 10.0);
+    let r = rng.range(1.0, 2.0);
+    let depth = rng.range(5.0, 7.0);
+    let z = h - depth;
+    let (x0, y0) = (rng.range(4.0, 6.0), rng.range(4.0, 6.0));
+    let (x1, y1) = (w - rng.range(4.0, 6.0), d - rng.range(4.0, 6.0));
+    let (s, c) = spandrel(r);
+    let block = axis_box([0.0; 3], [w, d, h]);
+    let pocket = axis_box([x0, y0, z], [x1, y1, h + 1.0]);
+    let kind = rng.next_u64() % 3;
+    let mut base = Shape::bool(Op::Difference, block, pocket);
+    let mut v = w * d * h - (x1 - x0) * (y1 - y0) * depth;
+    let mut a = 2.0 * (w * d + w * h + d * h) + 2.0 * (x1 - x0 + y1 - y0) * depth;
+    // The pocket's floor loop, counter-clockwise round its space.
+    let mut runs = vec![
+        ([x0, y0], [x1, y0]),
+        ([x1, y0], [x1, y1]),
+        ([x1, y1], [x0, y1]),
+    ];
+    let (mut pieces, mut swung, mut cut) = (Vec::new(), 0.0, 0.0);
+    if kind == 0 {
+        runs.push(([x0, y1], [x0, y0]));
+    } else {
+        // The slot, at least `r + 1` from each corner, through the end wall.
+        let width = rng.range(3.0, 5.0);
+        let s0 = rng.range(y0 + r + 1.0, y1 - r - 1.0 - width);
+        let s1 = s0 + width;
+        base = Shape::bool(
+            Op::Difference,
+            base,
+            axis_box([-1.0, s0, z], [x0 + 0.5, s1, h + 1.0]),
+        );
+        v -= x0 * width * depth;
+        // The slot's floor takes the place of the top it cuts away; its sides are new, and the
+        // block's end face and the pocket's end wall each lose where the slot opens them.
+        a += 2.0 * x0 * depth - 2.0 * width * depth;
+        runs.push(([x0, y1], [x0, s1]));
+        runs.push(([x0, s0], [x0, y0]));
+        if kind == 1 {
+            cut = 2.0;
+        } else {
+            runs.push(([x0, s1], [0.0, s1]));
+            runs.push(([0.0, s0], [x0, s0]));
+            pieces.push(swing([x0, s1], [1.0, 0.0], [0.0, -1.0], z, r));
+            pieces.push(swing([x0, s0], [1.0, 0.0], [0.0, 1.0], z, r));
+            swung = 2.0;
+            cut = 2.0;
+        }
+    }
+    let len: f64 = runs
+        .iter()
+        .map(|(p, q)| (q[0] - p[0]).phypot(q[1] - p[1]))
+        .sum();
+    pieces.extend(runs.iter().map(|&(p, q)| fill(p, q, z, r)));
+    let want = pieces
+        .into_iter()
+        .fold(base.clone(), |acc, p| Shape::bool(Op::Union, acc, p));
+    let volume = v + s * len - 4.0 * c + swung * FRAC_PI_4 * c;
+    let area = a + area_change(r, len, 4.0, swung) + cut * s;
+    let points = runs
+        .iter()
+        .map(|(p, q)| [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, z])
+        .collect();
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        chain: Some(vec![Step::Act(super::rolling::blend(
+            Act::Fillet,
+            points,
+            r,
+            vec![],
+        ))]),
+        variant: Some("fillets/pocket-floor-loop"),
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
+/// `∫₀ʳ w(y)·min(y, c) dy` and `∫₀ʳ w(y) dy` split at `c`, `w(y) = r − √(2ry − y²)` a fill's
+/// height at depth `y` from its wall, in closed form: with `t = y − r`, `√(r² − t²)` integrates to
+/// `½(t√(r² − t²) + r² asin(t/r))` and `t√(r² − t²)` to `−⅓(r² − t²)^{3/2}`.
+fn end_integrals(r: f64, c: f64) -> (f64, f64, f64) {
+    let c = c.min(r);
+    let root = |y: f64| (2.0 * r * y - y * y).max(0.0).sqrt();
+    // ∫ √(2ry − y²) dy and ∫ y √(2ry − y²) dy, from 0.
+    let disc = |y: f64| {
+        let t = y - r;
+        0.5 * (t * root(y) + r * r * (t / r).clamp(-1.0, 1.0).pasin()) + r * r * FRAC_PI_4
+    };
+    let first = |y: f64| -(root(y).ppowi(3)) / 3.0 + r * disc(y);
+    // ∫₀ᶜ w, ∫ᶜʳ w, ∫₀ᶜ y·w.
+    let w_lo = r * c - disc(c);
+    let w_hi = r * (r - c) - (disc(r) - disc(c));
+    let yw_lo = r * c * c / 2.0 - first(c);
+    (yw_lo + c * w_hi, w_lo, w_hi)
+}
+
+/// `fillets/runs-on-past-a-narrow-chamfer`: a block less a box pocket whose four upright corners
+/// are chamfered by a leg `c`, the floor edges along its two long sides rounded `r` in one call.
+/// Each run ends at a chamfer's foot, the one named edge there, so it runs on and is cut by the
+/// chamfer's plane continued; past the chamfer the end wall takes the rest. At depth `y` from the
+/// side wall the fill reaches `min(y, c)` past the chamfer's foot, so each end adds
+/// `E = ∫₀ʳ w(y)·min(y, c) dy`. A chamfer narrower than the round leaves the fill against the end
+/// wall too; a wider one is the control.
+pub(super) fn runs_on_past_a_narrow_chamfer(rng: &mut Rng) -> Drawn {
+    let (w, d, h) = (rng.range(26.0, 34.0), rng.range(18.0, 24.0), 10.0);
+    let r = rng.range(1.0, 2.0);
+    let leg = r * if rng.next_u64().is_multiple_of(3) {
+        rng.range(1.1, 1.6)
+    } else {
+        rng.range(0.15, 0.85)
+    };
+    let depth = rng.range(5.0, 7.0);
+    let z = h - depth;
+    let (x0, y0) = (rng.range(4.0, 6.0), rng.range(4.0, 6.0));
+    let (x1, y1) = (w - rng.range(4.0, 6.0), d - rng.range(4.0, 6.0));
+    let outline = [
+        [x0 + leg, y0],
+        [x1 - leg, y0],
+        [x1, y0 + leg],
+        [x1, y1 - leg],
+        [x1 - leg, y1],
+        [x0 + leg, y1],
+        [x0, y1 - leg],
+        [x0, y0 + leg],
+    ];
+    let pocket = Primitive::Extrude {
+        frame: Frame::at([0.0, 0.0, z]),
+        profile: Profile {
+            loops: vec![super::plane::sharp(&outline)],
+        },
+        height: depth + 1.0,
+    };
+    let base = Shape::bool(Op::Difference, axis_box([0.0; 3], [w, d, h]), pocket);
+    let (s, _) = spandrel(r);
+    let (e, w_lo, w_hi) = end_integrals(r, leg);
+    let (lx, ly) = (x1 - x0, y1 - y0);
+    let plan = lx * ly - 2.0 * leg * leg;
+    let rim = 2.0 * (lx + ly) - 8.0 * leg + 4.0 * leg * SQRT_2;
+    let v0 = w * d * h - plan * depth;
+    let a0 = 2.0 * (w * d + w * h + d * h) + rim * depth;
+    let run = lx - 2.0 * leg;
+    // Along the round's arc, from the wall's contact, the depth is `r(1 − cos β)`.
+    let knee = (1.0 - leg.min(r) / r).pacos();
+    let arc_reach = r * r * (knee - knee.psin()) + leg.min(r) * r * (FRAC_PI_2 - knee);
+    let floor_reach = if leg < r {
+        leg * leg / 2.0 + leg * (r - leg)
+    } else {
+        r * r / 2.0
+    };
+    let per_run = -r * run - 2.0 * floor_reach - r * run + FRAC_PI_2 * r * run + 2.0 * arc_reach
+        - 2.0 * SQRT_2 * w_lo
+        - 2.0 * w_hi;
+    // The two named runs, each its strip along the side wall from end wall to end wall, cut by
+    // the chamfers' planes: the pocket's side of each.
+    let cutters = |y_wall: f64, inward: f64| {
+        let corner = |x: f64, out: f64| {
+            let n = [-out / SQRT_2, inward / SQRT_2, 0.0];
+            halfspace([x, y_wall, 0.0], n, [0.0, 0.0, 1.0])
+        };
+        // The chamfer's plane through (x0 + leg, y0) and (x0, y0 + leg), and its twin at x1.
+        Shape::bool(
+            Op::Intersection,
+            corner(x0 + leg, -1.0),
+            corner(x1 - leg, 1.0),
+        )
+    };
+    let front = Shape::bool(
+        Op::Intersection,
+        fill([x0, y0], [x1, y0], z, r),
+        cutters(y0, 1.0),
+    );
+    let back = Shape::bool(
+        Op::Intersection,
+        fill([x1, y1], [x0, y1], z, r),
+        cutters(y1, -1.0),
+    );
+    let want = Shape::bool(Op::Union, Shape::bool(Op::Union, base.clone(), front), back);
+    let points = vec![[(x0 + x1) / 2.0, y0, z], [(x0 + x1) / 2.0, y1, z]];
+    let exact = Exact {
+        result_volume: Some(v0 + 2.0 * (s * run + 2.0 * e)),
+        result_area: Some(a0 + 2.0 * per_run),
+        chain: Some(vec![Step::Act(super::rolling::blend(
+            Act::Fillet,
+            points,
+            r,
+            vec![],
+        ))]),
+        separate: true,
+        variant: Some("fillets/runs-on-past-a-narrow-chamfer"),
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::oracle;
+    use crate::swept::integrate;
+
+    /// ∫ f over [a, b] in `x = m − h·cos t`, which takes out a square root at either end.
+    fn ends(f: impl Fn(f64) -> f64, a: f64, b: f64) -> f64 {
+        let (m, h) = ((a + b) / 2.0, (b - a) / 2.0);
+        integrate(|t| f(m - h * t.cos()) * h * t.sin(), 0.0, PI)
+    }
+
+    /// The depth a run of radius `r` reaches at height `h` above the floor.
+    fn reach(r: f64, h: f64) -> f64 {
+        r - (r * r - (r - h) * (r - h)).max(0.0).sqrt()
+    }
+
+    /// The pocket, its floor and the named runs, read back from a draw.
+    fn parts(e: &Exact) -> (f64, Vec<Vec3>) {
+        let Some([Step::Act(f)]) = e.chain.as_deref() else {
+            unreachable!()
+        };
+        (f.size, f.points.clone())
+    }
+
+    /// The corner term is what two runs crossing in a corner share: at each height the square of
+    /// the depth both reach.
+    #[test]
+    fn the_corner_term_is_the_square_of_the_reach() {
+        for r in [1.0, 1.5, 2.0] {
+            let (_, c) = spandrel(r);
+            let got = ends(|h| reach(r, h).powi(2), 0.0, r);
+            assert!((got - c).abs() < 1e-13, "{got} {c}");
+        }
+    }
+
+    /// The floor loop's figures taken another way: slice by slice. At height `h` the fill is the
+    /// band of plan within the depth `w(h)` of the named walls, of area `P(w)`, so the volume adds
+    /// `∫₀ʳ P(w(h)) dh`; the round's area is `∫ ℓ(y) ds` over its arc, `ℓ = P′` the length of the
+    /// band's inner edge at depth `y` (the coarea formula); the floor loses `P(r)`, each wall an
+    /// `r` high strip, and each run cut flush shows its section. No corner term appears: the
+    /// crossings are the band's squares at the corners, the swings its quarter discs.
+    #[test]
+    fn pocket_floor_loops_meet_their_slices() {
+        let mut rng = Rng::new(7);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..60 {
+            let (base, want, e) = pocket_floor_loop_sharp(&mut rng);
+            let (r, points) = parts(&e);
+            let z = points[0][2];
+            // The pocket's box and the slot, if any, from the base.
+            let Shape::Bool(_, inner, last) = &base else {
+                unreachable!()
+            };
+            let (pocket, slot) = match &**inner {
+                Shape::Bool(_, _, p) => (&**p, Some(&**last)),
+                _ => (&**last, None),
+            };
+            let corners = |s: &Shape| match s {
+                Shape::Prim(Primitive::Box { frame, size }) => (frame.origin, *size),
+                _ => unreachable!(),
+            };
+            let (po, ps) = corners(pocket);
+            let (lx, ly) = (ps[0], ps[1]);
+            let depth = 10.0 - z;
+            let (x0, y0) = (po[0], po[1]);
+            let len: f64 = points.len() as f64;
+            // The band's area is `lin·y − quad·y²`: its strips, less a square at each crossing,
+            // plus a quarter disc at each swing.
+            let (lin, quad, kind) = match slot {
+                None => (2.0 * (lx + ly), 4.0, 0),
+                Some(s) => {
+                    let (_, ss) = corners(s);
+                    let stubs = ly - ss[1];
+                    if len == 5.0 {
+                        (2.0 * lx + ly + stubs, 4.0, 1)
+                    } else {
+                        (2.0 * lx + ly + stubs + 2.0 * x0, 4.0 - FRAC_PI_2, 2)
+                    }
+                }
+            };
+            let p = |y: f64| lin * y - quad * y * y;
+            let ell = |y: f64| lin - 2.0 * quad * y;
+            let added = ends(|h| p(reach(r, h)), 0.0, r);
+            let round = integrate(|b| ell(r - r * b.pcos()) * r, 0.0, FRAC_PI_2);
+            let (v_base, a_base) = match slot {
+                None => (
+                    oracle_box(&base) - lx * ly * depth,
+                    2.0 * (oracle_area(&base)) + 2.0 * (lx + ly) * depth,
+                ),
+                Some(s) => {
+                    let (so, ss) = corners(s);
+                    let (wd, x) = (ss[1], so[0] + ss[0] - 0.5);
+                    (
+                        oracle_box(&base) - lx * ly * depth - x * wd * depth,
+                        2.0 * oracle_area(&base) + 2.0 * (lx + ly) * depth + 2.0 * x * depth
+                            - 2.0 * wd * depth,
+                    )
+                }
+            };
+            let (s, _) = spandrel(r);
+            let cut = if kind == 0 { 0.0 } else { 2.0 };
+            let want_v = v_base + added;
+            let want_a = a_base - p(r) - lin * r + round + cut * s;
+            let (got_v, got_a) = (e.result_volume.unwrap(), e.result_area.unwrap());
+            assert!(
+                (got_v - want_v).abs() < 1e-11 * want_v,
+                "{kind}: {got_v} {want_v}"
+            );
+            assert!(
+                (got_a - want_a).abs() < 1e-11 * want_a,
+                "{kind}: {got_a} {want_a}"
+            );
+            seen.insert(kind);
+            // The shape holds the fill as the runs define it, in the closed pocket.
+            if kind == 0 {
+                let x1 = x0 + lx;
+                let y1 = y0 + ly;
+                let mut sampler = Rng::new(3);
+                for _ in 0..400 {
+                    let q = [
+                        sampler.range(x0, x1),
+                        sampler.range(y0, y1),
+                        sampler.range(z, z + r),
+                    ];
+                    let hz = q[2] - z;
+                    let depths = [q[1] - y0, x1 - q[0], y1 - q[1], q[0] - x0];
+                    let filled = depths.iter().any(|&d| d <= reach(r, hz));
+                    let margin = depths
+                        .iter()
+                        .map(|&d| (d - reach(r, hz)).abs())
+                        .fold(f64::INFINITY, f64::min);
+                    if margin > 1e-6 {
+                        assert_eq!(oracle::contains(&want, q), filled, "{q:?}");
+                    }
+                }
+            }
+        }
+        assert_eq!(seen.len(), 3, "{seen:?}");
+    }
+
+    /// The block's volume, and half its area: the base's first part.
+    fn oracle_box(base: &Shape) -> f64 {
+        block_of(base).iter().product()
+    }
+
+    fn oracle_area(base: &Shape) -> f64 {
+        let b = block_of(base);
+        b[0] * b[1] + b[0] * b[2] + b[1] * b[2]
+    }
+
+    fn block_of(base: &Shape) -> Vec3 {
+        let mut s = base;
+        loop {
+            match s {
+                Shape::Bool(_, a, _) => s = a,
+                Shape::Prim(Primitive::Box { size, .. }) => return *size,
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    /// The chamfered pocket's runs taken slice by slice: at height `h` each run's fill reaches
+    /// `w(h)` from its side wall, along its run and `min(t, c)` past each chamfer's foot at depth
+    /// `t`; it covers the chamfer `√2·min(w, c)` across and the end wall `max(w − c, 0)`.
+    #[test]
+    fn runs_past_chamfers_meet_their_slices() {
+        let mut rng = Rng::new(9);
+        let (mut narrow, mut wide) = (0, 0);
+        for _ in 0..40 {
+            let (base, want, e) = runs_on_past_a_narrow_chamfer(&mut rng);
+            let (r, points) = parts(&e);
+            let z = points[0][2];
+            let Shape::Bool(_, block, pocket) = &base else {
+                unreachable!()
+            };
+            let Shape::Prim(Primitive::Extrude { profile, .. }) = &**pocket else {
+                unreachable!()
+            };
+            let Shape::Prim(Primitive::Box { size, .. }) = &**block else {
+                unreachable!()
+            };
+            let lp = &profile.loops[0];
+            let (Seg::Line { a: p0, b: p1 }, Seg::Line { b: p2, .. }) = (&lp[0], &lp[1]) else {
+                unreachable!()
+            };
+            let (run, c) = (p1[0] - p0[0], p2[1] - p1[1]);
+            let depth = 10.0 - z;
+            let v0 = size.iter().product::<f64>() - profile.area() * depth;
+            let a0 = 2.0 * (size[0] * size[1] + size[0] * size[2] + size[1] * size[2])
+                + profile.perimeter() * depth;
+            let p = |y: f64| {
+                y * run
+                    + 2.0
+                        * if y < c {
+                            y * y / 2.0
+                        } else {
+                            c * c / 2.0 + c * (y - c)
+                        }
+            };
+            let ell = |y: f64| run + 2.0 * y.min(c);
+            // Split where the reach passes the chamfer's leg, and where the arc's depth does.
+            let hc = if c < r { reach(r, c) } else { 0.0 };
+            let split = |f: &dyn Fn(f64) -> f64| ends(f, 0.0, hc) + ends(f, hc, r);
+            let added = split(&|h| p(reach(r, h)));
+            let bc = if c < r {
+                (1.0 - c / r).acos()
+            } else {
+                FRAC_PI_2
+            };
+            let round = integrate(|b| ell(r - r * b.pcos()) * r, 0.0, bc)
+                + integrate(|b| ell(r - r * b.pcos()) * r, bc, FRAC_PI_2);
+            let chamfer = split(&|h| SQRT_2 * reach(r, h).min(c));
+            let end = split(&|h| (reach(r, h) - c).max(0.0));
+            let want_v = v0 + 2.0 * added;
+            let want_a = a0 + 2.0 * (-p(r) - r * run + round - 2.0 * chamfer - 2.0 * end);
+            let (got_v, got_a) = (e.result_volume.unwrap(), e.result_area.unwrap());
+            assert!((got_v - want_v).abs() < 1e-11 * want_v, "{got_v} {want_v}");
+            assert!((got_a - want_a).abs() < 1e-11 * want_a, "{got_a} {want_a}");
+            if c < r {
+                narrow += 1
+            } else {
+                wide += 1
+            }
+            // The shape: a point by the front run is filled where its depth from the side wall is
+            // within the reach and it lies on the pocket's side of each chamfer.
+            let (x0, y0) = (p0[0] - c, p0[1]);
+            let x1 = p1[0] + c;
+            let mut sampler = Rng::new(4);
+            for _ in 0..300 {
+                let q = [
+                    sampler.range(x0, x1),
+                    sampler.range(y0, y0 + r),
+                    sampler.range(z, z + r),
+                ];
+                let (d, hz) = (q[1] - y0, q[2] - z);
+                let past = (x0 + c - q[0]).max(q[0] - (x1 - c));
+                let in_pocket = past <= d.min(c);
+                let filled = d <= reach(r, hz);
+                let held = !in_pocket || filled;
+                let margin = (d - reach(r, hz)).abs().min((past - d.min(c)).abs());
+                if margin > 1e-6 {
+                    assert_eq!(oracle::contains(&want, q), held, "{q:?}");
+                }
+            }
+        }
+        assert!(narrow > 10 && wide > 5, "{narrow} {wide}");
+    }
+
+    /// The worked figures of the spec, from an independent script: block 30 × 20 × 10, pocket
+    /// [5, 25] × [5, 15] from z = 4, r = 1.5; and its corners chamfered 0.6, two runs named.
+    #[test]
+    fn the_spec_s_worked_figures() {
+        let (s, c) = spandrel(1.5);
+        let v = 4800.0 + 60.0 * s - 4.0 * c;
+        let a = 2560.0 + area_change(1.5, 60.0, 4.0, 0.0);
+        assert!((v - 4827.676998353076).abs() < 1e-9, "{v}");
+        assert!((a - 2520.0973355292326).abs() < 1e-9, "{a}");
+        let (e, _, _) = end_integrals(1.5, 0.6);
+        assert!((e - 0.1428260711868124).abs() < 1e-13, "{e}");
+        let slot = 4680.0 + 66.0 * s - 4.0 * c + FRAC_PI_2 * c;
+        assert!((slot - 4711.082373772012).abs() < 1e-9, "{slot}");
+    }
+}
