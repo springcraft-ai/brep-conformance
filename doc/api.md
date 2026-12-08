@@ -678,12 +678,14 @@ within the ball's reach, either is a result.
 `edges` must name one edge or more, `radius` must be positive, and the ball must fit. The ball fits
 when its contact with each face stays on that face, except where the fillet runs on past a smooth
 edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
-described below. Where the edge curves, no contact may lie farther from the edge, toward the edge's
-centre of curvature, than the edge's radius of curvature: past that the fillet would cross itself.
-At a convex edge, the result is `s` less the material between the ball's sweep and the edge. At a
-concave edge, the result is `s` with the space between the ball's sweep and the edge filled. Where
-the two faces are planes, or surfaces of revolution meeting round a circle, the section across the
-edge is the circle of `radius` tangent to both faces' traces. `s` is left as it was.
+described below. Where the edge curves so tightly that a contact would lie farther from the edge,
+toward the edge's centre of curvature, than the edge's radius of curvature, the ball still fits: the
+fillet would cross itself there, and is as described below for a chain that turns more tightly than
+the ball can follow. At a convex edge, the result is `s` less the material between the ball's sweep
+and the edge. At a concave edge, the result is `s` with the space between the ball's sweep and the
+edge filled. Where the two faces are planes, or surfaces of revolution meeting round a circle, the
+section across the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it
+was.
 
 A fillet swallows a face too narrow for its ball. Take a narrow face `N` between two faces `A` and
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
