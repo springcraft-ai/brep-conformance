@@ -1068,9 +1068,9 @@ pub(super) fn hole_rims_past_their_limit(r: &mut Rng) -> Drawn {
 
 /// The crown of [`vane_on_a_crown`]: a sphere of radius 800 about `(0, 0, c)`, `c = 3 − 100√63`,
 /// so a disc of radius 100 under it is 3 high at its rim.
-const CROWN: f64 = 800.0;
+pub(super) const CROWN: f64 = 800.0;
 
-fn crown_centre() -> f64 {
+pub(super) fn crown_centre() -> f64 {
     3.0 - 100.0 * 63f64.sqrt()
 }
 
@@ -1084,7 +1084,7 @@ fn crown_height(rad: f64, x: f64, y: f64) -> (f64, f64, f64) {
 /// The obround of half-width `half` about the segment from (22, 0) to (88, 0), counter-clockwise
 /// from `(22, −half)`, at arc length `t` (taken round its length): the point, the unit tangent and
 /// the outward unit normal.
-fn obround(half: f64, t: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
+pub(super) fn obround(half: f64, t: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
     let side = 66.0;
     let arc = PI * half;
     let t = t.rem_euclid(2.0 * (side + arc));
@@ -1112,11 +1112,11 @@ fn obround(half: f64, t: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
 /// from the crown's centre over the obround offset by 4 (the vane's half-width and the radius),
 /// and every point of the round lies 2 from that curve; chamfered 1, in each plane square to the
 /// edge the cut is the chord between the points 1 straight from the edge on the wall and on the
-/// crown, found by Newton's method. Both are known point for point (the truth, Q10), the volume
-/// only within bounds: sound. Outside a box about the foot the solid is unchanged (Q4): the disc
-/// by Pappus, the box's share of it, and the vane's share of the disc, by the suite's quadrature
-/// over the obround; the round meets the wall and the crown tangentially just past its contacts
-/// (Q6), and the ball's inside stays empty (Q9).
+/// crown, found by Newton's method. Both are known point for point (the truth), and so are their
+/// volume and area ([`super::vane`]): the base's volume is the disc by Pappus and the vane less
+/// its share of the disc, by the suite's quadrature over the obround; the blend's fill is the
+/// divergence theorem over the ring it fills, and its area the canal surface's element or the
+/// ruled chord's.
 pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
     let c = crown_centre();
     let up_from = (3.0 - c).patan2(100.0);
@@ -1171,17 +1171,12 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
         + ends(22.0, FRAC_PI_2);
     let obround_area = 66.0 * 4.0 + PI * 4.0;
     let base_v = disc.volume() + vane.volume() - shared;
+    let disc_area = disc.area();
     let base = Shape::bool(Op::Union, Shape::from(disc), Shape::from(vane));
-    // The zone: the obround's box grown by 6, from the vane's floor to 6 over the crown's
-    // highest point in it.
-    let (zx, zy) = ([14.0, 96.0], [-8.0, 8.0]);
-    let top = crown_height(CROWN, zx[0], 0.0).0 + 6.0;
-    let zone = axis_box([zx[0], zy[0], 1.0], [zx[1], zy[1], top]);
-    let in_zone = integrate2(over, zx, zy) + obround_area * (top - 1.0) - shared;
     let length = |half: f64| 2.0 * (66.0 + PI * half);
     let round = r.next_u64().is_multiple_of(2);
     let crown_point = [0.0, 0.0, c];
-    let (sweep, act, size, least, most) = if round {
+    let (sweep, act, size, measures) = if round {
         let rad = 2.0;
         let big = CROWN + rad;
         let spine = crate::swept::Spine::sample(
@@ -1201,10 +1196,6 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
             8192,
             true,
         );
-        // The section between the wall and the crown, which meet at 90° give or take the
-        // crown's slope, atan 0.116 at most within the box: r²(cot(α/2) − (π − α)/2) for α
-        // from π/2 − 0.116 to π/2 + 0.116, along the centre's path or its straight runs.
-        let section = |alpha: f64| rad * rad * (1.0 / (alpha / 2.0).ptan() - (PI - alpha) / 2.0);
         (
             crate::swept::Sweep {
                 spine,
@@ -1216,8 +1207,7 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
             },
             Act::Fillet,
             rad,
-            0.5 * section(FRAC_PI_2 + 0.116) * 132.0,
-            1.2 * section(FRAC_PI_2 - 0.116) * length(4.0),
+            super::vane::round_measures(rad),
         )
     } else {
         let d = 1.0;
@@ -1289,8 +1279,7 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
             },
             Act::Chamfer,
             d,
-            0.5 * 0.5 * d * d * 132.0,
-            1.2 * 0.6 * d * d * length(2.0),
+            super::vane::chamfer_measures(d),
         )
     };
     let truth = crate::swept::Truth {
@@ -1299,29 +1288,15 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
         cut: vec![],
         join: vec![],
     };
-    let mut contacts = Vec::new();
-    let mut away = Vec::new();
-    if round {
-        for t in [33.0, 66.0 + PI * 2.0, 99.0 + PI * 4.0] {
-            let (p, _, n) = obround(4.0, t);
-            let centre = lift(CROWN + 2.0, p);
-            // Up the wall past its contact, and out along the crown past its.
-            contacts.push((
-                [p[0] - 2.0 * n[0], p[1] - 2.0 * n[1], centre[2] + 1.0],
-                [n[0], n[1], 0.0],
-            ));
-            let q =
-                [0, 1, 2].map(|k| centre[k] + 2.0 * (crown_point[k] - centre[k]) / (CROWN + 2.0));
-            let past = lift(CROWN, [q[0] + n[0], q[1] + n[1]]);
-            contacts.push((past, [0, 1, 2].map(|k| (past[k] - crown_point[k]) / CROWN)));
-            let inward = [0, 1, 2]
-                .map(|k| -[n[0], n[1], 0.0][k] + (crown_point[k] - centre[k]) / (CROWN + 2.0));
-            let l = inward.iter().map(|v| v * v).sum::<f64>().sqrt();
-            away.push([0, 1, 2].map(|k| centre[k] + 1.8 * inward[k] / l));
-        }
-    }
+    // The disc's area, less the crown inside the blend's contact curve, plus the wall above its
+    // contact curve, the vane's top and the blend.
+    let area =
+        disc_area - measures.crown_inside + measures.wall_above + obround_area + measures.blend;
     let (p, ..) = obround(2.0, r.range(0.05, 0.95) * length(2.0));
     let exact = Exact {
+        result_volume: Some(base_v + measures.fill),
+        result_area: Some(area),
+        truth: Some(truth),
         variant: Some("fillets/posts-on-a-ball"),
         chain: Some(vec![Step::Act(super::rolling::blend(
             act,
@@ -1329,20 +1304,6 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
             size,
             vec![],
         ))]),
-        sound: Some(Sound {
-            zone: Some(zone.into()),
-            outside: base_v - in_zone,
-            least: base_v + least,
-            most: base_v + most,
-            betti: [1, 0, 0],
-            contacts,
-            away,
-            limits: Some(Limits::Swept {
-                inner: Box::new(truth.clone()),
-                outer: Box::new(truth),
-            }),
-            ..Default::default()
-        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -1666,9 +1627,7 @@ mod tests {
             let Some(Step::Act(f)) = exact.chain.as_ref().and_then(|c| c.first()) else {
                 panic!("one act");
             };
-            let Some(Limits::Swept { inner, .. }) = exact.sound.unwrap().limits else {
-                panic!("swept limits");
-            };
+            let inner = exact.truth.expect("the truth");
             let mut filled = 0;
             for _ in 0..3000 {
                 let (x, y) = (jitter.range(30.0, 80.0), jitter.range(-4.5, -2.0));
