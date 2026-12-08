@@ -555,6 +555,45 @@ pub(super) fn straight_edge_plane_and_bore(r: &mut Rng) -> Drawn {
 mod tests {
     use super::*;
 
+    /// The round's face over the rim's span by Gray's tube formula, against the area of the
+    /// face itself, `∫∫ |X_y × X_α| dα dy` with `X = c + r(d₁ cos α + e sin α)` over the arc
+    /// between the contacts, its y derivative by central differences.
+    #[test]
+    fn the_rim_s_ride_meets_its_face_s_area() {
+        let rim = HoleRim {
+            wall: 12.0,
+            r: 1.5,
+            hole: 2.5,
+            mid: 6.0,
+            high: 3.25,
+        };
+        let at = |y: f64, a: f64| {
+            let (c, _, _, [da, db]) = rim.spine(y);
+            let k = dot3(da, db);
+            let e2 = unit3(sub3(db, mul3(da, k)));
+            let theta = k.pacos();
+            let (s, co) = (a * theta).psin_cos();
+            (add3(c, mul3(add3(mul3(da, co), mul3(e2, s)), rim.r)), theta)
+        };
+        let g = |y: f64| {
+            let eps = 1e-5;
+            crate::swept::gauss(
+                &|a: f64| {
+                    let dy = mul3(sub3(at(y + eps, a).0, at(y - eps, a).0), 0.5 / eps);
+                    let da = mul3(sub3(at(y, a + eps).0, at(y, a - eps).0), 0.5 / eps);
+                    dot3(cross3(dy, da), cross3(dy, da)).sqrt()
+                },
+                0.0,
+                1.0,
+                8,
+            )
+        };
+        let h = rim.half_span();
+        let direct = 2.0 * crate::swept::gauss(&g, rim.mid, rim.mid + h, 16);
+        let gray = rim.ride_face();
+        assert!((gray - direct).abs() < 1e-7 * direct, "{gray} {direct}");
+    }
+
     fn turned_volume(lp: Vec<Seg>) -> f64 {
         revolved(lp).volume()
     }
@@ -1405,6 +1444,46 @@ impl HoleRim {
         plain + 2.0 * ride
     }
 
+    /// The round's face over the rim's span, by symmetry twice its half: the ball's arc between
+    /// its contacts swept along its centre, `∫ r(|c′|Θ − r w·c″/|c′|) dy`, Θ the arc's angle and
+    /// w the integral of its unit direction (Gray's tube, as for the volume).
+    pub(super) fn ride_face(&self) -> f64 {
+        let r = self.r;
+        let g = |y: f64| {
+            let (_, d1, d2, [da, db]) = self.spine(y);
+            let k = dot3(da, db);
+            let e2 = unit3(sub3(db, mul3(da, k)));
+            let theta = k.pacos();
+            let (sn, co) = theta.psin_cos();
+            let w = add3(mul3(da, sn), mul3(e2, 1.0 - co));
+            let speed = dot3(d1, d1).sqrt();
+            r * (speed * theta - r * dot3(w, d2) / speed)
+        };
+        let h = self.half_span();
+        2.0 * super::pairs::doubling(&g, self.mid, self.mid + h, 1e-11)
+    }
+
+    /// The result's area after the round along `len` of wall, on a base of area `base`: less the
+    /// floor between the floor's contact and the wall, `∫ (wall − x) dy` (r beyond the rim's
+    /// span; within it, the centre's distance from the wall); less the wall below the wall's
+    /// contact (r high) and, within the span, below the hole, where the ball rides the rim (each
+    /// section's plane meets the wall in the vertical line from the foot to the rim's point):
+    /// `2h·high − (h (high − r) + R² asin(h/R))`, the circle segment's part under the chord
+    /// taken from the rectangle; plus the round's face, and the section `r²(1 − π/4)` at each end,
+    /// added where the round fills and taken where it cuts.
+    pub(super) fn result_area(&self, len: f64, fill: bool, base: f64) -> f64 {
+        let (r, h, big) = (self.r, self.half_span(), self.hole);
+        let straight = len - 2.0 * h;
+        let reach = |y: f64| self.wall - self.centre_x(y).0;
+        let floor =
+            r * straight + 2.0 * super::pairs::doubling(&reach, self.mid, self.mid + h, 1e-11);
+        let below = 2.0 * h * self.high - (h * (self.high - r) + big * big * (h / big).pasin());
+        let wall = r * straight + below;
+        let face = 0.5 * PI * r * straight + self.ride_face();
+        let ends = 2.0 * r * r * (1.0 - FRAC_PI_4);
+        base - floor - wall + face + if fill { ends } else { -ends }
+    }
+
     fn truth(&self, base: Shape, len: f64, fill: bool) -> crate::swept::Truth {
         let spine = crate::swept::Spine::sample(
             |y| {
@@ -1452,14 +1531,20 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
     let swept = rim.swept_volume(len);
     let mirror = r.next_u64().is_multiple_of(2);
     let hole = rod([9.0, 6.0, 3.25], [17.0, 6.0, 3.25], 2.5);
+    let base_area;
     let (base, volume) = if mirror {
         let block = axis_box([0.0; 3], [12.0, 12.0, 9.0]);
         let v = 1296.0 + 31.25 * PI - swept;
+        // The block's faces, the rod's side and end beyond the block, the disc it covers gone.
+        base_area = 720.0 + 25.0 * PI;
         (Shape::bool(Op::Union, block, hole), v)
     } else {
         let plate = axis_box([0.0, 0.0, -4.0], [24.0, 12.0, 0.0]);
         let wall = axis_box([12.0, 0.0, 0.0], [15.0, 12.0, 9.0]);
         let v = 1476.0 - 18.75 * PI + swept;
+        // The plate's and wall's faces less the 3 × 12 where they meet, less the hole's two
+        // discs, plus its bore through the wall.
+        base_area = 864.0 + 342.0 - 72.0 - 12.5 * PI + 15.0 * PI;
         (
             Shape::bool(Op::Difference, Shape::bool(Op::Union, plate, wall), hole),
             v,
@@ -1481,6 +1566,7 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         truth: Some(truth),
+        result_area: Some(rim.result_area(len, !mirror, base_area)),
         variant: Some("fillets/rides-a-hole-rim"),
         ..Default::default()
     };
