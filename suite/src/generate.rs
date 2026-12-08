@@ -9157,6 +9157,150 @@ fn invalid_point(r: &mut Rng) -> FeatureDraw {
 mod tests {
     use super::*;
 
+    fn cross(a: Vec3, b: Vec3) -> Vec3 {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    /// Whether `p` is on the boundary of `want`, where `n` crosses it there: `want` holds the
+    /// point a step along `n` on one side and not on the other.
+    fn on_boundary(want: &Shape, p: Vec3, n: Vec3) -> bool {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let side = |s: f64| crate::oracle::contains(want, [0, 1, 2].map(|k| p[k] + s * n[k] / len));
+        side(1e-7) != side(-1e-7)
+    }
+
+    /// The rectangle `[a0, a1] × [b0, b1]` as a loop.
+    pub(super) fn rect(a0: f64, b0: f64, a1: f64, b1: f64) -> Profile {
+        let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+        Profile {
+            loops: vec![vec![
+                line([a0, b0], [a1, b0]),
+                line([a1, b0], [a1, b1]),
+                line([a1, b1], [a0, b1]),
+                line([a0, b1], [a0, b0]),
+            ]],
+        }
+    }
+
+    /// The square of side `r` at `corner`, reaching along `±a` and `±b` by the signs `s`, less the
+    /// disc of radius `r` about its far corner: the section of a round of radius `r` in the corner.
+    pub(super) fn spandrel(corner: [f64; 2], s: [f64; 2], r: f64) -> Profile {
+        let c = [corner[0] + s[0] * r, corner[1] + s[1] * r];
+        // From the contact on the `a` side, below the centre, to the one on the `b` side.
+        let start = (-s[1]).atan2(0.0);
+        let mut sweep = 0f64.atan2(-s[0]) - start;
+        if sweep > PI {
+            sweep -= TAU;
+        } else if sweep < -PI {
+            sweep += TAU;
+        }
+        Profile {
+            loops: vec![vec![
+                Seg::Line {
+                    a: corner,
+                    b: [c[0], corner[1]],
+                },
+                Seg::Arc {
+                    center: c,
+                    radius: r,
+                    start,
+                    sweep,
+                },
+                Seg::Line {
+                    a: [corner[0], c[1]],
+                    b: corner,
+                },
+            ]],
+        }
+    }
+
+    /// A plane of a result's boundary, its points `o + a·u + b·v` for (a, b) in `lo..hi`, and the
+    /// faces the result has in it there: the union of the loops signed `+1`, apart from each
+    /// other, less those signed `−1`, each within a `+1` loop.
+    pub(super) struct Plane {
+        pub o: Vec3,
+        pub u: Vec3,
+        pub v: Vec3,
+        pub lo: [f64; 2],
+        pub hi: [f64; 2],
+        pub faces: Vec<(f64, Profile)>,
+    }
+
+    impl Plane {
+        /// The faces' area, by Green's theorem on each loop, once a grid of points over the
+        /// rectangle shows that `want`'s boundary in the plane there is the faces and nothing else.
+        pub(super) fn area(&self, want: &Shape) -> f64 {
+            const GRID: usize = 48;
+            let n = cross(self.u, self.v);
+            for i in 0..GRID {
+                for j in 0..GRID {
+                    // Shifted off the grid by irrational fractions, clear of the faces' edges.
+                    let a = self.lo[0]
+                        + (i as f64 + 0.381_966_011_25) / GRID as f64 * (self.hi[0] - self.lo[0]);
+                    let b = self.lo[1]
+                        + (j as f64 + 0.732_050_807_57) / GRID as f64 * (self.hi[1] - self.lo[1]);
+                    let p = [0, 1, 2].map(|k| self.o[k] + a * self.u[k] + b * self.v[k]);
+                    let held = |s: f64| {
+                        self.faces
+                            .iter()
+                            .any(|(sign, f)| *sign == s && f.contains([a, b]))
+                    };
+                    let listed = held(1.0) && !held(-1.0);
+                    assert_eq!(on_boundary(want, p, n), listed, "at {p:?}");
+                }
+            }
+            self.faces.iter().map(|(s, f)| s * f.area().abs()).sum()
+        }
+    }
+
+    /// The area of the surface `f` over the unit square, once points of it are shown to lie on
+    /// `want`'s boundary. Triangles on an `n × n` grid, two to a cell, err from the area by
+    /// `c₂h² + c₄h⁴ + …` in even powers alone, since the pair in a cell is symmetric about the
+    /// cell's centre; meshes at n = 128, 256 and 512 and Richardson's extrapolation twice
+    /// (L. F. Richardson, *Phil. Trans. R. Soc. A* 226, 1927) take out the first two terms.
+    pub(super) fn surface_area(want: &Shape, f: impl Fn(f64, f64) -> Vec3) -> f64 {
+        for i in 0..7 {
+            for j in 0..7 {
+                let (u, v) = ((i as f64 + 0.5) / 7.0, (j as f64 + 0.5) / 7.0);
+                let h = 1e-6;
+                let d = |a: Vec3, b: Vec3| [0, 1, 2].map(|k| b[k] - a[k]);
+                let n = cross(d(f(u - h, v), f(u + h, v)), d(f(u, v - h), f(u, v + h)));
+                assert!(on_boundary(want, f(u, v), n), "at {:?}", f(u, v));
+            }
+        }
+        let mesh = |n: usize| {
+            let pts: Vec<Vec<Vec3>> = (0..=n)
+                .map(|i| {
+                    (0..=n)
+                        .map(|j| f(i as f64 / n as f64, j as f64 / n as f64))
+                        .collect()
+                })
+                .collect();
+            let tri = |a: Vec3, b: Vec3, c: Vec3| {
+                let m = cross(
+                    [0, 1, 2].map(|k| b[k] - a[k]),
+                    [0, 1, 2].map(|k| c[k] - a[k]),
+                );
+                0.5 * (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt()
+            };
+            let mut sum = 0.0;
+            for i in 0..n {
+                for j in 0..n {
+                    let (p, q, r, s) = (pts[i][j], pts[i + 1][j], pts[i + 1][j + 1], pts[i][j + 1]);
+                    sum += tri(p, q, r) + tri(p, r, s);
+                }
+            }
+            sum
+        };
+        let (a, b, c) = (mesh(128), mesh(256), mesh(512));
+        let (ab, bc) = ((4.0 * b - a) / 3.0, (4.0 * c - b) / 3.0);
+        (16.0 * bc - ab) / 15.0
+    }
+
     #[test]
     fn a_loft_stretched_by_scaled_prim_stretches_its_top_with_its_profile() {
         // A loft's top is its profile scaled by `scale`; stretching the case's lengths by 10

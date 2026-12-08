@@ -2338,7 +2338,14 @@ fn over_square(g: &impl Fn(f64, f64) -> f64, panels: usize) -> f64 {
 /// One case of `ends-on-a-spline-face` on the curved slab: the post (0), the pit (1), the post
 /// flush with the slab's front face (2) or the post leaning 10° (3), its edge at the section's
 /// corner `corner` (with `out` the signs out of the section) blended at `s`. `(base, want,
-/// volume, a point of the edge)`.
+/// volume, area, a point of the edge)`.
+///
+/// The area is the slab's, less the part of the top the blended post stands on (or the pit
+/// opens), with the post's (or pit's) sides and its top (or floor), the blended section: the
+/// sides are ruled along the axis, so they hold `∮ (length above the top) ds` round the
+/// section's boundary, and the part of the top holds `∫∫ |N| / |N·d| dA` over the section,
+/// `N = (−f_x, −f_y, 1)` the top's normal where the axis `d` through the point meets it (the
+/// area's projection along `d`).
 fn curved_post_case(
     kind: usize,
     corner: P2,
@@ -2346,7 +2353,7 @@ fn curved_post_case(
     fillet: bool,
     s: f64,
     panels: usize,
-) -> (Shape, Shape, f64, Vec3) {
+) -> (Shape, Shape, f64, f64, Vec3) {
     let slab = curved_slab();
     let prim: Shape = slab.primitive().into();
     let slab_volume = slab.volume();
@@ -2392,6 +2399,31 @@ fn curved_post_case(
         corner[1],
         0.5 * (post.foot(&slab, corner[0], corner[1]) + post.length),
     );
+    // The top's area over the section's point (a, b), per unit of the section's area. The pit is
+    // the upright post's section.
+    let shaft = if kind == 1 {
+        Post::upright(8.0, 8.0)
+    } else {
+        post
+    };
+    let stretch = |a: f64, b: f64| {
+        let p = shaft.at(a, b, shaft.foot(&slab, a, b));
+        let f = slab.top(p[0], p[1]);
+        let n = [-f[1], -f[2], 1.0];
+        dot3(n, n).sqrt() / dot3(n, shaft.d).abs()
+    };
+    let corner_area = if fillet {
+        s * s * (1.0 - FRAC_PI_4)
+    } else {
+        s * s / 2.0
+    };
+    let trace =
+        over_square(&stretch, panels) - over_corner(&stretch, corner, out, fillet, s, panels);
+    let faces = |side: &dyn Fn(f64, f64) -> f64| {
+        slab.area(panels) - trace
+            + (16.0 - corner_area)
+            + round_section(side, corner, out, fillet, s, panels)
+    };
     if kind == 1 {
         let pit = axis_box([8.0, 8.0, 2.0], [12.0, 12.0, 20.0]);
         let base = Shape::bool(Op::Difference, prim.clone(), pit.clone());
@@ -2403,6 +2435,7 @@ fn curved_post_case(
         let depth = |a: f64, b: f64| slab.top(8.0 + a, 8.0 + b)[0] - 2.0;
         let volume = slab_volume - over_square(&depth, panels)
             + over_corner(&depth, corner, out, fillet, s, panels);
+        let area = faces(&depth);
         let point = [
             8.0 + corner[0],
             8.0 + corner[1],
@@ -2412,6 +2445,7 @@ fn curved_post_case(
             base.clone(),
             Shape::bool(Op::Union, base, fill),
             volume,
+            area,
             point,
         );
     }
@@ -2424,7 +2458,43 @@ fn curved_post_case(
     );
     let volume = slab_volume + over_square(&above, panels)
         - over_corner(&above, corner, out, fillet, s, panels);
-    (base, want, volume, edge_point)
+    (base, want, volume, faces(&above), edge_point)
+}
+
+/// `∮ g ds` round the boundary of the square `[0, 4]²` with its corner `corner` blended at `s`
+/// (`out` the signs from the corner out of it): the square's four sides less the two legs the
+/// blend cuts off, with the quarter circle about `corner − out·s` or the chord. Eight-point
+/// Gauss–Legendre on `panels` panels along each piece.
+fn round_section(
+    g: &dyn Fn(f64, f64) -> f64,
+    corner: P2,
+    out: P2,
+    fillet: bool,
+    s: f64,
+    panels: usize,
+) -> f64 {
+    let along = |f: &dyn Fn(f64) -> f64, len: f64| swept::gauss(&|t| f(t), 0.0, len, panels);
+    let sides = along(&|t| g(t, 0.0) + g(t, 4.0) + g(0.0, t) + g(4.0, t), 4.0);
+    let legs = along(
+        &|t| g(corner[0] - out[0] * t, corner[1]) + g(corner[0], corner[1] - out[1] * t),
+        s,
+    );
+    let c = [corner[0] - out[0] * s, corner[1] - out[1] * s];
+    let cut = if fillet {
+        along(
+            &|phi| {
+                let (sn, cs) = phi.psin_cos();
+                s * g(c[0] + out[0] * s * cs, c[1] + out[1] * s * sn)
+            },
+            FRAC_PI_2,
+        )
+    } else {
+        along(
+            &|t| SQRT_2 * g(corner[0] - out[0] * (s - t), corner[1] - out[1] * t),
+            s,
+        )
+    };
+    sides - legs + cut
 }
 
 /// `ends-on-a-spline-face` on a slab whose top curves both ways: an upright post on it, a pit in
@@ -2432,7 +2502,8 @@ fn curved_post_case(
 /// rounded or chamfered. The blend runs on and is cut by the top, so it takes or fills the
 /// section's corner piece along the axis, from the top to the post's top (or the pit's floor):
 /// `∫∫ (length above the top) dA` over that piece, the length in closed form for an upright post
-/// and by Brent's method along a leaning one. The result is a boolean of primitives.
+/// and by Brent's method along a leaning one; the area as [`curved_post_case`] says. The result
+/// is a boolean of primitives.
 pub(super) fn ends_on_a_curved_spline_face(r: &mut Rng) -> Drawn {
     let kind = (r.next_u64() % 4) as usize;
     let i = (r.next_u64() % 4) as usize;
@@ -2457,10 +2528,11 @@ pub(super) fn ends_on_a_curved_spline_face(r: &mut Rng) -> Drawn {
     } else {
         r.range(0.5, 1.8)
     };
-    let (base, want, volume, point) = curved_post_case(kind, corner, out, fillet, s, 4);
+    let (base, want, volume, area, point) = curved_post_case(kind, corner, out, fillet, s, 4);
     let act = if fillet { Act::Fillet } else { Act::Chamfer };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, vec![point], s, vec![]))]),
         variant: Some("fillets/ends-on-a-spline-face"),
         ..Default::default()
@@ -5401,6 +5473,166 @@ mod tests {
             );
         }
     }
+    /// The boundary of the square `[0, 4]²` with its corner `corner` blended at `s`, as a closed
+    /// polygon counter-clockwise, about `per` points a unit of length, with a point at each end of
+    /// each smooth piece.
+    fn blended_section(corner: P2, out: P2, fillet: bool, s: f64, per: f64) -> Vec<P2> {
+        let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        let mut pts: Vec<P2> = Vec::new();
+        let line = |pts: &mut Vec<P2>, a: P2, b: P2| {
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let n = ((len * per).ceil() as usize).max(1);
+            for i in 0..n {
+                let t = i as f64 / n as f64;
+                pts.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            }
+        };
+        let c = [corner[0] - out[0] * s, corner[1] - out[1] * s];
+        let k = (0..4).find(|&k| square[k] == corner).expect("a corner");
+        // Start just past the blended corner, on its outgoing side.
+        let next = square[(k + 1) % 4];
+        let toward = |p: P2, q: P2, d: f64| {
+            let l = (q[0] - p[0]).hypot(q[1] - p[1]);
+            [p[0] + (q[0] - p[0]) * d / l, p[1] + (q[1] - p[1]) * d / l]
+        };
+        let start = toward(corner, next, s);
+        let prev = square[(k + 3) % 4];
+        let end = toward(corner, prev, s);
+        line(&mut pts, start, next);
+        for j in 1..3 {
+            line(&mut pts, square[(k + j) % 4], square[(k + j + 1) % 4]);
+        }
+        line(&mut pts, prev, end);
+        if fillet {
+            let a0 = (end[1] - c[1]).atan2(end[0] - c[0]);
+            let mut a1 = (start[1] - c[1]).atan2(start[0] - c[0]);
+            while a1 < a0 {
+                a1 += TAU;
+            }
+            let n = ((s * (a1 - a0) * per).ceil() as usize).max(1);
+            for i in 0..n {
+                let a = a0 + (a1 - a0) * i as f64 / n as f64;
+                pts.push([c[0] + s * a.cos(), c[1] + s * a.sin()]);
+            }
+        } else {
+            line(&mut pts, end, start);
+        }
+        pts
+    }
+
+    /// A triangle's area.
+    fn tri(a: Vec3, b: Vec3, c: Vec3) -> f64 {
+        let n = cross3(sub3(b, a), sub3(c, a));
+        0.5 * dot3(n, n).sqrt()
+    }
+
+    /// The slab's faces as flat triangles, at `per` points a unit of length: its top on a grid,
+    /// its sides by the trapezoid rule.
+    fn meshed_slab_area(per: f64) -> f64 {
+        let slab = curved_slab();
+        let n = (20.0 * per) as usize;
+        let h = 20.0 / n as f64;
+        let top = |x: f64, y: f64| [x, y, slab.top(x, y)[0]];
+        // The front and back faces at x, and the side faces at y = x.
+        let sides = |t: f64| {
+            [top(t, 0.0), top(t, 20.0), top(0.0, t), top(20.0, t)]
+                .iter()
+                .map(|p| p[2])
+                .sum::<f64>()
+        };
+        let mut area = 400.0;
+        for i in 0..n {
+            for j in 0..n {
+                let (x, y) = (i as f64 * h, j as f64 * h);
+                let (p, q) = (top(x, y), top(x + h, y + h));
+                area += tri(p, top(x + h, y), q) + tri(p, q, top(x, y + h));
+            }
+            let t = i as f64 * h;
+            area += 0.5 * h * (sides(t) + sides(t + h));
+        }
+        area
+    }
+
+    /// What the post (or the pit) changes of the slab's faces, as flat triangles at `per` points
+    /// a unit of length: less the top's trace under the post (or over the pit), as a fan of rings
+    /// from the section's middle to its boundary polygon carried along the axis to the top, with
+    /// the sides as the strips between rulings, and the cap by the shoelace sum.
+    fn meshed_post_change(kind: usize, corner: P2, out: P2, fillet: bool, s: f64, per: f64) -> f64 {
+        let slab = curved_slab();
+        let mut area = 0.0;
+        let post = match kind {
+            2 => Post::upright(8.0, 0.0),
+            3 => Post::leaning(10f64.to_radians()),
+            _ => Post::upright(8.0, 8.0),
+        };
+        let poly = blended_section(corner, out, fillet, s, per);
+        let m = poly.len();
+        let rings = (2.0 * per) as usize;
+        let mid = [2.0, 2.0];
+        let on_top = |a: f64, b: f64| post.at(a, b, post.foot(&slab, a, b));
+        let grid: Vec<Vec<Vec3>> = (0..=rings)
+            .map(|j| {
+                let rho = j as f64 / rings as f64;
+                poly.iter()
+                    .map(|p| {
+                        on_top(
+                            mid[0] + rho * (p[0] - mid[0]),
+                            mid[1] + rho * (p[1] - mid[1]),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        for j in 0..rings {
+            for k in 0..m {
+                let l = (k + 1) % m;
+                area -= tri(grid[j][k], grid[j + 1][k], grid[j + 1][l]);
+                area -= tri(grid[j][k], grid[j + 1][l], grid[j][l]);
+            }
+        }
+        // The far end of each ruling: the post's top, or the pit's floor z = 2.
+        let far = |k: usize| {
+            let [a, b] = poly[k];
+            if kind == 1 {
+                post.at(a, b, 1.0)
+            } else {
+                post.at(a, b, post.length)
+            }
+        };
+        for k in 0..m {
+            let l = (k + 1) % m;
+            let (p, q) = (grid[rings][k], grid[rings][l]);
+            area += tri(p, q, far(l)) + tri(p, far(l), far(k));
+            area += 0.5 * (poly[k][0] * poly[l][1] - poly[l][0] * poly[k][1]);
+        }
+        area
+    }
+
+    /// Each kind of post and the pit, rounded and chamfered at a corner inside the slab and at one
+    /// on the post's side: the stated area against the faces as flat triangles at two sizes, their
+    /// error's leading h² term taken out (Richardson), to a part in 10⁹; and the stated area has
+    /// converged in its panels.
+    #[test]
+    fn a_curved_slabs_posts_area_meets_its_mesh() {
+        let slab = [meshed_slab_area(12.0), meshed_slab_area(24.0)];
+        for kind in 0..4 {
+            for (corner, out) in [([4.0, 4.0], [1.0, 1.0]), ([4.0, 0.0], [1.0, -1.0])] {
+                for (fillet, s) in [(true, 1.3), (false, 1.8)] {
+                    let area = curved_post_case(kind, corner, out, fillet, s, 4).3;
+                    let fine = curved_post_case(kind, corner, out, fillet, s, 8).3;
+                    assert!((area - fine).abs() < 1e-10 * area, "{area} {fine}");
+                    let coarse = slab[0] + meshed_post_change(kind, corner, out, fillet, s, 12.0);
+                    let finer = slab[1] + meshed_post_change(kind, corner, out, fillet, s, 24.0);
+                    let mesh = (4.0 * finer - coarse) / 3.0;
+                    assert!(
+                        (area - mesh).abs() < 1e-9 * area,
+                        "{kind} {corner:?} {fillet}: {area} against {mesh} ({coarse}, {finer})"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_curved_slabs_posts_have_converged_and_meet_the_plane_slabs_forms() {
         // Twice the panels move nothing past rounding.

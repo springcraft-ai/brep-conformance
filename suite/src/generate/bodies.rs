@@ -689,6 +689,24 @@ fn spandrel(from: [f64; 2], t: [f64; 2], n: [f64; 2], len: f64, r: f64) -> Shape
     Shape::bool(Op::Difference, corner, ball)
 }
 
+/// The area after the valley's foot is rounded `r`: the floor's prism, 6 deep, and the wall's,
+/// 5 deep, less the floor's profile twice where they meet at y = 0; then, along the flat and the
+/// ramp, 18 long, the round's quarter turn `πr/2` for the two strips `r` wide it takes; through the
+/// 30° turn about the round's axis, by Pappus, the round's quarter circle, its centre `ρ ∓ r` from
+/// the axis, `(π/6)·r((ρ ∓ r)π/2 ± r)`, for the floor's strip `(π/6)ρr` and the wall's annular
+/// sector `(π/12)(2ρr ∓ r²)`; and the spandrel `r²(1 − π/4)` added to each end face.
+fn valley_area(floor: &Primitive, wall: &Primitive, rho: f64, r: f64, ridge: bool) -> f64 {
+    let k = Valley { rho, ridge }.sign();
+    let shared = floor.volume() / 6.0;
+    let base = floor.area() + wall.area() - 2.0 * shared;
+    let turn = PI / 6.0;
+    let straight = (10.0 + RAMP) * r * (FRAC_PI_2 - 2.0);
+    let round = turn * r * ((rho - k * r) * FRAC_PI_2 + k * r);
+    let taken = turn * rho * r + turn / 2.0 * (2.0 * rho * r - k * r * r);
+    let ends = 2.0 * r * r * (1.0 - FRAC_PI_4);
+    base + straight + round - taken + ends
+}
+
 /// The foot of a wall on a floor that runs flat, through a valley round of radius `rho` (or a
 /// ridge) turning 30°, and up (or down) a ramp, rounded `r`: one tangent chain. The wall is square
 /// to the floor everywhere and the ends are square to the foot, so the fill is the square
@@ -792,6 +810,7 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
         .fold(base.clone(), |s, p| Shape::bool(Op::Union, s, p));
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(valley_area(&floor, &wall, rho, rad, ridge)),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![[r.range(-9.0, -1.0), 0.0, 0.0]],
@@ -921,6 +940,84 @@ mod tests {
         }
     }
 
+    /// The half cylinder's area against the prism it is: its profile, the half disc with each
+    /// chamfered corner cut by the chord between the contacts, twice, and the profile's perimeter
+    /// along the length; its volume, the profile's area along the length, as drawn.
+    #[test]
+    fn a_half_cylinders_chamfer_meets_its_prisms_area() {
+        let mut rng = Rng::new(1);
+        for _ in 0..12 {
+            let (base, f, _, exact) = half_cylinder_chamfers(&mut rng);
+            let Primitive::Extrude {
+                profile, height, ..
+            } = &base
+            else {
+                unreachable!()
+            };
+            let Seg::Arc { radius: big, .. } = profile.loops[0][1] else {
+                unreachable!()
+            };
+            let (d1, d2) = (f.size, f.radii.first().copied().unwrap_or(f.size));
+            let both = f.act == Act::Chamfer && f.points.len() == 2;
+            let ([bx, by], ..) = corner_cut(big, d1, d2);
+            let tb = by.patan2(bx);
+            let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+            let left = if both { -(big - d1) } else { -big };
+            let mut lp = vec![
+                line([left, 0.0], [big - d1, 0.0]),
+                line([big - d1, 0.0], [bx, by]),
+            ];
+            if both {
+                lp.push(Seg::Arc {
+                    center: [0.0, 0.0],
+                    radius: big,
+                    start: tb,
+                    sweep: PI - 2.0 * tb,
+                });
+                lp.push(line([-bx, by], [left, 0.0]));
+            } else {
+                lp.push(Seg::Arc {
+                    center: [0.0, 0.0],
+                    radius: big,
+                    start: tb,
+                    sweep: PI - tb,
+                });
+            }
+            let cut = prism(lp, 0.0, *height);
+            let (v, a) = (exact.result_volume.unwrap(), exact.result_area.unwrap());
+            assert!((cut.volume() - v).abs() < 1e-12 * v, "{} {v}", cut.volume());
+            assert!((cut.area() - a).abs() < 1e-12 * a, "{} {a}", cut.area());
+        }
+    }
+
+    /// The bored ball's area against its faces' closed forms: the ball's zone `2πRΔz` from the
+    /// lower rim to the chamfer's contact, the bore `2π·2` along its height to the chamfer, and the
+    /// chamfer's frustum `π(r₁ + r₂)` along its slant.
+    #[test]
+    fn a_bored_balls_chamfer_meets_its_faces_areas() {
+        let mut rng = Rng::new(4);
+        for _ in 0..6 {
+            let (_, f, want, exact) = bored_ball_chamfer(&mut rng);
+            let (on_bore, on_ball) = (f.size, f.radii[0]);
+            let (big, bore) = (5.0f64, 2.0f64);
+            let top = 21f64.sqrt();
+            // The contact on the ball: `on_ball` straight from the rim (2, √21), on the circle.
+            let Shape::Prim(Primitive::Revolve { profile, .. }) = want else {
+                unreachable!()
+            };
+            let Seg::Line { a: p, .. } = profile.loops[0][1] else {
+                unreachable!()
+            };
+            assert!(((p[0] - bore).hypot(p[1] - top) - on_ball).abs() < 1e-12);
+            let zone = TAU * big * (p[1] + top);
+            let side = TAU * bore * (2.0 * top - on_bore);
+            let cone = PI * (p[0] + bore) * (p[0] - bore).hypot(p[1] - (top - on_bore));
+            let got = exact.result_area.unwrap();
+            let want = zone + side + cone;
+            assert!((got - want).abs() < 1e-12 * want, "{got} {want}");
+        }
+    }
+
     /// The bored ball's contact on the ball is 1 (or 2) straight from the rim.
     #[test]
     fn a_bored_balls_chamfer_cuts_one_rim() {
@@ -982,6 +1079,190 @@ mod tests {
             assert!(
                 (got - fill).abs() < 0.03 * fill + 2.0 * cell,
                 "{got} {fill} {r}"
+            );
+        }
+    }
+
+    /// The valley's area face by face, each face built from the solid's own geometry and checked
+    /// against `want` (see `Plane` and `surface_area`): the planes by their faces' loops, the
+    /// wall's front from the round's contact line up, each end the wall's and the floor's ends
+    /// and the round's section; the floor's top and the round by meshes of their points along the
+    /// foot, the round as the ball's quarter turn about its centre `r` from the wall and from the
+    /// floor. To 10⁻¹⁰ of the whole, at every branch of the draw: a valley at 0.5ρ, ρ(1 − 10⁻⁵), ρ
+    /// and between, and a ridge at 0.5ρ and between, below ρ and above it.
+    #[test]
+    fn a_valleys_foot_meets_its_area() {
+        use super::super::tests::{Plane, rect, spandrel, surface_area};
+        let mut rng = Rng::new(8);
+        // The draws still wanted of each branch.
+        let mut wanted = [1u32, 1, 1, 2, 1, 3];
+        let mut ridge_above = false;
+        while wanted != [0; 6] || !ridge_above {
+            let (base, want, exact) = foot_through_a_valley_round(&mut rng);
+            let Shape::Bool(_, floor, wall) = &base else {
+                unreachable!()
+            };
+            let profile = |s: &Shape| match s {
+                Shape::Prim(Primitive::Extrude { profile, .. }) => profile.clone(),
+                _ => unreachable!(),
+            };
+            let (fp, wp) = (profile(floor), profile(wall));
+            let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
+                unreachable!()
+            };
+            let r = f.size;
+            let ridge = fp.loops[0]
+                .iter()
+                .any(|s| matches!(s, Seg::Arc { center, .. } if center[1] < 0.0));
+            let branch = match (ridge, r) {
+                (false, 0.5) => 0,
+                (false, x) if x == 1.0 - 1e-5 => 1,
+                (false, 1.0) => 2,
+                (false, _) => 3,
+                (true, 0.5) => 4,
+                (true, _) => 5,
+            };
+            if wanted[branch] == 0 && !(branch == 5 && r > 1.0 && !ridge_above) {
+                continue;
+            }
+            wanted[branch] = wanted[branch].saturating_sub(1);
+            ridge_above |= ridge && r > 1.0;
+
+            let rho = 1.0;
+            let v = Valley { rho, ridge };
+            let k = v.sign();
+            let (p1, t, n) = v.ramp();
+            let p2 = [p1[0] + RAMP * t[0], p1[1] + RAMP * t[1]];
+            // The square end at height z, and its distance along n from p2.
+            let at = |z: f64| [p2[0] + (z - p2[1]) / n[1] * n[0], z];
+            let w = |z: f64| (z - p2[1]) / n[1];
+            let axis = [0.0, k * rho];
+            let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+            let off = |q: [f64; 2], m: [f64; 2]| [q[0] + r * m[0], q[1] + r * m[1]];
+
+            // The wall's front, in (x, z): above the round's contact line, r along the floor's
+            // normal, which runs about the axis at ρ ∓ r through the turn.
+            let mut front = vec![line([-10.0, r], [0.0, r])];
+            if rho - k * r > 0.0 {
+                front.push(Seg::Arc {
+                    center: axis,
+                    radius: rho - k * r,
+                    start: -k * FRAC_PI_2,
+                    sweep: k * PI / 6.0,
+                });
+            }
+            front.extend([
+                line(off(p1, n), off(p2, n)),
+                line(off(p2, n), at(12.0)),
+                line(at(12.0), [-10.0, 12.0]),
+                line([-10.0, 12.0], [-10.0, r]),
+            ]);
+            let front = Profile { loops: vec![front] };
+            let far = at(-10.0)[0].max(at(12.0)[0]) + 1.0;
+            let (ex, ey, ez) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+            // Each end: the wall's, from the bottom to the top, the floor's up to its top, and
+            // the round's section in the corner, in (y, height along the end).
+            let end = |lo: f64, hi: f64| {
+                vec![
+                    (1.0, rect(-5.0, lo, 0.0, hi)),
+                    (1.0, rect(0.0, lo, 6.0, 0.0)),
+                    (1.0, spandrel([0.0, 0.0], [1.0, 1.0], r)),
+                ]
+            };
+            let planes = [
+                Plane {
+                    o: [0.0; 3],
+                    u: ex,
+                    v: ez,
+                    lo: [-11.0, -11.0],
+                    hi: [far, 13.0],
+                    faces: vec![(1.0, front)],
+                },
+                Plane {
+                    o: [0.0, -5.0, 0.0],
+                    u: ex,
+                    v: ez,
+                    lo: [-11.0, -11.0],
+                    hi: [far, 13.0],
+                    faces: vec![(1.0, wp)],
+                },
+                Plane {
+                    o: [0.0, 6.0, 0.0],
+                    u: ex,
+                    v: ez,
+                    lo: [-11.0, -11.0],
+                    hi: [far, 13.0],
+                    faces: vec![(1.0, fp)],
+                },
+                Plane {
+                    o: [-10.0, 0.0, 0.0],
+                    u: ey,
+                    v: ez,
+                    lo: [-6.0, -11.0],
+                    hi: [7.0, 13.0],
+                    faces: end(-10.0, 12.0),
+                },
+                Plane {
+                    o: [p2[0], 0.0, p2[1]],
+                    u: ey,
+                    v: [n[0], 0.0, n[1]],
+                    lo: [-6.0, w(-10.0) - 1.0],
+                    hi: [7.0, w(12.0) + 1.0],
+                    faces: end(w(-10.0), w(12.0)),
+                },
+                Plane {
+                    o: [0.0, 0.0, -10.0],
+                    u: ex,
+                    v: ey,
+                    lo: [-11.0, -6.0],
+                    hi: [far, 7.0],
+                    faces: vec![(1.0, rect(-10.0, -5.0, at(-10.0)[0], 6.0))],
+                },
+                Plane {
+                    o: [0.0, 0.0, 12.0],
+                    u: ex,
+                    v: ey,
+                    lo: [-11.0, -6.0],
+                    hi: [far, 7.0],
+                    faces: vec![(1.0, rect(-10.0, -5.0, at(12.0)[0], 0.0))],
+                },
+            ];
+            let flat: f64 = planes.iter().map(|p| p.area(&want)).sum();
+
+            // The foot's three runs, each a point of the floor's top and its upward normal, in
+            // (x, z), at s in [0, 1]: the flat, the turn about the axis and the ramp.
+            let run = |i: usize, s: f64| -> ([f64; 2], [f64; 2]) {
+                match i {
+                    0 => ([-10.0 + 10.0 * s, 0.0], [0.0, 1.0]),
+                    1 => {
+                        let (sn, cs) = (s * PI / 6.0).sin_cos();
+                        ([axis[0] + rho * sn, axis[1] - k * rho * cs], [-k * sn, cs])
+                    }
+                    _ => ([p1[0] + RAMP * s * t[0], p1[1] + RAMP * s * t[1]], n),
+                }
+            };
+            let mut curved = 0.0;
+            for i in 0..3 {
+                // The floor's top beyond the round's contact, y from r to 6.
+                curved += surface_area(&want, |s, u| {
+                    let (q, _) = run(i, s);
+                    [q[0], r + (6.0 - r) * u, q[1]]
+                });
+                // The round: the ball's centre r up the normal and r from the wall, and its
+                // quarter turn from the floor's contact to the wall's.
+                curved += surface_area(&want, |s, u| {
+                    let (q, m) = run(i, s);
+                    let (sn, cs) = (u * FRAC_PI_2).sin_cos();
+                    let c = off(q, m);
+                    [c[0] - r * cs * m[0], r - r * sn, c[1] - r * cs * m[1]]
+                });
+            }
+            let got = flat + curved;
+            let a = exact.result_area.unwrap();
+            assert!(
+                (got - a).abs() < 1e-10 * a,
+                "{ridge} {r} {got} {a} {:e}",
+                (got - a) / a
             );
         }
     }
