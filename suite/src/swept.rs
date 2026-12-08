@@ -462,6 +462,168 @@ pub enum Section {
         weight: f64,
         reach: f64,
     },
+    /// Not a section: the fill at a post's corner on a ball, whose membership is its own (see
+    /// [`PostCorner`]); the spine is unused.
+    Corner(Box<PostCorner>),
+}
+
+/// Where a ball of radius `r` rolls round the upright corner edge of a square post standing on a
+/// ball of radius `big` about the origin, touching that edge and the ball, between the rounds of
+/// the post's two walls there: `fillet`'s corner for two named edges of one convexity and the sharp
+/// third of the other. In the corner's frame the post is `X ≥ x0`, `Y ≤ y1`, and the corner's
+/// fill is what the balls outside the solid leave: the air within the box `lo`–`hi` that no ball
+/// of radius `r` lying in the air holds. Such a ball's centre lies in the set `F` of points at
+/// least `big + r` from the origin and `r` from the post, and a point is held by one where `F`
+/// comes within `r` of it. The nearest point of `F` is the foot of a perpendicular on one of its
+/// smooth faces (the sphere of `big + r`, the walls' planes moved out by `r`, the cylinder of `r`
+/// about the corner edge) or on one of the curves where they meet (the centre circles of the two
+/// walls' rounds and the centre curve of the ride round the corner edge), so the suite tries each.
+/// `axes` are the frame's unit axes where the corner lies.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PostCorner {
+    pub big: f64,
+    pub x0: f64,
+    pub y1: f64,
+    pub r: f64,
+    pub axes: [Vec3; 3],
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+impl PostCorner {
+    fn local(&self, p: Vec3) -> Vec3 {
+        self.axes.map(|a| dot(p, a))
+    }
+
+    /// The ride's centre at `f`, from wall A's round (0) to wall B's (π/2).
+    pub fn ride(&self, f: f64) -> Vec3 {
+        use crate::portable::Portable;
+        let q = self.big + self.r;
+        let (s, c) = f.psin_cos();
+        let (x, y) = (self.x0 - self.r * c, self.y1 + self.r * s);
+        [x, y, (q * q - x * x - y * y).max(0.0).sqrt()]
+    }
+
+    /// Whether a ball of radius `r` lying in the air holds `p`, in the corner's frame.
+    pub fn held(&self, p: Vec3) -> bool {
+        self.nearest(p, self.r).0 < self.r
+    }
+
+    /// The nearest centre of `F` to `p`, in the corner's frame, and its distance; the search
+    /// stops at the first nearer than `enough`.
+    pub fn nearest(&self, p: Vec3, enough: f64) -> (f64, Vec3) {
+        use crate::portable::Portable;
+        let (big, x0, y1, r) = (self.big, self.x0, self.y1, self.r);
+        let q = big + r;
+        // A centre is in F where it is q from the origin and r from the post.
+        let from_post = |c: Vec3| {
+            let dx = (x0 - c[0]).max(0.0);
+            let dy = (c[1] - y1).max(0.0);
+            dx.phypot(dy)
+        };
+        // Centres put on F's faces may land a rounding inside them.
+        let free = |c: Vec3| norm(c) >= q * (1.0 - 1e-12) && from_post(c) >= r * (1.0 - 1e-12);
+        let mut best = (f64::INFINITY, p);
+        let take = |c: Vec3, best: &mut (f64, Vec3)| {
+            let d = norm(sub(p, c));
+            if d < best.0 {
+                *best = (d, c);
+            }
+            best.0 < enough
+        };
+        // A point in F is its own nearest.
+        if free(p) && take(p, &mut best) {
+            return best;
+        }
+        // The feet on the faces: the sphere of q, the walls' planes moved out by r, and the
+        // cylinder of r about the corner edge, where they lie in F.
+        let len = norm(p);
+        let mut feet = Vec::new();
+        if len > 0.0 {
+            feet.push(scale(p, q / len));
+        }
+        if p[1] <= y1 {
+            feet.push([x0 - r, p[1], p[2]]);
+        }
+        if p[0] >= x0 {
+            feet.push([p[0], y1 + r, p[2]]);
+        }
+        let h = [p[0] - x0, p[1] - y1];
+        let d = h[0].phypot(h[1]);
+        if d > 0.0 && h[0] <= 0.0 && h[1] >= 0.0 {
+            feet.push([x0 + r * h[0] / d, y1 + r * h[1] / d, p[2]]);
+        }
+        for c in feet {
+            if free(c) && take(c, &mut best) {
+                return best;
+            }
+        }
+        // The curves where they meet: wall A's centre circle, wall B's, and the ride between.
+        let sa = (q * q - (x0 - r) * (x0 - r)).sqrt();
+        let sb = (q * q - (y1 + r) * (y1 + r)).sqrt();
+        let ta = (y1 / sa).clamp(-1.0, 1.0).pacos();
+        let pb = (x0 / sb).clamp(-1.0, 1.0).pacos();
+        let t = p[2].patan2(p[1]).clamp(ta, std::f64::consts::PI);
+        let (st, ct) = t.psin_cos();
+        if take([x0 - r, sa * ct, sa * st], &mut best) {
+            return best;
+        }
+        let u = p[2].patan2(p[0]).clamp(0.0, pb);
+        let (su, cu) = u.psin_cos();
+        if take([sb * cu, y1 + r, sb * su], &mut best) {
+            return best;
+        }
+        // The ride's nearest point: the best of a grid, then golden sections about it.
+        let dist = |f: f64| norm(sub(p, self.ride(f)));
+        let n = 64;
+        let step = std::f64::consts::FRAC_PI_2 / n as f64;
+        let k = (0..=n)
+            .min_by(|&i, &j| dist(i as f64 * step).total_cmp(&dist(j as f64 * step)))
+            .unwrap_or(0);
+        let (mut a, mut b) = ((k.max(1) - 1) as f64 * step, (k + 1).min(n) as f64 * step);
+        let g = (5f64.sqrt() - 1.0) / 2.0;
+        for _ in 0..80 {
+            let (x1, x2) = (b - g * (b - a), a + g * (b - a));
+            if dist(x1) < dist(x2) {
+                b = x2;
+            } else {
+                a = x1;
+            }
+        }
+        take(self.ride(k as f64 * step), &mut best);
+        take(self.ride((a + b) / 2.0), &mut best);
+        best
+    }
+
+    /// Whether the corner's fill holds `p`: in the box, in the air, and held by no ball.
+    pub fn fills(&self, p: Vec3) -> bool {
+        let l = self.local(p);
+        let inside = (0..3).all(|k| l[k] >= self.lo[k] && l[k] <= self.hi[k]);
+        let air = norm(l) > self.big && !(l[0] >= self.x0 && l[1] <= self.y1);
+        inside && air && !self.held(l)
+    }
+
+    /// A box round the corner's box, where it lies.
+    pub fn bounds(&self) -> Bounds {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for i in 0..8 {
+            let l = [0, 1, 2].map(|k| {
+                if i >> k & 1 == 1 {
+                    self.hi[k]
+                } else {
+                    self.lo[k]
+                }
+            });
+            let w = [0, 1, 2]
+                .map(|k| self.axes[0][k] * l[0] + self.axes[1][k] * l[1] + self.axes[2][k] * l[2]);
+            for k in 0..3 {
+                lo[k] = lo[k].min(w[k]);
+                hi[k] = hi[k].max(w[k]);
+            }
+        }
+        (lo, hi)
+    }
 }
 
 /// One blend along one spine: the region it sweeps, taken off the base where `fill` is false (a
@@ -476,12 +638,16 @@ pub struct Sweep {
 impl Sweep {
     /// Whether the region this blend sweeps holds `p`.
     pub fn holds(&self, p: Vec3) -> bool {
+        if let Section::Corner(c) = &self.section {
+            return c.fills(p);
+        }
         self.spine
             .feet(p, self.reach())
             .into_iter()
             .any(|(q, _, [x, y])| {
                 let d = sub(p, q);
                 match self.section {
+                    Section::Corner(_) => false,
                     Section::Round { radius, reach } => {
                         let r = norm(d);
                         let (a, b) = coords(d, x, y);
@@ -510,6 +676,7 @@ impl Sweep {
     /// The farthest the region reaches from its spine.
     fn reach(&self) -> f64 {
         match self.section {
+            Section::Corner(_) => 0.0,
             Section::Round { reach, .. }
             | Section::Chord { reach }
             | Section::Conic { reach, .. } => reach,
@@ -526,6 +693,9 @@ impl Sweep {
     /// A box round the region: the spine's samples, grown by the section's farthest reach and by
     /// what the interpolant may stray between them.
     fn bounds(&self) -> Bounds {
+        if let Section::Corner(c) = &self.section {
+            return c.bounds();
+        }
         let reach = self.reach();
         let stray = self
             .spine

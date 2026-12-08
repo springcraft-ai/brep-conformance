@@ -1,29 +1,22 @@
-//! The corners of a post's rounded feet. Near each end of a wall's foot the ball's contact on the
-//! wall, wider about the turning axis than the edge, reaches the post's upright corner edge
-//! before the foot edge ends; from there, by the rim rule of `fillet`, the ball rides that convex
-//! edge, touching it and the sphere, its centre on the curve where the cylinder of the radius
-//! about the corner edge meets the sphere of `R + r` about the ball's centre. Where the side wall
-//! is rounded too, at the same radius in the same call, the corner table's row for two named
-//! edges of one convexity and a sharp third of the other has the ball roll round the corner edge
-//! on that same curve onto the side wall's round. Where the side is not rounded, the ride ends
-//! where the ball meets the side wall's plane at the corner edge: any run on past that lies
-//! beyond the side face, which cuts it. A wall whose contact stays on it to its edge's end (the
-//! side face on the near side of the turning axis) rides nothing: its round runs on and the side
-//! face cuts it.
+//! The corners of a post's rounded feet where two walls meeting at an upright edge are rounded in
+//! one call at one radius: `fillet`'s corner row for two named edges of one convexity, the third
+//! edge sharp, of the other, where the ball rolls round the sharp edge touching it. The ball
+//! touches the sphere all the way, so its centre leaves wall A's centre circle where A's contact
+//! reaches the corner edge, runs on the curve where the cylinder of the radius about that edge
+//! meets the sphere of `R + r` about the ball's centre, and joins wall B's centre circle where B's
+//! contact leaves the edge. The fill is what the balls outside the solid leave.
 //!
 //! Each corner is worked in its own frame: the post at `X ≥ x0`, `Y ≤ y1`, the ball about the
-//! origin, the rounded wall A the plane `X = x0` and the side B the plane `Y = y1`. The corner's
-//! piece of the fill, between two planes through the origin where each wall's round is still the
-//! turned one, is found by the divergence theorem, `V = ⅓ ∮ p·n dA` (the planes through the
-//! origin add nothing): the sphere's patch at `p·n = −R`, each wall's at its distance, the side's
-//! cut at `y1`, and the ball's canal surface, whose element is `r(|C′| − r m·C″/|C′|)`
-//! (M. P. do Carmo, *Differential Geometry of Curves and Surfaces*, 1976, §2-8) with
-//! `p·n = −(C·m + r)`. The sphere's patch is `R ∬ dx dθ` in the coordinates `x` and the angle
-//! about the X axis (Archimedes' hat-box theorem), by Green's theorem round its outline; the cut
-//! on the side's plane by Green's theorem round its outline.
+//! origin, the rounded wall A the plane `X = x0` and the rounded wall B the plane `Y = y1`. The
+//! corner's piece of the fill, between the plane through the X axis where A's round is still the
+//! turned one and the plane through the Y axis where B's is, is found by the divergence theorem,
+//! `V = ⅓ ∮ p·n dA` (the planes through the origin add nothing): the sphere's patch at
+//! `p·n = −R`, each wall's at its distance, and the balls' canal surface, whose element is
+//! `r(|C′| − r m·C″/|C′|)` (M. P. do Carmo, *Differential Geometry of Curves and Surfaces*, 1976,
+//! §2-8) with `p·n = −(C·m + r)`. The sphere's patch is `R ∬ dx dθ` in the coordinates `x` and
+//! the angle about the X axis (Archimedes' hat-box theorem), by Green's theorem round its outline.
 
 use super::*;
-use crate::swept::{Section, Spine, Sweep};
 
 fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -76,15 +69,13 @@ fn canal(r: f64, c: Vec3, c1: Vec3, c2: Vec3, d1: Vec3, e2: Vec3, upto: f64) -> 
     (area, pn)
 }
 
-/// A post's corner in its own frame, as the module says. `two`: the side is rounded too, at the
-/// same radius, in the same call.
+/// A post's corner in its own frame, as the module says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::generate) struct Corner {
     pub big: f64,
     pub x0: f64,
     pub y1: f64,
     pub r: f64,
-    pub two: bool,
 }
 
 /// What a corner adds to the result: its piece of the fill's volume, and the change in area.
@@ -144,11 +135,6 @@ impl Corner {
         self.ps_b().min(self.pe_b())
     }
 
-    /// Whether A's contact reaches the side before its edge ends, so that the ball rides.
-    pub fn rides(&self) -> bool {
-        self.y1 > 0.0
-    }
-
     /// The ride: the ball's centre at `f` from A's round (0) to B's (π/2), with its first and
     /// second derivatives.
     pub fn ride(&self, f: f64) -> (Vec3, Vec3, Vec3) {
@@ -171,40 +157,12 @@ impl Corner {
         [[c, -s, 0.0], scale(p, -1.0 / self.q())]
     }
 
-    /// `y1 cos f + x0 sin f`: the sign of how the ride's arc leaves the side's plane at the edge.
-    fn h(&self, f: f64) -> f64 {
-        self.y1 * f.pcos() + self.x0 * f.psin()
-    }
-
-    /// Where the ride's contact on the sphere crosses the side's plane, `sin f = y1/R`, and where
-    /// its whole arc has left for the side's far side, `tan f = −y1/x0` (π/2 if `x0 ≥ 0`).
-    fn phi_c(&self) -> f64 {
-        (self.y1 / self.big).pasin()
-    }
-
-    fn phi_0(&self) -> f64 {
-        if self.x0 < 0.0 {
-            self.y1.patan2(-self.x0)
-        } else {
-            FRAC_PI_2
-        }
-    }
-
-    /// The angle of the ride's arc, from the corner edge, that lies on the post's side of the
-    /// side's plane, `t₁ = 2·atan2(cos f · h/q, sin Θ · sin f)`, within `[0, Θ]`.
-    fn kept(&self, f: f64) -> f64 {
-        let [d1, d2] = self.ride_sides(f);
-        let (_, th) = arc(d1, d2);
-        let t1 = 2.0 * (f.pcos() * self.h(f) / self.q()).patan2(th.psin() * f.psin());
-        t1.clamp(0.0, th)
-    }
-
-    /// The ride's canal per unit `f`, over the arc `upto` (the whole arc where `None`).
-    fn ride_canal(&self, f: f64, upto: Option<f64>) -> (f64, f64) {
+    /// The ride's canal per unit `f`, over the whole arc between its contacts.
+    fn ride_canal(&self, f: f64) -> (f64, f64) {
         let (c, c1, c2) = self.ride(f);
         let [d1, d2] = self.ride_sides(f);
         let (e2, th) = arc(d1, d2);
-        canal(self.r, c, c1, c2, d1, e2, upto.unwrap_or(th))
+        canal(self.r, c, c1, c2, d1, e2, th)
     }
 
     /// A's turned round at `t` about the X axis, B's at `t` about the Y axis: the centre, its
@@ -251,9 +209,9 @@ impl Corner {
     }
 
     /// The sphere's patch the corner's piece covers, `R ∮ x dθ` in A's chart round its outline:
-    /// the cut through the X axis (no change in θ), A's edge to the corner, B's edge (or the side's
-    /// plane) to the cut through the Y axis or to where the ride's contact crosses the side's
-    /// plane, that cut's trace, B's contacts beyond it, the ride's contacts and A's beyond its cut.
+    /// the cut through the X axis (no change in θ), A's edge to the corner, B's edge to the cut
+    /// through the Y axis, that cut's trace, B's contacts beyond it, the ride's contacts and A's
+    /// beyond its cut.
     fn sphere(&self) -> f64 {
         let (big, x0, y1, r, q) = (self.big, self.x0, self.y1, self.r, self.q());
         let se_b = self.se_b();
@@ -267,93 +225,37 @@ impl Corner {
             let (c, c1, _) = self.ride(f);
             big * c[0] / q * (c[1] * c1[2] - c[2] * c1[1]) / (c[1] * c[1] + c[2] * c[2])
         };
-        if self.two {
-            let cut = self.cut_b();
-            g += integrate(edge_b, self.pe_b(), cut);
-            let (sn, cs) = cut.psin_cos();
-            g += integrate(
-                |y| {
-                    let rho = (big * big - y * y).sqrt();
-                    let (z, dz) = (rho * sn, -y / rho * sn);
-                    rho * cs * (y * dz - z) / (y * y + z * z)
-                },
-                y1,
-                big * (y1 + r) / q,
-            );
-            let (s, yb) = (self.sc_b() * big / q, (y1 + r) * big / q);
-            g += integrate(
-                |p| {
-                    let (sn, cs) = p.psin_cos();
-                    s * cs * (yb * s * cs) / (yb * yb + s * s * sn * sn)
-                },
-                cut,
-                self.ps_b(),
-            );
-            g += integrate(ride_q, FRAC_PI_2, 0.0);
-        } else {
-            let fc = self.phi_c();
-            let (c, ..) = self.ride(fc);
-            let pc = (c[0] * big / q / se_b).pacos();
-            g += integrate(edge_b, self.pe_b(), pc);
-            g += integrate(ride_q, fc, 0.0);
-        }
+        let cut = self.cut_b();
+        g += integrate(edge_b, self.pe_b(), cut);
+        let (sn, cs) = cut.psin_cos();
+        g += integrate(
+            |y| {
+                let rho = (big * big - y * y).sqrt();
+                let (z, dz) = (rho * sn, -y / rho * sn);
+                rho * cs * (y * dz - z) / (y * y + z * z)
+            },
+            y1,
+            big * (y1 + r) / q,
+        );
+        let (s, yb) = (self.sc_b() * big / q, (y1 + r) * big / q);
+        g += integrate(
+            |p| {
+                let (sn, cs) = p.psin_cos();
+                s * cs * (yb * s * cs) / (yb * yb + s * s * sn * sn)
+            },
+            cut,
+            self.ps_b(),
+        );
+        g += integrate(ride_q, FRAC_PI_2, 0.0);
         g += (x0 - r) * big / q * (self.cut_a() - self.ts_a());
         big * g.abs()
     }
 
-    /// Where the riding ball's arc meets the side's plane, as `(X, Z, dZ/df)` in that plane: on
-    /// the disc the ball leaves there, of radius `r cos f` about `(Cx, Cz)`, at the angle `β` with
-    /// `tan(β/2) = −h/(Cz sin f)`, where the disc's boundary is tangent to the next disc's.
-    fn meets_side(&self, f: f64) -> (f64, f64, f64) {
-        let r = self.r;
-        let (c, c1, _) = self.ride(f);
-        let h = self.h(f);
-        let (sn, co) = f.psin_cos();
-        let dh = -self.y1 * sn + self.x0 * co;
-        let (cz, dcz) = (c[2], c1[2]);
-        let u = -h / (cz * sn);
-        let du = -(dh * cz * sn - h * (dcz * sn + cz * co)) / (cz * sn).ppowi(2);
-        let b = 2.0 * u.patan();
-        let db = 2.0 * du / (1.0 + u * u);
-        let (sb, cb) = b.psin_cos();
-        (
-            self.x0 - r * co * (1.0 - cb),
-            cz + r * co * sb,
-            dcz + r * (-sn * sb + co * cb * db),
-        )
-    }
-
-    /// The side's plane's cut of the fill, `∮ X dZ` round its outline: up the corner edge from
-    /// the corner to where the ride leaves the side's plane, along where the ball meets that plane
-    /// back to the sphere, and round the sphere's circle in it.
-    fn side_cut(&self) -> f64 {
-        let (big, x0, y1, q) = (self.big, self.x0, self.y1, self.q());
-        let zv = (big * big - x0 * x0 - y1 * y1).sqrt();
-        let (fc, f0) = (self.phi_c(), self.phi_0());
-        let mut k = x0 * (self.ride(f0).0[2] - zv);
-        k += integrate(
-            |f| {
-                let (x, _, dz) = self.meets_side(f);
-                x * dz
-            },
-            f0,
-            fc,
-        );
-        let (c, ..) = self.ride(fc);
-        let b0 = (c[2] * big / q).patan2(c[0] * big / q);
-        let b1 = zv.patan2(x0);
-        let prim = |b: f64| b / 2.0 + (2.0 * b).psin() / 4.0;
-        k += (big * big - y1 * y1) * (prim(b1) - prim(b0));
-        k.abs()
-    }
-
-    /// The corner's piece: its volume and its change to the area. Only for a corner that rides
-    /// or is rounded on both walls.
+    /// The corner's piece: its volume and its change to the area.
     pub fn piece(&self) -> Measures {
-        assert!(self.two || self.rides(), "a corner that rides nothing has no piece");
         let (big, x0, y1) = (self.big, self.x0, self.y1);
         let sphere = self.sphere();
-        let wall = self.wall_a();
+        let (wa, wb) = (self.wall_a(), self.wall_b());
         let (mut canal_a, mut canal_pn) = (0.0, 0.0);
         let mut add = |a: f64, b: f64, f: &dyn Fn(f64) -> (f64, f64)| {
             if b > a {
@@ -361,175 +263,82 @@ impl Corner {
                 canal_pn += integrate(|t| f(t).1, a, b);
             }
         };
-        let mut volume = -big * sphere + x0 * wall;
-        let mut area = -sphere - wall;
-        if self.two {
-            add(0.0, FRAC_PI_2, &|f| self.ride_canal(f, None));
-            add(self.ts_a(), self.cut_a(), &|t| self.turned_canal(false, t));
-            add(self.cut_b(), self.ps_b(), &|t| self.turned_canal(true, t));
-            let wb = self.wall_b();
-            volume -= y1 * wb;
-            area -= wb;
-        } else {
-            let (fc, f0) = (self.phi_c(), self.phi_0());
-            add(0.0, fc, &|f| self.ride_canal(f, None));
-            add(fc, f0, &|f| self.ride_canal(f, Some(self.kept(f))));
-            let k = self.side_cut();
-            volume += y1 * k;
-            area += k;
-        }
+        add(0.0, FRAC_PI_2, &|f| self.ride_canal(f));
+        add(self.ts_a(), self.cut_a(), &|t| self.turned_canal(false, t));
+        add(self.cut_b(), self.ps_b(), &|t| self.turned_canal(true, t));
         Measures {
-            volume: (volume + canal_pn) / 3.0,
-            area: area + canal_a,
+            volume: (-big * sphere + x0 * wa - y1 * wb + canal_pn) / 3.0,
+            area: canal_a - sphere - wa - wb,
         }
     }
 
-    /// The farthest a ride's section reaches from the ball's centre: the most, over a grid of the
-    /// ride and of each section's arc, of the distance along the ray from the centre to the first
-    /// face it meets, with 2% to spare.
-    pub fn ride_reach(&self) -> f64 {
-        let mut most: f64 = 0.0;
-        for i in 0..=32 {
-            let f = FRAC_PI_2 * i as f64 / 32.0;
-            let (c, ..) = self.ride(f);
-            let [d1, d2] = self.ride_sides(f);
-            let (e2, th) = arc(d1, d2);
-            for j in 1..64 {
-                let (s, co) = (th * j as f64 / 64.0).psin_cos();
-                let u = [0, 1, 2].map(|k| co * d1[k] + s * e2[k]);
-                let b = dot(c, u);
-                let disc = b * b - (dot(c, c) - self.big * self.big);
-                let hs = if disc >= 0.0 && b < 0.0 {
-                    -b - disc.sqrt()
-                } else {
-                    f64::INFINITY
-                };
-                let rx = if u[0] > 0.0 {
-                    (self.x0 - c[0]) / u[0]
-                } else {
-                    f64::INFINITY
-                };
-                let ry = if u[1] < 0.0 {
-                    (self.y1 - c[1]) / u[1]
-                } else {
-                    f64::INFINITY
-                };
-                let hi = hs.min(rx.max(ry));
-                if hi.is_finite() {
-                    most = most.max(hi);
-                }
-            }
+    /// The fill's membership, placed by the unit axes `axes` of the corner's frame, within `m` of
+    /// the corner edge across and above the ball.
+    fn fill(&self, axes: [Vec3; 3], m: f64) -> crate::swept::PostCorner {
+        let (x0, y1, r) = (self.x0, self.y1, self.r);
+        let (dx, dy) = (x0.abs() + m, y1.abs() + m);
+        let low = self.big * self.big - dx * dx - dy * dy;
+        crate::swept::PostCorner {
+            big: self.big,
+            x0,
+            y1,
+            r,
+            axes,
+            lo: [x0 - m, y1 - m, low.max(0.0).sqrt() - r],
+            hi: [x0 + m, y1 + m, self.q() + m],
         }
-        1.02 * most
-    }
-
-    /// The ride as a sweep, placed by `place`.
-    pub fn ride_sweep(&self, place: impl Fn(Vec3) -> Vec3) -> Sweep {
-        Sweep {
-            spine: Spine::sample(
-                |f| {
-                    let (c, c1, _) = self.ride(f);
-                    (place(c), place(c1), self.ride_sides(f).map(&place))
-                },
-                0.0,
-                FRAC_PI_2,
-                256,
-                false,
-            ),
-            section: Section::Round {
-                radius: self.r,
-                reach: self.ride_reach(),
-            },
-            fill: true,
-        }
-    }
-
-    /// Past a lone wall's ride where `x0 > 0`: B's turned centre from where B's edge would end to
-    /// where it meets the ride, whose sections, on the post's side of the side's plane, hold the
-    /// sliver between the wall and the last section of the ride.
-    pub fn sliver_sweep(&self, place: impl Fn(Vec3) -> Vec3) -> Option<Sweep> {
-        if self.two || self.x0 <= 0.0 {
-            return None;
-        }
-        let q = self.q();
-        Some(Sweep {
-            spine: Spine::sample(
-                |t| {
-                    let (c, c1, _, d1) = self.turned(true, t);
-                    (place(c), place(c1), [place(d1), place(scale(c, -1.0 / q))])
-                },
-                self.pe_b(),
-                self.ps_b(),
-                64,
-                false,
-            ),
-            section: Section::Round {
-                radius: self.r,
-                reach: self.r.phypot(self.sc_b() - self.se_b()) * 1.01,
-            },
-            fill: true,
-        })
     }
 }
 
-/// What a lone wall's round adds past its cut at an end that rides nothing (`y1 ≤ 0`): the turned
-/// section, run on and cut by the side's plane. Each point of the section at `s` from the X axis
-/// turns from the side's plane, `acos(y1/s)`, to the cut, and the side's plane takes the section's
-/// image, `s/√(s² − y1²)` an element.
-pub(in crate::generate) fn run_on(foot: &Foot, y1: f64) -> Measures {
-    let c = Corner {
-        big: foot.big,
-        x0: foot.x0,
-        y1,
-        r: foot.r,
-        two: false,
-    };
-    assert!(!c.rides(), "a run on that rides");
-    let cut = c.cut_a();
-    let turn = |s: f64| cut - (y1 / s).clamp(-1.0, 1.0).pacos();
-    let volume = foot.fill_by(|s| s * turn(s));
-    let (big, x0, r) = (foot.big, foot.x0, foot.r);
-    let sc = foot.centre();
-    let xq = foot.sphere_contact()[0];
-    let phi0 = ((xq - (x0 - r)) / r).pasin();
-    let canal = integrate(
-        |p| {
-            let s = sc - r * p.pcos();
-            r * s * turn(s)
-        },
-        phi0,
-        FRAC_PI_2,
-    );
-    let sphere = big * integrate(|x| turn((big * big - x * x).sqrt()), xq, x0);
-    let side = foot.fill_by(|s| s / (s * s - y1 * y1).sqrt());
-    Measures {
-        volume,
-        area: canal - c.wall_a() - sphere + side,
+impl Foot {
+    /// The corner at the end by `ys[e]` where the wall beside it is rounded at `rho` too, as
+    /// [`Corner`] works it: the wall's frame, turned over about the X axis at the end by `Y0`.
+    pub(super) fn corner(&self, e: usize, rho: f64) -> Corner {
+        Corner {
+            big: self.big,
+            x0: self.x0,
+            y1: if e == 1 { self.ys[1] } else { -self.ys[0] },
+            r: rho,
+        }
     }
-}
 
-/// The turned middle of a wall's round between the angles `from` and `to` about the X axis, by
-/// Pappus: the section's moment, its arc's and the strips it covers, each times the angle.
-pub(in crate::generate) fn turned_middle(foot: &Foot, from: f64, to: f64) -> Measures {
-    let (big, x0, r) = (foot.big, foot.x0, foot.r);
-    let (sc, se) = (foot.centre(), foot.edge());
-    let xq = foot.sphere_contact()[0];
-    let phi0 = ((xq - (x0 - r)) / r).pasin();
-    let moment = integrate(
-        |p| {
-            let (s, c) = p.psin_cos();
-            let x = x0 - r + r * s;
-            let (sphere, arc) = ((big * big - x * x).sqrt(), sc - r * c);
-            r * c * (arc * arc - sphere * sphere) / 2.0
-        },
-        phi0,
-        FRAC_PI_2,
-    );
-    let face = r * (sc * (FRAC_PI_2 - phi0) - r * (1.0 - phi0.psin()));
-    let turn = to - from;
-    Measures {
-        volume: turn * moment,
-        area: turn * (face - (sc * sc - se * se) / 2.0 - big * (x0 - xq)),
+    /// The angle about the X axis, in the wall's frame, where the round stops at that corner.
+    pub(super) fn corner_stop(&self, e: usize, rho: f64) -> f64 {
+        let cut = self.corner(e, rho).cut_a();
+        if e == 1 { cut } else { PI - cut }
+    }
+
+    /// The angle about the X axis, in the wall's frame, past which the round lies wholly more
+    /// than `m` back from the end by `ys[e]`: in the corner's frame, where each point of the
+    /// section, from `s` its least distance from the axis to `s_c` its greatest, lies at
+    /// `Y = s cos θ ≤ Y1 − m`.
+    pub(super) fn clear_stop(&self, e: usize, m: f64) -> f64 {
+        let y = self.corner(e, self.r).y1 - m;
+        let least = self.edge().min(self.sphere_contact()[1]);
+        let at = |s: f64| (y / s).clamp(-1.0, 1.0).pacos();
+        let t = at(least).max(at(self.centre()));
+        if e == 1 { t } else { PI - t }
+    }
+
+    /// The corner's fill at `rho`, within `m` of the corner, as a sweep where it lies.
+    pub(super) fn corner_sweep(&self, e: usize, rho: f64, m: f64) -> crate::swept::Sweep {
+        let w = self.wall;
+        let s = if e == 1 { 1.0 } else { -1.0 };
+        let axes = [
+            w.place([1.0, 0.0, 0.0]),
+            w.place([0.0, s, 0.0]),
+            w.place([0.0, 0.0, 1.0]),
+        ];
+        crate::swept::Sweep {
+            spine: crate::swept::Spine {
+                points: vec![],
+                tangents: vec![],
+                sides: vec![],
+                closed: false,
+            },
+            section: crate::swept::Section::Corner(Box::new(self.corner(e, rho).fill(axes, m))),
+            fill: true,
+        }
     }
 }
 
@@ -537,23 +346,164 @@ pub(in crate::generate) fn turned_middle(foot: &Foot, from: f64, to: f64) -> Mea
 mod tests {
     use super::*;
 
+    /// The piece worked from either wall: turned so that B is A, `(X, Y) → (−Y, −X)`, the
+    /// corner is the one at `(−Y1, −X0)`. The two sums run over different patches and curves.
     #[test]
-    fn corner_pieces_print() {
-        for (big, x0, r, y1, two) in [
-            (7.0, 0.0, 0.6, 1.5, false),
-            (7.0, -1.0, 0.5, 2.0, false),
-            (9.0, -2.0, 0.3, 0.4, false),
-            (6.0, 0.01, 0.4, 0.9, false),
-            (7.0, -1.0, 0.5, 1.5, true),
-            (7.0, 0.01, 0.5, 1.5, true),
-            (7.0, -1.0, 0.5, -0.5, true),
-            (7.0, 0.01, 0.5, -0.5, true),
-            (7.0, 0.0, 0.5, 1.5, true),
-            (9.0, -2.0, 0.4, 0.3, true),
+    fn a_corners_piece_is_the_same_from_either_wall() {
+        for (big, x0, r, y1) in [
+            (7.0, -1.0, 0.5, 1.5),
+            (7.0, 0.01, 0.5, 1.5),
+            (7.0, -1.0, 0.5, -0.5),
+            (7.0, 0.01, 0.5, -0.5),
+            (7.0, 0.0, 0.5, 1.5),
+            (9.0, -2.0, 0.4, 0.3),
         ] {
-            let c = Corner { big, x0, y1, r, two };
-            let m = c.piece();
-            println!("{big} {x0} {r} {y1} {two} V {:.15e} A {:.15e}", m.volume, m.area);
+            let a = Corner { big, x0, y1, r }.piece();
+            let b = Corner {
+                big,
+                x0: -y1,
+                y1: -x0,
+                r,
+            }
+            .piece();
+            assert!(
+                (a.volume - b.volume).abs() < 1e-11 * a.volume,
+                "{a:?} {b:?}"
+            );
+            assert!(
+                (a.area - b.area).abs() < 1e-11 * a.area.abs(),
+                "{a:?} {b:?}"
+            );
+        }
+    }
+
+    /// The fill within the box `m = 3r` about the corner by an independent method: the closing,
+    /// the air no ball of radius `r` in the air holds ([`crate::swept::PostCorner`], which tries
+    /// each face and curve of the set of free centres for the nearest), summed by vertical
+    /// columns, each from the sphere up to where a ball first holds it, found by bisection; the
+    /// columns by composite Gauss–Legendre. Against A's and B's turned rounds from the box's
+    /// faces to their stops, and the piece.
+    #[test]
+    fn a_corners_fill_is_the_closing_by_columns() {
+        use crate::swept::gauss;
+        for (big, x0, r, y1, panels) in [
+            (7.0, -1.0, 0.5, 1.5, 6),
+            (7.0, 0.01, 0.5, 1.5, 6),
+            (7.0, -1.0, 0.5, -0.5, 6),
+            (9.0, -2.0, 0.4, 0.3, 6),
+        ] {
+            let c = Corner { big, x0, y1, r };
+            let m = 3.0 * r;
+            let q = c.q();
+            let a = Foot {
+                big,
+                x0,
+                ys: [y1 - m, y1],
+                r,
+                hole: false,
+                wall: Wall::XLow,
+                stops: [None, Some(c.cut_a())],
+            };
+            let b = Foot {
+                big,
+                x0: -y1,
+                ys: [-x0 - m, -x0],
+                r,
+                hole: false,
+                wall: Wall::XLow,
+                stops: [None, Some(PI - c.cut_b())],
+            };
+            let want = a.fill() + b.fill() + c.piece().volume;
+            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let fill = c.fill(axes, m);
+            let length = |x: f64, y: f64| {
+                if x >= x0 && y <= y1 {
+                    return 0.0;
+                }
+                let z0 = (big * big - x * x - y * y).sqrt();
+                if fill.held([x, y, z0 + 1e-12]) {
+                    return 0.0;
+                }
+                let (mut lo, mut hi) = (z0, q + r);
+                for _ in 0..44 {
+                    let mid = 0.5 * (lo + hi);
+                    if fill.held([x, y, mid]) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                0.5 * (lo + hi) - z0
+            };
+            // Split where the columns' fill starts or stops: at the walls, and at the balls'
+            // contacts with the sphere.
+            let xa = ((x0 - r) * big / q).min(x0);
+            let yb = ((y1 + r) * big / q).max(y1);
+            let xs = [x0 - m, xa, x0, x0 + m];
+            let ys = [y1 - m, y1, yb, y1 + m];
+            // A wall's fill ends square at the wall, where its height runs as the root of the
+            // distance: `x = w + (o − w)u²` takes the root out at `w`.
+            let toward = |f: &dyn Fn(f64) -> f64, a: f64, b: f64, wall: Option<f64>| match wall {
+                Some(w) => {
+                    let o = if w == a { b } else { a };
+                    let sign = if w == a { 1.0 } else { -1.0 };
+                    sign * gauss(
+                        &|u: f64| 2.0 * u * (o - w) * f(w + (o - w) * u * u),
+                        0.0,
+                        1.0,
+                        panels,
+                    )
+                }
+                None => gauss(&|x: f64| f(x), a, b, panels),
+            };
+            // The area: the face over each column, `r/(c_z − z)` from the holding ball's centre
+            // `c`, less the sphere under it, `R/z₀`; less the walls' strips, the columns'
+            // heights at the walls.
+            let face = |x: f64, y: f64| {
+                let l = length(x, y);
+                if l == 0.0 {
+                    return 0.0;
+                }
+                let z0 = (big * big - x * x - y * y).sqrt();
+                let (_, c) = fill.nearest([x, y, z0 + l], 0.0);
+                r / (c[2] - z0 - l) - big / z0
+            };
+            let (mut got, mut got_a) = (0.0, 0.0);
+            for i in 0..3 {
+                for j in 0..3 {
+                    if xs[i + 1] > xs[i] && ys[j + 1] > ys[j] {
+                        let wx = (xs[i + 1] == x0)
+                            .then_some(x0)
+                            .or((xs[i] == x0).then_some(x0));
+                        let wy = (ys[j] == y1)
+                            .then_some(y1)
+                            .or((ys[j + 1] == y1).then_some(y1));
+                        let over = |f: &dyn Fn(f64, f64) -> f64| {
+                            toward(
+                                &|x| toward(&|y| f(x, y), ys[j], ys[j + 1], wy),
+                                xs[i],
+                                xs[i + 1],
+                                wx,
+                            )
+                        };
+                        got += over(&length);
+                        got_a += over(&face);
+                    }
+                }
+            }
+            let tiny = 1e-12;
+            got_a -= gauss(&|y| length(x0 - tiny, y), y1 - m, y1, 4 * panels);
+            got_a -= gauss(&|x| length(x, y1 + tiny), x0, x0 + m, 4 * panels);
+            let ends = |f: &Foot| f.fill_by(|s| f.ends_weight(s));
+            let want_a =
+                a.area_change(None) - ends(&a) + b.area_change(None) - ends(&b) + c.piece().area;
+            // Seen: within 5·10⁻⁸ for the volume, and 4·10⁻⁵ for the area, whose face's slope
+            // runs to the root of the distance near where the ball touches the corner edge.
+            assert!((got - want).abs() < 1e-7 * want, "{got} {want}");
+            assert!(
+                (got_a - want_a).abs() < 1e-4 * want_a.abs(),
+                "{got_a} {want_a}"
+            );
         }
     }
 }
