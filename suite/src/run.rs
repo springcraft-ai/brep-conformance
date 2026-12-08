@@ -6490,7 +6490,10 @@ mod tests {
             let out = either_shape(&c, Some(&c), |_, at_limit| {
                 vec![check(if at_limit { limit } else { drawn })]
             });
-            (out[0].tier, out[0].detail.starts_with("against the shape at the limit"))
+            (
+                out[0].tier,
+                out[0].detail.starts_with("against the shape at the limit"),
+            )
         };
         assert_eq!(held("1e-3", "1e-6"), ("1e-6", true));
         assert_eq!(held("1e-5", "1e-5"), ("1e-5", false));
