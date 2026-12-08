@@ -12,6 +12,7 @@ mod asked;
 mod bends;
 mod blends;
 mod bodies;
+mod bowed;
 mod chains;
 mod conics;
 mod curved;
@@ -3296,6 +3297,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: tight::pocket_floor_loop_tight,
+    }, // A floor round riding a bore's rim in a wall bowed in plan, room and tub.
+    Family {
+        name: "fillet-rides-a-hole-rim-in-a-bowed-wall",
+        version: 1,
+        count: 12,
+        draw: bowed::rides_a_hole_rim_in_a_bowed_wall,
     },
 ];
 
@@ -9375,13 +9382,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5918c7a46f5f6f12" {
+        if got != "cdb96ac33627a951" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5918c7a46f5f6f12");
+        assert_eq!(got, "cdb96ac33627a951");
     }
 
     #[test]
