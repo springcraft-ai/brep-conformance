@@ -9,8 +9,10 @@ Never write the name of a proprietary CAD kernel or CAD program, its vendor, or 
 code, tests, comments, commit messages or documents. Describe the behaviour instead. Do not add a
 list of such names, plain or hashed, to check against; the rule is enforced by review.
 
-The rule is about CAD software only. Open-source kernels the suite scores are named where the suite
-says what it ran, and the tools the project is built and hosted with are named as usual.
+The rule is about CAD software only. Open-source kernels the suite scores, and proprietary kernels
+their owners have registered in [`kernels.json`](kernels.json), are named where the suite says what
+it ran: the registry, the results and the changes that move a pin. Nowhere else, and never in a test
+or a check. The tools the project is built and hosted with are named as usual.
 
 ## No expected value from a kernel
 
@@ -32,4 +34,10 @@ never work around a kernel bug there: that scores the adapter and not the kernel
 ## Dependencies and files
 
 Permissive licences only, from crates.io: [`deny.toml`](deny.toml) is the list. No GPL or LGPL
-dependency, no compiled binary, no vendor SDK file, and no CAD file outside a fixture folder.
+dependency, no compiled binary, no vendor SDK file, and no CAD file outside a fixture folder. A
+registered proprietary kernel is downloaded by its adapter's build and never committed.
+
+## A proprietary kernel runs only as a registered kernel
+
+Never run a proprietary kernel in a workflow, a test or a benchmark, except an official run of one
+its owner has registered on the terms in [process.md](doc/process.md#a-proprietary-kernel).
