@@ -506,4 +506,48 @@ mod tests {
             );
         }
     }
+
+    /// The truth about a corner: the walls' rounds stopped at their cuts, with the corner's own
+    /// fill, hold just what the closing does within the corner's box: the rounds take in no
+    /// point that the balls hold.
+    #[test]
+    fn a_corners_rounds_and_fill_are_the_closing() {
+        for (big, x0, r, y1) in [
+            (7.0, -1.0, 0.5, 1.5),
+            (7.0, 0.01, 0.5, 1.5),
+            (7.0, -1.0, 0.5, -0.5),
+            (9.0, -2.0, 0.4, 0.3),
+        ] {
+            let c = Corner { big, x0, y1, r };
+            let m = 3.0 * r;
+            let wall = |x0: f64, y1: f64, stop: f64| Foot {
+                big,
+                x0,
+                ys: [y1 - 4.0 * m, y1],
+                r,
+                hole: false,
+                wall: Wall::XLow,
+                stops: [None, Some(stop)],
+            };
+            let a = wall(x0, y1, c.cut_a()).round_sweep();
+            // B in its own frame, where (X, Y) is (−Y, −X) of the corner's.
+            let b = wall(-y1, -x0, PI - c.cut_b()).round_sweep();
+            let fill = c.fill([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], m);
+            let (lo, hi) = (fill.lo, fill.hi);
+            let mut off = 0;
+            let mut held = 0;
+            for p in crate::oracle::samples((lo, hi), 80000) {
+                let air = norm(p) > big && !(p[0] >= x0 && p[1] <= y1);
+                if !air {
+                    continue;
+                }
+                let closing = fill.fills(p);
+                let rounds = a.holds(p) || b.holds([-p[1], -p[0], p[2]]);
+                held += usize::from(closing);
+                off += usize::from(rounds && !closing);
+            }
+            assert!(held > 150, "{held}");
+            assert_eq!(off, 0, "{big} {x0} {r} {y1}");
+        }
+    }
 }
