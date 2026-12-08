@@ -417,7 +417,8 @@ pub(super) fn onto_an_earlier_round_turned(r: &mut Rng) -> Drawn {
 /// and `R − r` from the ball's centre; and a ring whose section is a quarter of a torus's tube,
 /// its outer rim rounded about a circle `√((ρ − r)² − r²)` out from the tube's centre. The
 /// result is the meridian with that corner rounded or cut, turned; a chamfer's cut is the cone
-/// through its two contact circles, each the straight distance from the edge.
+/// through its two contact circles, each the straight distance from the edge. Pappus gives its
+/// area from the meridian.
 pub(super) fn turned_rim(r: &mut Rng) -> FeatureDraw {
     loop {
         let (lp, corner, rho) = if r.next_u64().is_multiple_of(2) {
@@ -486,12 +487,14 @@ pub(super) fn turned_rim(r: &mut Rng) -> FeatureDraw {
         let Some(done) = done else {
             continue;
         };
+        let want = revolved(done);
         let exact = Exact {
+            result_area: Some(want.area()),
             variant: Some("fillets/turned-rim-on-a-sphere-spheroid-or-torus"),
             ..Default::default()
         };
         let feature = blend(act, points, size, radii);
-        return (revolved(lp), feature, revolved(done).into(), exact);
+        return (revolved(lp), feature, want.into(), exact);
     }
 }
 
@@ -1089,7 +1092,8 @@ fn ridden_meridian(disc: f64, g: f64, rad: f64) -> Vec<Seg> {
 }
 
 /// [`rides_a_rim_along_its_edge`] turned: a disc of radius `R` 4 thick with a boss `g` inside its
-/// rim, 6 higher, the boss's foot rounded by `r`.
+/// rim, 6 higher, the boss's foot rounded by `r`. Pappus gives the result's area from the
+/// meridian.
 pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
     let rad = r.range(1.5, 3.0);
     let kind = r.next_u64() % 4;
@@ -1115,7 +1119,9 @@ pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
         [0.0, 10.0],
     ];
     let phi = r.range(0.0, TAU);
+    let want = revolved(lp);
     let exact = Exact {
+        result_area: Some(want.area()),
         variant: Some("fillets/rides-a-rim-along-its-edge"),
         at_limit,
         ..Default::default()
@@ -1123,7 +1129,7 @@ pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
     (
         revolved(plane::sharp(&pts)),
         blend(Act::Fillet, vec![turned([boss, 4.0], phi)], rad, vec![]),
-        revolved(lp).into(),
+        want.into(),
         exact,
     )
 }
@@ -1845,10 +1851,9 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
 /// An L prism, `w` square less a quarter, `h` tall, its concave upright edge rounded ρ, then its
 /// top rim, now one tangent chain round that round's arc, rounded `r`: in two calls, or with
 /// `ρ = r` in one, where by the odd-edge rule the concave upright is made first. The rim runs to
-/// the inner legs' ends at the convex corners, where it is cut by their end faces.
-/// `V = h(A + ρ²(1 − π/4)) − S·(2(l − ρ) + (π/2)(ρ + x̄))`, the legs `l` long, `S` and `x̄` the
-/// rim section's area and centroid.
-fn after_a_concave_round(r: &mut Rng) -> (Primitive, Vec<Step>, Feature, Shape, f64) {
+/// the inner legs' ends at the convex corners, where it is cut by their end faces. The result, its
+/// volume and its area are [`l_rim_over_round`]'s with both legs `w` long.
+fn after_a_concave_round(r: &mut Rng) -> (Primitive, Vec<Step>, Feature, Shape, f64, f64) {
     let w = r.range(18.0, 22.0);
     let t = w * r.range(0.45, 0.55);
     let h = r.range(8.0, 12.0);
@@ -1858,30 +1863,7 @@ fn after_a_concave_round(r: &mut Rng) -> (Primitive, Vec<Step>, Feature, Shape, 
     } else {
         r.range(0.8, 2.5)
     };
-    let pts = [[0.0, 0.0], [w, 0.0], [w, t], [t, t], [t, w], [0.0, w]];
-    let lp = rounded(&pts, &[0.0, 0.0, 0.0, rho, 0.0, 0.0]);
-    let base = extruded(plane::sharp(&pts), h);
-    let chain: Vec<Seg> = lp
-        .iter()
-        .skip_while(|s| !matches!(s, Seg::Line { a, .. } if *a == [w, t]))
-        .take(3)
-        .cloned()
-        .collect();
-    let band = Band {
-        r: rad,
-        z0: h - rad,
-        zc: h - rad,
-        side: 1.0,
-    };
-    let want = Shape::bool(
-        Op::Difference,
-        extruded(lp.clone(), h),
-        band.pieces(&chain, false),
-    );
-    let (q, bar) = spandrel(rad);
-    let l = w - t;
-    let area = w * w - l * l + (1.0 - FRAC_PI_4) * rho * rho;
-    let volume = h * area - q * (2.0 * (l - rho) + FRAC_PI_2 * (rho + bar));
+    let (base, want, volume, area) = l_rim_over_round(w, w, t, h, rho, rad);
     let z = h * r.range(0.3, 0.7);
     let upright = blend(Act::Fillet, vec![[t, t, z]], rho, vec![]);
     let rims = [
@@ -1893,7 +1875,7 @@ fn after_a_concave_round(r: &mut Rng) -> (Primitive, Vec<Step>, Feature, Shape, 
         Step::Act(blend(Act::Fillet, vec![rims[0]], rad, vec![])),
     ];
     let one = blend(Act::Fillet, vec![[t, t, z], rims[0], rims[1]], rad, vec![]);
-    (base, steps, one, want, volume)
+    (base, steps, one, want, volume, area)
 }
 
 /// An L prism on `(0, 0), (a, 0), (a, t), (t, t), (t, b), (0, b)`, `h` tall, its concave upright
@@ -1948,9 +1930,10 @@ pub(super) fn l_rim_over_round(
 
 /// [`after_a_concave_round`] in two calls.
 pub(super) fn rim_after_a_concave_round(r: &mut Rng) -> Drawn {
-    let (base, steps, _, want, volume) = after_a_concave_round(r);
+    let (base, steps, _, want, volume, area) = after_a_concave_round(r);
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(steps),
         variant: Some("fillets/rim-after-a-concave-round"),
         ..Default::default()
@@ -1961,7 +1944,7 @@ pub(super) fn rim_after_a_concave_round(r: &mut Rng) -> Drawn {
 /// [`after_a_concave_round`] in one call, its upright and both rim edges named at one radius.
 pub(super) fn rim_after_a_concave_round_at_once(r: &mut Rng) -> FeatureDraw {
     loop {
-        let (base, steps, one, want, volume) = after_a_concave_round(r);
+        let (base, steps, one, want, volume, area) = after_a_concave_round(r);
         let Some(Step::Act(first)) = steps.first() else {
             unreachable!()
         };
@@ -1970,6 +1953,7 @@ pub(super) fn rim_after_a_concave_round_at_once(r: &mut Rng) -> FeatureDraw {
         }
         let exact = Exact {
             result_volume: Some(volume),
+            result_area: Some(area),
             variant: Some("fillets/rim-after-a-concave-round"),
             ..Default::default()
         };
@@ -2545,5 +2529,241 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 3, "{seen:?}");
+    }
+
+    /// The area the arc of radius `r` about `c`, from the angle `a0` through `w`, sweeps turned
+    /// about the axis, by Pappus from its centroid, `r·sin(w/2)/(w/2)` from the centre along the
+    /// bisector.
+    fn arc_turned(c: [f64; 2], r: f64, a0: f64, w: f64) -> f64 {
+        let (m, half) = (a0 + w / 2.0, w.abs() / 2.0);
+        TAU * r * w.abs() * (c[0] + r * half.sin() / half * m.cos())
+    }
+
+    /// The side of the frustum the segment `p`–`q` sweeps turned about the axis.
+    fn cone_side(p: [f64; 2], q: [f64; 2]) -> f64 {
+        PI * (p[0] + q[0]) * (q[0] - p[0]).hypot(q[1] - p[1])
+    }
+
+    /// A turned rim's result area face by face, from the base's sphere or tube and the act alone:
+    /// the flat out to the blend, the tube's inner wall, the curved face from the blend's contact
+    /// up, and the blend: a round's torus about `(ρ' + √((ρ − r)² − r²), r)`, its contact on the
+    /// curved face on the line from the tube's centre through it, or a chamfer's cone from the
+    /// distance `d1` in along the flat to the chord `d2` up the curved face.
+    #[test]
+    fn turned_rims_state_their_face_by_face_area() {
+        let mut rng = Rng::new(21);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..60 {
+            let (base, feature, _, exact) = turned_rim(&mut rng);
+            let Primitive::Revolve { profile, .. } = &base else {
+                panic!("a turned part");
+            };
+            let Seg::Line { a, b } = profile.loops[0][0] else {
+                panic!("the flat first");
+            };
+            // The tube's centre `m` out (none for a hemisphere) and its radius.
+            let (m, rho) = (a[0], b[0] - a[0]);
+            let size = feature.size;
+            let (flat_to, beta, blend) = match feature.act {
+                Act::Fillet => {
+                    let c = [m + ((rho - size).powi(2) - size * size).sqrt(), size];
+                    let beta = size.atan2(c[0] - m);
+                    (
+                        c[0],
+                        beta,
+                        arc_turned(c, size, -FRAC_PI_2, beta + FRAC_PI_2),
+                    )
+                }
+                _ => {
+                    let d2 = feature.radii.first().copied().unwrap_or(size);
+                    let beta = 2.0 * (d2 / (2.0 * rho)).asin();
+                    let x = m + rho - size;
+                    let q = [m + rho * beta.cos(), rho * beta.sin()];
+                    (x, beta, cone_side([x, 0.0], q))
+                }
+            };
+            let area = PI * (flat_to * flat_to - m * m)
+                + TAU * m * rho
+                + arc_turned([m, 0.0], rho, beta, FRAC_PI_2 - beta)
+                + blend;
+            let got = exact.result_area.unwrap();
+            assert!((got - area).abs() < 1e-12 * area, "{got} {area}");
+            seen.insert((m > 0.0, format!("{:?}", feature.act)));
+        }
+        assert_eq!(seen.len(), 6, "{seen:?}");
+    }
+
+    /// A spheroid cap's result area face by face: the flat disc, the round's torus by Pappus from
+    /// its arc's centroid or the chamfer's cone, and the spheroid's zone from the contact up in
+    /// closed form, `2πa∫√(c² + (a² − c²)u²) du` over `u = sin θ`. The contact is checked to be
+    /// where the round's ball touches the spheroid, or the chord `d2` from the rim.
+    #[test]
+    fn spheroid_cap_rims_state_their_face_by_face_area() {
+        // ∫ √(c² + k·u²) du.
+        let zone = |k: f64, c: f64, u: f64| {
+            let root = (c * c + k * u * u).sqrt();
+            let s = k.abs().sqrt();
+            let tail = if k > 0.0 {
+                c * c / (2.0 * s) * (s * u / c).asinh()
+            } else if k < 0.0 {
+                c * c / (2.0 * s) * (s * u / c).asin()
+            } else {
+                c * u / 2.0
+            };
+            u / 2.0 * root + tail
+        };
+        let mut rng = Rng::new(23);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..60 {
+            let (base, feature, want, exact) = spheroid_cap_rim(&mut rng);
+            let (
+                Primitive::Revolve { profile: was, .. },
+                Shape::Prim(Primitive::Revolve { profile, .. }),
+            ) = (&base, &want)
+            else {
+                panic!("turned caps");
+            };
+            let Seg::Line { b: rim, .. } = was.loops[0][0] else {
+                panic!("the flat first");
+            };
+            let (a, c) = (rim[0] / (3f64.sqrt() / 2.0), 2.0 * rim[1]);
+            let h = c / 2.0;
+            let lp = &profile.loops[0];
+            let Seg::Line { b: inner, .. } = lp[0] else {
+                panic!("the flat first");
+            };
+            let Seg::Conic { a: p, .. } = lp[2] else {
+                panic!("the spheroid third");
+            };
+            assert!(((p[0] / a).powi(2) + (p[1] / c).powi(2) - 1.0).abs() < 1e-13);
+            let blend = match lp[1] {
+                Seg::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => {
+                    assert!((center[1] - h - radius).abs() < 1e-12);
+                    assert!((inner[0] - center[0]).abs() < 1e-12);
+                    // The ball touches the spheroid along its normal there.
+                    let n = [p[0] / (a * a), p[1] / (c * c)];
+                    let off = [p[0] - center[0], p[1] - center[1]];
+                    assert!((off[0].hypot(off[1]) - radius).abs() < 1e-12);
+                    assert!((off[0] * n[1] - off[1] * n[0]).abs() < 1e-12 * n[0].hypot(n[1]));
+                    arc_turned(center, radius, start, sweep)
+                }
+                Seg::Line { a: q0, b: q1 } => {
+                    let d2 = feature.radii.first().copied().unwrap_or(feature.size);
+                    assert!((rim[0] - q0[0] - feature.size).abs() < 1e-12);
+                    assert!(((q1[0] - rim[0]).hypot(q1[1] - rim[1]) - d2).abs() < 1e-12);
+                    cone_side(q0, q1)
+                }
+                _ => panic!("a round or a cut second"),
+            };
+            let k = a * a - c * c;
+            let cap = TAU * a * (zone(k, c, 1.0) - zone(k, c, p[1] / c));
+            let area = PI * inner[0] * inner[0] + blend + cap;
+            let got = exact.result_area.unwrap();
+            assert!((got - area).abs() < 1e-11 * area, "{got} {area}");
+            seen.insert((a.to_bits(), c.to_bits(), format!("{:?}", feature.act)));
+        }
+        assert_eq!(seen.len(), 9, "{seen:?}");
+    }
+
+    /// The turned ride's result area face by face from [`ridden`]'s reach and height: the disc's
+    /// foot, side and top ring out from the round's foot, the round's torus by Pappus from its
+    /// arc's centroid, the boss's wall above the round and its top.
+    #[test]
+    fn a_turned_ride_states_its_face_by_face_area() {
+        let mut rng = Rng::new(25);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            let (base, feature, _, exact) = rides_a_rim_turned(&mut rng);
+            let Primitive::Revolve { profile, .. } = &base else {
+                panic!("a turned part");
+            };
+            let lp = &profile.loops[0];
+            let (Seg::Line { b: edge, .. }, Seg::Line { b: foot, .. }) = (&lp[1], &lp[2]) else {
+                panic!("a sharp meridian");
+            };
+            let (disc, boss, rad) = (edge[0], foot[0], feature.size);
+            let g = (disc - boss).min(rad);
+            let rise = (rad * rad - (rad - g).powi(2)).sqrt();
+            let centre = [boss + rad, 4.0 + rise];
+            let from = (-rise).atan2(g - rad);
+            let round = arc_turned(centre, rad, from, -(from + PI));
+            let area = PI * disc * disc
+                + TAU * disc * 4.0
+                + PI * (disc * disc - (boss + g).powi(2))
+                + round
+                + TAU * boss * (6.0 - rise)
+                + PI * boss * boss;
+            let got = exact.result_area.unwrap();
+            assert!((got - area).abs() < 1e-12 * area, "{got} {area}");
+            seen.insert(disc - boss < rad);
+        }
+        assert_eq!(seen.len(), 2, "{seen:?}");
+    }
+
+    /// The rim after a concave round, in two calls and at once, against its area summed slice by
+    /// slice: below the rim's round the walls stand whole; at the angle φ up the round each wall
+    /// along the chain stands `e = r(1 − cos φ)` in, the end faces lose `e`, and the round's own
+    /// strip runs the chain's offset length, `2(w − t − ρ) + (π/2)(ρ + e)`, by `r dφ`.
+    #[test]
+    fn rims_after_a_concave_round_state_their_sliced_area() {
+        let sliced = |base: &Shape, rho: f64, r: f64| {
+            let Shape::Prim(Primitive::Extrude {
+                profile, height: h, ..
+            }) = base
+            else {
+                panic!("an L prism");
+            };
+            let (Seg::Line { b: wt, .. }, Seg::Line { b: tt, .. }) =
+                (&profile.loops[0][1], &profile.loops[0][2])
+            else {
+                panic!("a sharp outline");
+            };
+            let (w, t, h) = (wt[0], tt[0], *h);
+            assert_eq!(*tt, [t, t]);
+            let outline = 2.0 * w * t - t * t + (1.0 - FRAC_PI_4) * rho * rho;
+            let rim = 4.0 * w - 2.0 * rho + FRAC_PI_2 * rho;
+            let runs = 2.0 * (w - t - rho);
+            let eaten = |p: f64| r - r * p.cos();
+            let top = |e: f64| outline - e * runs - FRAC_PI_4 * ((rho + e).powi(2) - rho * rho);
+            let walls = (h - r) * rim
+                + crate::swept::integrate(
+                    |p| (rim - runs - FRAC_PI_2 * rho - 2.0 * eaten(p)) * r * p.cos(),
+                    0.0,
+                    FRAC_PI_2,
+                );
+            let round = crate::swept::integrate(
+                |p| (runs + FRAC_PI_2 * (rho + eaten(p))) * r,
+                0.0,
+                FRAC_PI_2,
+            );
+            outline + top(r) + walls + round
+        };
+        let mut rng = Rng::new(27);
+        let mut kinds = std::collections::BTreeSet::new();
+        for _ in 0..12 {
+            let (base, _, exact) = rim_after_a_concave_round(&mut rng);
+            let Some(chain) = &exact.chain else {
+                panic!("a chain");
+            };
+            let [Step::Act(upright), Step::Act(rim)] = &chain[..] else {
+                panic!("two rounds");
+            };
+            let area = sliced(&base, upright.size, rim.size);
+            let got = exact.result_area.unwrap();
+            assert!((got - area).abs() < 1e-11 * area, "{got} {area}");
+            kinds.insert(upright.size == rim.size);
+        }
+        assert_eq!(kinds.len(), 2, "{kinds:?}");
+        for _ in 0..4 {
+            let (base, feature, _, exact) = rim_after_a_concave_round_at_once(&mut rng);
+            let area = sliced(&base.into(), feature.size, feature.size);
+            let got = exact.result_area.unwrap();
+            assert!((got - area).abs() < 1e-11 * area, "{got} {area}");
+        }
     }
 }
