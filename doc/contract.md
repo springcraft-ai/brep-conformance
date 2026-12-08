@@ -26,11 +26,16 @@ area. A measured volume therefore meets its exact value within
 
     10 · ε · (area of both operands) + 1e-9 · (volume of both operands)
 
-A measured area meets its exact value within a relative error of 1e-6. The factor of 10 allows for
-the kernel's own measuring error, so an adapter measures with the kernel's most accurate
-integration. A kernel's default integration can be looser than these bounds. For example, a fixed
-rule can be off by 4e-4 of the volume on the spline faces of crossing cylinders, where an adaptive
-rule on the same faces meets the bounds.
+A measured area meets its exact value within
+
+    10 · ε · A²/V + 1e-6 · A
+
+where A and V are the exact result's area and volume: geometry within ε of a convex body adds at
+most (2/3)·ε·A²/V to its area, by Minkowski's inequality. The factor of 10 allows for the kernel's
+own measuring error, so an adapter measures with the kernel's most accurate integration. A kernel's
+default integration can be looser than these bounds. For example, a fixed rule can be off by 4e-4 of
+the volume on the spline faces of crossing cylinders, where an adaptive rule on the same faces meets
+the bounds.
 
 ## Tiers
 
@@ -49,10 +54,14 @@ belongs to. A case is one piece of geometry, so it is wrong if any check on it f
 run only count their cases.
 
 **A check** that compares an error with a bound is judged at four tolerances: 1e-7, 1e-6, 1e-5 and
-1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. Its tier is
-the tightest of the four tolerances at which it holds. Some checks do not depend on a tolerance,
-such as a result's validity, its Betti numbers, a point placed on the wrong side, or a refusal that
-was due. Such a check holds at every tier or at none.
+1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. A normal's
+bound is an angle of 10 rad per mm of the tolerance: 1e-6 rad at 1e-7 mm, 1e-5 at 1e-6, 1e-4 at 1e-5
+and 1e-2 at 1e-3. A point of the exact boundary holds at a tier when the kernel places it on the
+boundary, or places the points that tolerance to either side of it, across the boundary, in and out
+as the exact solid holds them. Its tier is the tightest of the four tolerances at which it holds.
+Some checks do not depend on a tolerance, such as a result's validity, its Betti numbers, a point
+placed on the wrong side, a normal where there is a crease or none where there is not, or a refusal
+that was due. Such a check holds at every tier or at none.
 
 **A case** takes the loosest of its checks' tiers. One check that holds only at 1e-3 mm makes the
 case 1e-3, however many of its other checks hold at 1e-7. A case fails if any of its checks holds at
