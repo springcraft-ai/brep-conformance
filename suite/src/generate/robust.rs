@@ -593,6 +593,21 @@ mod tests {
             let sampled = held as f64 / n as f64 * a * b * h;
             let v = exact.result_volume.unwrap();
             assert!((sampled - v).abs() < 0.02 * v, "{sampled} against {v}");
+            // The whole L dilutes the corner, so sample its box as densely again: the torus
+            // piece, where the runs meet it, and the round below.
+            let (lo, hi) = ([t - 2.0 * r; 3], [t + 3.0 * r; 3]);
+            let (lo, hi) = ([lo[0], lo[1], h - 2.0 * r], [hi[0], hi[1], h + 0.5 * r]);
+            let (mut rolled, mut kept) = (0, 0);
+            for p in crate::oracle::samples((lo, hi), n) {
+                let (got, ours) = (crate::oracle::contains(&want, p), holds(p));
+                assert_eq!(got, ours, "at {p:?}");
+                kept += usize::from(ours);
+                let on_arc = p[0] < c[0] && p[1] < c[1] && p[2] > h - r;
+                let d = (p[0] - c[0]).phypot(p[1] - c[1]);
+                let in_ring = d > rho && d < rho + r;
+                rolled += usize::from(on_arc && in_ring && !ours && p[2] <= h);
+            }
+            assert!(kept > n / 4 && rolled > 0, "{kept} {rolled}");
         }
     }
 
