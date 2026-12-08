@@ -3311,6 +3311,12 @@ pub const FAMILIES: &[Family] = &[
         count: 12,
         draw: crossed::round_dying_where_its_faces_touch,
     },
+    Family {
+        name: "fillet-variable-dies-out-where-its-faces-touch",
+        version: 1,
+        count: 8,
+        draw: crossed::variable_round_dying_where_its_faces_touch,
+    },
 ];
 
 /// Families whose operands always touch without sharing volume.
@@ -9389,13 +9395,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "18ce09e19c7d80f6" {
+        if got != "2222d3bf9306a82d" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "18ce09e19c7d80f6");
+        assert_eq!(got, "2222d3bf9306a82d");
     }
 
     #[test]

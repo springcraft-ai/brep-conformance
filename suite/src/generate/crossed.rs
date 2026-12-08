@@ -86,32 +86,120 @@ impl Crossed {
         2.0 * A * self.r * (-hi.pcos() - 1.0)
     }
 
-    fn truth(&self, base: Shape, hi: f64, fill: bool) -> swept::Truth {
+    /// The ball's sweep from `lo` to `hi`, taking or filling.
+    fn sweep(&self, lo: f64, hi: f64, pieces: usize, fill: bool) -> swept::Sweep {
         let spine = swept::Spine::sample(
             |psi| {
                 let (c, d, _, s) = self.spine(psi);
                 (c, d, s)
             },
-            PI,
+            lo,
             hi,
-            1024,
+            pieces,
             false,
         );
+        swept::Sweep {
+            spine,
+            // The farthest point of a section is on the edge, under r√2 from the centre.
+            section: swept::Section::Round {
+                radius: self.r,
+                reach: self.r * std::f64::consts::SQRT_2 * 1.01,
+            },
+            fill,
+        }
+    }
+
+    fn truth(&self, base: Shape, hi: f64, fill: bool) -> swept::Truth {
         swept::Truth {
             base,
-            sweeps: vec![swept::Sweep {
-                spine,
-                // The farthest point of a section is on the edge, under r√2 from the centre.
-                section: swept::Section::Round {
-                    radius: self.r,
-                    reach: self.r * std::f64::consts::SQRT_2 * 1.01,
-                },
-                fill,
-            }],
+            sweeps: vec![self.sweep(PI, hi, 1024, fill)],
             cut: vec![],
             join: vec![],
         }
     }
+
+    /// The section the round takes (or fills) at `psi`, in the plane square to the centre's path,
+    /// and its first moment about the centre, in polar coordinates about the centre: each ray
+    /// between the ball's two contacts runs from the ball to `w` or to `t`, split at the direction
+    /// of the edge's point in the plane. The ray `c + λu` leaves the material where
+    /// `(x − A)² + y² = A²` (on `w`) or `(x − A)² + z² = A²` (on `t`), at the nearer root.
+    pub(super) fn section(&self, psi: f64) -> (f64, Vec3) {
+        let (c, d, _, [m0, m1]) = self.spine(psi);
+        let n = |v: Vec3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let dt = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let t = d.map(|x| x / n(d));
+        let k = dt(m0, m1);
+        let off = [0, 1, 2].map(|i| m1[i] - k * m0[i]);
+        let e2 = off.map(|x| x / n(off));
+        let theta = n(off).patan2(k);
+        let edge = |th: f64| {
+            let (s, co) = th.psin_cos();
+            [A + A * co, A * s, -A * s]
+        };
+        let at = swept::brent(
+            |th| dt([0, 1, 2].map(|i| edge(th)[i] - c[i]), t),
+            psi - 0.7,
+            psi + 0.7,
+            1e-15,
+        )
+        .expect("the edge crosses the plane");
+        let to_edge = [0, 1, 2].map(|i| edge(at)[i] - c[i]);
+        let split = dt(to_edge, e2).patan2(dt(to_edge, m0));
+        let dir = |a: f64| {
+            let (s, co) = a.psin_cos();
+            [0, 1, 2].map(|i| co * m0[i] + s * e2[i])
+        };
+        let len = |a: f64, k: usize| {
+            let u = dir(a);
+            let (px, pk) = (c[0] - A, c[k]);
+            let qa = u[0] * u[0] + u[k] * u[k];
+            let qb = px * u[0] + pk * u[k];
+            let qc = px * px + pk * pk - A * A;
+            (-qb - (qb * qb - qa * qc).max(0.0).sqrt()) / qa
+        };
+        let r = self.r;
+        let (mut area, mut moment) = (0.0, [0.0; 3]);
+        for (lo, hi, k) in [(0.0, split, 1), (split, theta, 2)] {
+            area += swept::gauss(&|a: f64| (len(a, k).ppowi(2) - r * r) / 2.0, lo, hi, 4);
+            for (m, slot) in moment.iter_mut().enumerate() {
+                *slot += swept::gauss(
+                    &|a: f64| (len(a, k).ppowi(3) - r * r * r) / 3.0 * dir(a)[m],
+                    lo,
+                    hi,
+                    4,
+                );
+            }
+        }
+        (area, moment)
+    }
+
+    /// What the round takes from `lo` to `hi`, by the tube formula over [`Crossed::section`].
+    pub(super) fn tube(&self, lo: f64, hi: f64, panels: usize) -> f64 {
+        swept::gauss(
+            &|psi: f64| {
+                let (_, d1, d2, _) = self.spine(psi);
+                let (a, m) = self.section(psi);
+                let speed = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
+                a * speed - (m[0] * d2[0] + m[1] * d2[1] + m[2] * d2[2]) / speed
+            },
+            lo,
+            hi,
+            panels,
+        )
+    }
+}
+
+/// The edge's length from its tangent end at θ = π to `th`: `A∫√(sin²θ + 2cos²θ) dθ`.
+fn edge_length(th: f64) -> f64 {
+    swept::gauss(
+        &|t: f64| {
+            let (s, c) = t.psin_cos();
+            A * (s * s + 2.0 * c * c).sqrt()
+        },
+        PI,
+        th,
+        8,
+    )
 }
 
 /// The two cylinders and the slabs beside them that, cut from the block, leave its part past
@@ -260,6 +348,136 @@ pub(super) fn round_dying_where_its_faces_touch(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// The pieces the variable round's limits are drawn in, along the centre's path.
+const PIECES: usize = 16;
+
+/// [`round_dying_where_its_faces_touch`] by `fillet_variable`, its radius changing evenly with
+/// length along the edge from 1 to 2.5 (or 2.5 to 1), named from the tangent end or from the
+/// other. The contract fixes where the round meets each face: along the line where the foot of
+/// the ball's centre falls, the centre at edge angle θ standing `r(θ)` from both cylinders,
+/// `(A + (A + r) cos θ, (A + r) sin θ, −(A + r) sin θ)`, so it meets `w` at
+/// `(A + A cos θ, A sin θ, −(A + r) sin θ)` and `t` at `(A + A cos θ, (A + r) sin θ, −A sin θ)`,
+/// tangentially. The surface between is open within limits: at each point the result lies
+/// between the edge rounded at the least and at the greatest radius the ball has within 2.5 (the
+/// larger radius) along the edge. The limits are drawn in pieces along the centre's path, each
+/// rounded at the least and at the greatest radius within 2.5 of the piece, and 0.25 more for the
+/// pieces' own planes; the volumes bound the result's by the tube formula over each piece at
+/// those radii.
+pub(super) fn variable_round_dying_where_its_faces_touch(r: &mut Rng) -> Drawn {
+    let convex = r.next_u64().is_multiple_of(2);
+    let both = r.next_u64().is_multiple_of(2);
+    let grows = r.next_u64().is_multiple_of(2);
+    let from_tangent = r.next_u64().is_multiple_of(2);
+    let radii = if grows { [1.0, 2.5] } else { [2.5, 1.0] };
+    let (base, base_v, _) = crossed_base(convex, both);
+    let (sound, from) = variable_dying(base.clone(), base_v, convex, both, radii, from_tangent);
+    let th = PI + r.range(0.3, 0.7) * (if both { PI } else { FRAC_PI_2 });
+    let (s, c) = th.psin_cos();
+    let feature = Feature {
+        act: Act::FilletVariable,
+        points: vec![[A + A * c, A * s, -A * s], from],
+        size: radii[0],
+        pull: None,
+        radii: vec![radii[1]],
+        matrix: None,
+    };
+    let exact = Exact {
+        chain: Some(vec![Step::Act(feature)]),
+        sound: Some(sound),
+        variant: Some("fillets/dies-out-where-its-faces-touch"),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
+/// The variable round's sound limits, and the point naming its `from` end.
+pub(super) fn variable_dying(
+    base: Shape,
+    base_v: f64,
+    convex: bool,
+    both: bool,
+    [r_from, r_to]: [f64; 2],
+    from_tangent: bool,
+) -> (Sound, Vec3) {
+    let hi = if both { TAU } else { 1.5 * PI };
+    let total = edge_length(hi);
+    let from = if from_tangent {
+        [0.0; 3]
+    } else if both {
+        [2.0 * A, 0.0, 0.0]
+    } else {
+        [A, -A, A]
+    };
+    // The radius at length `l` from the tangent end at θ = π.
+    let radius = |l: f64| {
+        let f = if from_tangent {
+            l / total
+        } else {
+            1.0 - l / total
+        };
+        r_from + (r_to - r_from) * f.clamp(0.0, 1.0)
+    };
+    let reach = r_from.max(r_to) + 0.25;
+    let side = if convex { 1.0 } else { -1.0 };
+    let mut contacts = Vec::new();
+    for k in 1..12 {
+        let th = PI + (hi - PI) * k as f64 / 12.0;
+        let rho = A + radius(edge_length(th));
+        let (s, c) = th.psin_cos();
+        contacts.push(([A + A * c, A * s, -rho * s], [-c * side, -s * side, 0.0]));
+        contacts.push(([A + A * c, rho * s, -A * s], [-c * side, 0.0, s * side]));
+    }
+    let (mut least_taken, mut most_taken) = (0.0, 0.0);
+    let (mut small, mut large) = (Vec::new(), Vec::new());
+    for i in 0..PIECES {
+        let lo = PI + (hi - PI) * i as f64 / PIECES as f64;
+        let up = PI + (hi - PI) * (i + 1) as f64 / PIECES as f64;
+        let (a, b) = (
+            radius((edge_length(lo) - reach).max(0.0)),
+            radius((edge_length(up) + reach).min(total)),
+        );
+        let (rmin, rmax) = (a.min(b), a.max(b));
+        least_taken += Crossed { r: rmin }.tube(lo, up, 4);
+        most_taken += Crossed { r: rmax }.tube(lo, up, 4);
+        small.push(Crossed { r: rmin }.sweep(lo, up, 64, !convex));
+        large.push(Crossed { r: rmax }.sweep(lo, up, 64, !convex));
+    }
+    let limit = |sweeps: Vec<swept::Sweep>| {
+        Box::new(swept::Truth {
+            base: base.clone(),
+            sweeps,
+            cut: vec![],
+            join: vec![],
+        })
+    };
+    // The convex round takes more at the larger radius, so every result holds what the larger
+    // leaves; the concave one fills more, and every result holds what the smaller fills.
+    let (inner, outer, least, most) = if convex {
+        (
+            limit(large),
+            limit(small),
+            base_v - most_taken,
+            base_v - least_taken,
+        )
+    } else {
+        (
+            limit(small),
+            limit(large),
+            base_v + least_taken,
+            base_v + most_taken,
+        )
+    };
+    let sound = Sound {
+        least,
+        most,
+        betti: [1, 0, 0],
+        contacts,
+        limits: Some(Limits::Swept { inner, outer }),
+        ..Default::default()
+    };
+    (sound, from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +525,13 @@ mod tests {
             near("both", c.taken(TAU), 2.0 * v, 3e-11);
             near("both area", c.round_area(TAU), 2.0 * a, 3e-11);
         }
+        // The variable round's larger limit, by the same working.
+        near(
+            "r 2.5",
+            Crossed { r: 2.5 }.taken(1.5 * PI),
+            4.102_241_919,
+            1e-9,
+        );
     }
 
     /// The bases in closed form, and the convex and concave solids filling the block between
@@ -330,6 +555,37 @@ mod tests {
         let (_, v, a) = crossed_base(true, false);
         near("worked volume", v, 2747.0 + 1.0 / 3.0 - 150.0 * PI, 1e-14);
         near("worked area", a, 1055.0 + 47.5 * PI, 1e-14);
+    }
+
+    /// The tube formula over the polar sections agrees with the divergence theorem's volume.
+    #[test]
+    fn the_sections_meet_the_flux() {
+        for r in [1.0, 2.0, 2.5] {
+            let c = Crossed { r };
+            let tube = c.tube(PI, 1.25 * PI, 16) + c.tube(1.25 * PI, 1.5 * PI, 16);
+            near("tube", tube, c.taken(1.5 * PI), 1e-10);
+        }
+    }
+
+    /// The variable round's limits: its least and most volumes lie between the exact rounds' at 1
+    /// and at 2.5, apart; the contacts lie on the cylinders.
+    #[test]
+    fn the_variable_rounds_limits_hold() {
+        for (convex, both) in [(true, false), (false, false), (true, true), (false, true)] {
+            for from_tangent in [true, false] {
+                let (base, v, _) = crossed_base(convex, both);
+                let (s, _) = variable_dying(base, v, convex, both, [1.0, 2.5], from_tangent);
+                let a = crossed_result(1.0, convex, both).0;
+                let b = crossed_result(2.5, convex, both).0;
+                let (lo, hi) = (a.min(b), a.max(b));
+                assert!(lo <= s.least && s.least < s.most && s.most <= hi);
+                for (p, _) in &s.contacts {
+                    let on_w = (p[0] - A).hypot(p[1]);
+                    let on_t = (p[0] - A).hypot(p[2]);
+                    assert!((on_w - A).abs() < 1e-12 || (on_t - A).abs() < 1e-12);
+                }
+            }
+        }
     }
 
     /// The truth takes just past the ball's arc and leaves the ball.
