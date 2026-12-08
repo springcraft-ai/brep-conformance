@@ -736,12 +736,13 @@ the envelope of the balls whose centres follow the path of centres with its self
 Where that path turns sharply, the corner is open within limits: within a ball centred on the turn,
 of radius `radius·(1 + 1/sin(α/2))` where α is the angle between the path's two branches there, the
 result lies, point for point, between `s` and what the balls leave there. Those are the balls of
-`radius` on the fillet's side of `s` that touch the face along which the chain runs, as a pocket's
-floor or a boss's top. What they leave is `s` with every point within `radius` of that face that
-none of them reaches filled, at a concave chain, or with every such point that none of them covers
-removed, at a convex one. Where the faces the chain meets stand square to that face, this is the
-ball pivoting at the turn, leaving part of a sphere. Outside that ball the fillet is as specified.
-The corner joins the fillets and faces it meets with no crease.
+`radius` on the fillet's side of `s` that touch every face the ball touches on both branches of the
+path there: a pocket's floor or a boss's top, or both earlier fillets along a crease. What they
+leave is `s` with every point within `radius` of those faces that none of them reaches filled, at a
+concave chain, or with every such point that none of them covers removed, at a convex one. Where the
+other faces stand square to a single such face, this is the ball pivoting at the turn, leaving part
+of a sphere. Outside that ball the fillet is as specified. The corner joins the fillets and faces it
+meets with no crease.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets, where
 it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away
