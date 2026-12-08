@@ -1134,6 +1134,159 @@ pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
     )
 }
 
+/// A block `g` tall standing on a slab, its top's front edge rounded by `r`: the ball, inside the
+/// solid, touches the block's top, and with `g` under `r` the block's front face ends within its
+/// reach, so it rides the concave edge where that face meets the slab, its centre `r` under the top
+/// and `h = √(r² − (r − g)²)` back from the front. The corner it takes is [`ridden`]'s section
+/// turned inside out: the rectangle `h` along the top and `g` down the front less the disc's part
+/// in it, the top in the wall's place and the front in the floor's; with `g ≥ r` the plain
+/// round's. On a slab 12 × 30 × 6 with a block 8 × 20 × `g` flush with its back,
+/// `V = 2160 + 160g − 20·S`; on a disc with a boss, turned, by Pappus.
+pub(super) fn rides_a_rim_inside(r: &mut Rng) -> Drawn {
+    let rad = r.range(1.5, 3.0);
+    let kind = r.next_u64() % 4;
+    let g = rad
+        * match kind {
+            0 => r.range(0.3, 0.7),
+            1 => 1.0 - 1e-6,
+            2 => 1.0,
+            _ => r.range(1.1, 1.5),
+        };
+    // The front face as tall as the radius, or a millionth of it under, is at the limit where the
+    // ball stops riding the edge: either answer.
+    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
+    let (section, reach, h) = ridden(rad, g);
+    let top = 6.0 + g;
+    let slab = block([12.0, 30.0, 6.0]);
+    let step = axis_box([0.0, 5.0, 6.0], [8.0, 25.0, top]);
+    let base = Shape::bool(Op::Union, slab, step);
+    let centre = [8.0 - h, top - rad];
+    let corner = Shape::bool(
+        Op::Difference,
+        axis_box([8.0 - h, 5.0, top - reach], [8.0, 25.0, top]),
+        rod(
+            [centre[0], 4.0, centre[1]],
+            [centre[0], 26.0, centre[1]],
+            rad,
+        ),
+    );
+    // The slab's faces, 1224, and the block's front, back and sides, 56g; less the top's strip `h`
+    // and the front's `reach` the round takes, the sides' section each, plus the round's strip.
+    let turn = ((rad - reach) / rad).pacos();
+    let area = 1224.0 + 56.0 * g - 20.0 * h - 20.0 * reach + 20.0 * rad * turn - 2.0 * section;
+    let point = [8.0, r.range(8.0, 22.0), top];
+    let exact = Exact {
+        result_volume: Some(2160.0 + 160.0 * g - 20.0 * section),
+        result_area: Some(area),
+        chain: Some(vec![Step::Act(blend(
+            Act::Fillet,
+            vec![point],
+            rad,
+            vec![],
+        ))]),
+        variant: Some("fillets/rides-a-rim-along-its-edge"),
+        at_limit,
+        ..Default::default()
+    };
+    (
+        base.clone(),
+        Shape::bool(Op::Difference, base, corner),
+        exact,
+    )
+}
+
+/// The meridian of a disc of radius `disc`, 6 thick, with a boss of radius `boss` standing `g` on
+/// it, the boss's top rim rounded by `rad` with the ball inside, riding the boss's foot where `g`
+/// is under `rad`.
+fn ridden_inside_meridian(disc: f64, boss: f64, g: f64, rad: f64) -> Vec<Seg> {
+    let (_, reach, h) = ridden(rad, g);
+    let top = 6.0 + g;
+    let centre = [boss - h, top - rad];
+    let low = [boss, top - reach];
+    let start = (low[1] - centre[1]).patan2(low[0] - centre[0]);
+    let mut lp = vec![
+        Seg::Line {
+            a: [0.0, 0.0],
+            b: [disc, 0.0],
+        },
+        Seg::Line {
+            a: [disc, 0.0],
+            b: [disc, 6.0],
+        },
+        Seg::Line {
+            a: [disc, 6.0],
+            b: [boss, 6.0],
+        },
+    ];
+    if low[1] > 6.0 {
+        lp.push(Seg::Line {
+            a: [boss, 6.0],
+            b: low,
+        });
+    }
+    lp.extend([
+        Seg::Arc {
+            center: centre,
+            radius: rad,
+            start,
+            sweep: FRAC_PI_2 - start,
+        },
+        Seg::Line {
+            a: [boss - h, top],
+            b: [0.0, top],
+        },
+        Seg::Line {
+            a: [0.0, top],
+            b: [0.0, 0.0],
+        },
+    ]);
+    lp
+}
+
+/// [`rides_a_rim_inside`] turned: a disc of radius `R` 6 thick with a boss 3 inside its rim
+/// standing `g` on it, the boss's top rim rounded by `r`, the ball inside riding the boss's foot
+/// where `g` is under `r`. Pappus gives the result's volume and area from the meridian.
+pub(super) fn rides_a_rim_inside_turned(r: &mut Rng) -> FeatureDraw {
+    let rad = r.range(1.5, 3.0);
+    let kind = r.next_u64() % 4;
+    let g = rad
+        * match kind {
+            0 => r.range(0.3, 0.7),
+            1 => 1.0 - 1e-6,
+            2 => 1.0,
+            _ => r.range(1.1, 1.5),
+        };
+    // The boss as tall as the radius, or a millionth of it under, is at the limit where the ball
+    // stops riding its foot: either answer.
+    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
+    let disc = r.range(10.0, 13.0);
+    let boss = disc - 3.0;
+    let top = 6.0 + g;
+    let lp = ridden_inside_meridian(disc, boss, g, rad);
+    let pts = [
+        [0.0, 0.0],
+        [disc, 0.0],
+        [disc, 6.0],
+        [boss, 6.0],
+        [boss, top],
+        [0.0, top],
+    ];
+    let phi = r.range(0.0, TAU);
+    let want = revolved(lp);
+    let exact = Exact {
+        result_area: Some(want.area()),
+        variant: Some("fillets/rides-a-rim-along-its-edge"),
+        at_limit,
+        ..Default::default()
+    };
+    (
+        revolved(plane::sharp(&pts)),
+        blend(Act::Fillet, vec![turned([boss, top], phi)], rad, vec![]),
+        want.into(),
+        exact,
+    )
+}
+
 /// The balls of radius `r` about a disc of radius `eps` square to z at `centre`: turned, the
 /// meridian's rectangle `eps` wide and `2r` high and the half disc beside it. With `eps` under
 /// `r` this is a spindle torus's outer part, which no torus primitive is; at zero, a ball.
@@ -2944,6 +3097,114 @@ mod tests {
             seen.insert((a.to_bits(), c.to_bits(), format!("{:?}", feature.act)));
         }
         assert_eq!(seen.len(), 9, "{seen:?}");
+    }
+
+    /// Simpson's rule on `n` panels (even) of `f` over `[a, b]`.
+    fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+        let w = (b - a) / n as f64;
+        let mut s = f(a) + f(b);
+        for i in 1..n {
+            s += f(a + w * i as f64) * if i % 2 == 1 { 4.0 } else { 2.0 };
+        }
+        s * w / 3.0
+    }
+
+    /// The corner an inside ride takes, `∫ (h − √(r² − (r − u)²)) du` over the depth `u` under the
+    /// top, and its first moment about the axis for a boss of radius `boss`, with
+    /// `u = r(1 − cos θ)` so the root is `r sin θ`, smooth to the edge.
+    fn inside_corner(r: f64, g: f64, boss: f64) -> (f64, f64) {
+        let reach = g.min(r);
+        let h = (r * r - (r - reach).powi(2)).sqrt();
+        let end = ((r - reach) / r).acos();
+        let area = simpson(|t| (h - r * t.sin()) * r * t.sin(), 0.0, end, 4000);
+        // Across the strip `x` in from the front runs from 0 to `w`, at radius `boss − x`.
+        let moment = simpson(
+            |t| {
+                let w = h - r * t.sin();
+                (boss * w - w * w / 2.0) * r * t.sin()
+            },
+            0.0,
+            end,
+            4000,
+        );
+        (area, moment)
+    }
+
+    /// The inside ride's corner is the outside ride's section, by the integral across its depth,
+    /// and the issue's worked figures hold for it, r = 3 and g = 2; every draw's volume and area
+    /// meet the slab and block less the corner, face by face.
+    #[test]
+    fn an_inside_ride_takes_the_ridden_section() {
+        let (kept, _, _) = ridden(3.0, 2.0);
+        let (corner, _) = inside_corner(3.0, 2.0, 0.0);
+        assert!((kept - corner).abs() < 1e-12, "{kept} {corner}");
+        let mut rng = Rng::new(31);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            let (_, _, exact) = rides_a_rim_inside(&mut rng);
+            let Some(Step::Act(act)) = exact.chain.as_ref().and_then(|c| c.first()) else {
+                panic!("one round");
+            };
+            let (rad, top) = (act.size, act.points[0][2]);
+            let g = top - 6.0;
+            let (s, _) = inside_corner(rad, g, 0.0);
+            let v = exact.result_volume.unwrap();
+            assert!((v - (2160.0 + 160.0 * g - 20.0 * s)).abs() < 1e-10, "{v}");
+            let reach = g.min(rad);
+            let h = (rad * rad - (rad - reach).powi(2)).sqrt();
+            // Faces: the slab's bottom 360, its ends 2·72 and long sides 2·180, its top 360 less
+            // the block's foot 160; the block's top less `h`, its front less `reach`, its back,
+            // its ends less the corner each; the round's strip, its arc `r·acos((r − reach)/r)`.
+            let slab = 360.0 + 2.0 * 72.0 + 2.0 * 180.0 + (360.0 - 160.0);
+            let block = 20.0 * (8.0 - h) + 20.0 * (g - reach) + 20.0 * g + 2.0 * (8.0 * g - s);
+            let round = 20.0 * rad * ((rad - reach) / rad).acos();
+            let a = exact.result_area.unwrap();
+            assert!((a - (slab + block + round)).abs() < 1e-10, "{a}");
+            seen.insert((g < rad, exact.at_limit.is_some()));
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
+    /// The turned inside ride's meridian turned by Pappus against the disc and boss less the corner
+    /// by its first moment, and its area face by face.
+    #[test]
+    fn a_turned_inside_ride_states_its_volume_and_area() {
+        let mut rng = Rng::new(37);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            let (base, feature, _, exact) = rides_a_rim_inside_turned(&mut rng);
+            let Primitive::Revolve { profile, .. } = &base else {
+                panic!("a turned part");
+            };
+            let lp = &profile.loops[0];
+            let (Seg::Line { b: edge, .. }, Seg::Line { b: foot, .. }) = (&lp[1], &lp[3]) else {
+                panic!("a sharp meridian");
+            };
+            let (disc, boss, rad) = (edge[0], foot[0], feature.size);
+            let g = foot[1] - 6.0;
+            let (_, moment) = inside_corner(rad, g, boss);
+            let want = revolved(ridden_inside_meridian(disc, boss, g, rad));
+            let v = PI * disc * disc * 6.0 + PI * boss * boss * g - TAU * moment;
+            assert!(
+                (want.volume() - v).abs() < 1e-9 * v,
+                "{} {v}",
+                want.volume()
+            );
+            let reach = g.min(rad);
+            let h = (rad * rad - (rad - reach).powi(2)).sqrt();
+            let centre = [boss - h, 6.0 + g - rad];
+            let from = (rad - reach).atan2(h);
+            let area = PI * disc * disc
+                + TAU * disc * 6.0
+                + PI * (disc * disc - boss * boss)
+                + TAU * boss * (g - reach)
+                + arc_turned(centre, rad, from, FRAC_PI_2 - from)
+                + PI * (boss - h).powi(2);
+            let got = exact.result_area.unwrap();
+            assert!((got - area).abs() < 1e-12 * area, "{got} {area}");
+            seen.insert((g < rad, exact.at_limit.is_some()));
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
     }
 
     /// The turned ride's result area face by face from [`ridden`]'s reach and height: the disc's

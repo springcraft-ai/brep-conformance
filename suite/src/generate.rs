@@ -1733,6 +1733,12 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: rolling::rides_a_rim_turned,
     },
     FeatureFamily {
+        name: "fillet-rides-a-rim-inside-turned",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_inside_turned,
+    },
+    FeatureFamily {
         name: "fillet-corner-radius-equals-round",
         version: 2,
         count: 12,
@@ -2451,6 +2457,12 @@ pub const FAMILIES: &[Family] = &[
         version: 2,
         count: 12,
         draw: rolling::rides_a_rim_along_its_edge,
+    },
+    Family {
+        name: "fillet-rides-a-rim-inside",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_inside,
     },
     Family {
         name: "fillet-every-edge-of-a-convex-polyhedron",
@@ -9363,13 +9375,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "4ae57132fc3be216" {
+        if got != "5918c7a46f5f6f12" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "4ae57132fc3be216");
+        assert_eq!(got, "5918c7a46f5f6f12");
     }
 
     #[test]
