@@ -61,6 +61,18 @@ pub(super) fn post_on_a_ball(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     (ball, post, exact)
 }
 
+/// A curve in the plane through the turning axis over [0, 1]: its point and derivative at `t`.
+type Curve<'a> = &'a dyn Fn(f64) -> ([f64; 2], [f64; 2]);
+
+/// The cap of the sphere of radius `big` over the rectangle `xs` × `ys` and the four walls of the
+/// column over it from `floor` up to the sphere, as [`post_on_a_ball`] works them.
+fn cap_and_walls(big: f64, floor: f64, xs: [f64; 2], ys: [f64; 2]) -> (f64, f64) {
+    let w = |x: f64, y: f64| (big * big - x * x - y * y).sqrt() - floor;
+    let walls = integrate(|y| w(xs[0], y) + w(xs[1], y), ys[0], ys[1])
+        + integrate(|x| w(x, ys[0]) + w(x, ys[1]), xs[0], xs[1]);
+    (big * over_square(big, xs, ys), walls)
+}
+
 /// `∬ dA/√(R² − x² − y²)` over a rectangle inside the circle of radius R, by the elementary
 /// antiderivative `x·asin(y/√(R² − x²)) + y·asin(x/√(R² − y²)) − R·atan(xy/(R·√(R² − x² − y²)))`,
 /// whose mixed second derivative is the integrand.
@@ -178,6 +190,11 @@ impl Foot {
     /// to `acos(Y0/s)`, so the volume is `∬ g(s) ds dx`, with x along the ball's arc as
     /// `X0 − r + r·sin φ`, so the integrand stays smooth, by the suite's quadrature.
     fn fill(&self) -> f64 {
+        self.fill_by(|s| self.turned(s))
+    }
+
+    /// [`Foot::fill`] with the weight `f(s)` in place of `g(s)`.
+    fn fill_by(&self, f: impl Fn(f64) -> f64) -> f64 {
         let (big, x0, r, k) = (self.big, self.x0, self.r, self.k());
         let sc = self.centre();
         let xc = x0 - r;
@@ -192,7 +209,7 @@ impl Foot {
                 } else {
                     (sphere, arc)
                 };
-                r * co * integrate(|s| self.turned(s), lo, hi.max(lo))
+                r * co * integrate(&f, lo, hi.max(lo))
             },
             phi0,
             FRAC_PI_2,
@@ -317,12 +334,18 @@ impl Foot {
     /// pp. 1260–1262). `b` gives the point and its derivative. The Jacobian keeps its sign: where
     /// the curve turns back as seen from `e`, as a hole's conic does near the sphere, what it
     /// sweeps twice cancels, and the sum is the region the closed loop bounds.
-    fn fan(&self, e: [f64; 2], b: impl Fn(f64) -> ([f64; 2], [f64; 2])) -> f64 {
+    /// Each point is weighed by `f(s)`, `g(s)` for the volume.
+    fn fan_by(
+        &self,
+        e: [f64; 2],
+        b: impl Fn(f64) -> ([f64; 2], [f64; 2]),
+        f: impl Fn(f64) -> f64,
+    ) -> f64 {
         integrate2(
             |t, u| {
                 let (p, dp) = b(t);
                 let v = [p[0] - e[0], p[1] - e[1]];
-                u * (v[0] * dp[1] - v[1] * dp[0]) * self.turned(e[1] + u * v[1])
+                u * (v[0] * dp[1] - v[1] * dp[0]) * f(e[1] + u * v[1])
             },
             [0.0, 1.0],
             [0.0, 1.0],
@@ -333,7 +356,8 @@ impl Foot {
     /// The circle's segment between the chord from the edge to the sphere's point `q` and the
     /// arc between them, turned between the side faces: in polar form about the origin, between
     /// the chord `ρ = h/cos(φ − φ_m)` and the circle.
-    fn segment(&self, q: [f64; 2]) -> f64 {
+    /// Each point is weighed by `f(s)`, `g(s)` for the volume.
+    fn segment_by(&self, q: [f64; 2], f: impl Fn(f64) -> f64) -> f64 {
         let big = self.big;
         let pe = self.edge().patan2(self.x0);
         let turn = q[1].patan2(q[0]) - pe;
@@ -342,7 +366,7 @@ impl Foot {
             |phi| {
                 let sn = phi.psin();
                 let from = h / (phi - pm).pcos();
-                integrate(|rho| rho * self.turned(rho * sn), from, big)
+                integrate(|rho| rho * f(rho * sn), from, big)
             },
             pe,
             pe + turn,
@@ -353,8 +377,75 @@ impl Foot {
     /// between the side faces: the fan from the edge, less the segment the sphere bulges into it
     /// at a post's foot, or with the segment it bulges out by at a hole's rim.
     fn cut_fill(&self, q: [f64; 2], b: impl Fn(f64) -> ([f64; 2], [f64; 2])) -> f64 {
+        self.cut_fill_by(q, b, |s| self.turned(s))
+    }
+
+    /// [`Foot::cut_fill`] with the weight `f(s)` in place of `g(s)`.
+    fn cut_fill_by(
+        &self,
+        q: [f64; 2],
+        b: impl Fn(f64) -> ([f64; 2], [f64; 2]),
+        f: impl Fn(f64) -> f64,
+    ) -> f64 {
         let e = [self.x0, self.edge()];
-        self.fan(e, b) - self.k() * self.segment(q)
+        self.fan_by(e, b, &f) - self.k() * self.segment_by(q, &f)
+    }
+
+    /// The weight that gives, summed over a section, the area it cuts from the two side faces'
+    /// planes: in the plane `y = Y` a point at `s` lies at height `√(s² − Y²)`, whose rate in `s`
+    /// is `s/√(s² − Y²)`; a plane farther than `s` from the axis cuts nothing there.
+    fn ends_weight(&self, s: f64) -> f64 {
+        self.ys
+            .iter()
+            .filter(|y| y.abs() < s)
+            .map(|y| s / (s * s - y * y).sqrt())
+            .sum()
+    }
+
+    /// The change a blend makes to the solid's area: the blend's own face, the curve from the
+    /// wall's contact `a` to the sphere's `q` turned between the side faces, `∫ |b′| g(s) dt`
+    /// (Pappus's theorem, each piece of the curve turned through `g(s)/s`); less the strips it
+    /// takes from the wall, `∫ g(s) ds` between the edge and `a`, and from the sphere, `∫ R g(R
+    /// sin φ) dφ` between the edge and `q`; with what its section cuts from the side faces'
+    /// planes, where it runs on and is cut (at a hole's rim, what the ball joined back leaves).
+    /// `b` gives the curve's point and derivative over [0, 1]; `None` is the round.
+    fn area_change(&self, cut: Option<(f64, Curve)>) -> f64 {
+        let (big, x0, r, k) = (self.big, self.x0, self.r, self.k());
+        let se = self.edge();
+        let (a, q, face, ends) = match cut {
+            None => {
+                let sc = self.centre();
+                let xc = x0 - r;
+                let q = self.sphere_contact();
+                let phi0 = ((q[0] - xc) / r).pasin();
+                let face = integrate(
+                    |phi| r * self.turned(sc - k * r * phi.pcos()),
+                    phi0,
+                    FRAC_PI_2,
+                );
+                ([x0, sc], q, face, self.fill_by(|s| self.ends_weight(s)))
+            }
+            Some((d, b)) => {
+                let (_, a, q) = self.chamfer_points(d);
+                let face = integrate(
+                    |t| {
+                        let (p, dp) = b(t);
+                        dp[0].phypot(dp[1]) * self.turned(p[1])
+                    },
+                    0.0,
+                    1.0,
+                );
+                (a, q, face, self.cut_fill_by(q, b, |s| self.ends_weight(s)))
+            }
+        };
+        let wall = integrate(|s| self.turned(s), se.min(a[1]), se.max(a[1]));
+        let (pe, pq) = (se.patan2(x0), q[1].patan2(q[0]));
+        let sphere = integrate(
+            |p| big * self.turned(big * p.psin()),
+            pe.min(pq),
+            pe.max(pq),
+        );
+        face - wall - sphere + ends
     }
 
     /// A chamfer's fill of `d` between the side faces: the triangle on the edge and the two
@@ -452,8 +543,15 @@ pub(super) fn post_foot_chamfer(r: &mut Rng) -> Drawn {
     let edge = [x0, ym, w(x0, ym)];
     let (_, a, q) = foot.chamfer_points(d);
     let (cut, join) = foot.ends(d);
+    // The faces: the sphere less the cap under the post, the post's top and its walls above the
+    // sphere; then the chamfer's change.
+    let (cap, walls) = cap_and_walls(big, floor, [x0, x0 + side], ys);
+    let base_a = 4.0 * PI * big * big - cap + side * side + 4.0 * side * (top - floor) - walls;
+    let dq = [q[0] - a[0], q[1] - a[1]];
+    let line = |t: f64| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq);
     let exact = Exact {
         result_volume: Some(base_v + foot.chamfer_fill(d)),
+        result_area: Some(base_a + foot.area_change(Some((d, &line)))),
         truth: Some(crate::swept::Truth {
             base: base.clone(),
             sweeps: vec![foot.edge_sweep(a, q, crate::swept::Section::Chord { reach: d * 1.01 })],
@@ -833,27 +931,42 @@ pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
     let ym = r.range(0.3, 0.7) * side + ys[0];
     let edge = [x0, ym, w(x0, ym)];
     let (_, a, q) = foot.chamfer_points(size);
-    let (act, taken, sweep, radii) = match r.next_u64() % 3 {
-        0 => (Act::Fillet, foot.fill(), foot.round_sweep(), vec![]),
+    // The faces: the sphere less the cap over the hole, the hole's walls and its floor.
+    let (cap, walls) = cap_and_walls(big, floor, [x0, x0 + side], ys);
+    let base_a = 4.0 * PI * big * big - cap + walls + side * side;
+    let dq = [q[0] - a[0], q[1] - a[1]];
+    let line = |t: f64| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq);
+    let (act, taken, sweep, radii, change) = match r.next_u64() % 3 {
+        0 => (
+            Act::Fillet,
+            foot.fill(),
+            foot.round_sweep(),
+            vec![],
+            foot.area_change(None),
+        ),
         1 => (
             Act::Chamfer,
             foot.chamfer_fill(size),
             foot.edge_sweep(a, q, crate::swept::Section::Chord { reach: size * 1.01 }),
             vec![],
+            foot.area_change(Some((size, &line))),
         ),
         _ => {
             let rho = [0.3, 0.5, 2f64.sqrt() - 1.0, 0.7][(r.next_u64() % 4) as usize];
+            let conic = |t: f64| foot.conic_at(size, rho, t);
             (
                 Act::FilletConic,
                 foot.conic_fill(size, rho),
                 foot.edge_sweep(a, q, foot.conic_section(size, rho)),
                 vec![rho],
+                foot.area_change(Some((size, &conic))),
             )
         }
     };
     let (cut, join) = foot.ends(size);
     let exact = Exact {
         result_volume: Some(base_v - taken),
+        result_area: Some(base_a + change),
         truth: Some(crate::swept::Truth {
             base: base.clone(),
             sweeps: vec![sweep],
@@ -1297,7 +1410,9 @@ mod tests {
     }
 
     /// A foot's and a rim's quadrature turned the whole half turn (side faces past the section)
-    /// against Pappus on the section; and the chamfer's fan against the triangle by Pappus too.
+    /// against Pappus on the section; and the chamfer's fan against the triangle by Pappus too,
+    /// and the area each changes against Pappus on its curves. With both side faces through the
+    /// axis, the area a chamfer cuts from their planes is twice its section.
     #[test]
     fn a_feet_quadrature_turned_a_half_turn_is_pappus() {
         for hole in [false, true] {
@@ -1334,9 +1449,38 @@ mod tests {
             let (e, a, q) = foot.chamfer_points(0.7);
             let area = ((a[0] - e[0]) * (q[1] - e[1]) - (a[1] - e[1]) * (q[0] - e[0])).abs() / 2.0;
             let dq = [q[0] - a[0], q[1] - a[1]];
-            let fan = foot.fan(e, |t| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq));
+            let fan = foot.fan_by(
+                e,
+                |t| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq),
+                |s| foot.turned(s),
+            );
             let pappus = PI * area * (e[1] + a[1] + q[1]) / 3.0;
             assert!((fan - pappus).abs() < 1e-9 * fan, "{fan} {pappus}");
+            // The area a chamfer and a round change, turned a half turn, by Pappus on each
+            // curve: the blend's face, less the wall's strip and the sphere's arc to the edge.
+            let line = |t: f64| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq);
+            let strips = |a: [f64; 2], q: [f64; 2]| {
+                PI * ((a[1] * a[1] - e[1] * e[1]).abs() / 2.0 + big * (e[0] - q[0]).abs())
+            };
+            let face = PI * dq[0].hypot(dq[1]) * (a[1] + q[1]) / 2.0;
+            let got = foot.area_change(Some((0.7, &line)));
+            let want = face - strips(a, q);
+            assert!((got - want).abs() < 1e-9 * want.abs(), "{got} {want}");
+            let face = PI * r * (sc * (FRAC_PI_2 - phi0) - k * r * (1.0 - phi0.sin()));
+            let got = foot.area_change(None);
+            let want = face - strips([x0, sc], foot.sphere_contact());
+            assert!((got - want).abs() < 1e-9 * want.abs(), "{got} {want}");
+            let flat = Foot {
+                ys: [0.0, 0.0],
+                ..foot
+            };
+            let turn = 2.0 * (0.7 / (2.0 * big)).asin();
+            let section = area - k * big * big * (turn - turn.sin()) / 2.0;
+            let got = flat.area_change(Some((0.7, &line)));
+            assert!(
+                (got - 2.0 * section).abs() < 1e-9 * section,
+                "{got} {section}"
+            );
         }
     }
 
