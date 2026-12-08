@@ -968,10 +968,10 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
             sound.contacts.iter().map(|&(p, n)| (p, Some(n))).collect();
         match attempt(|| k.normal(&s, &pts)) {
             Ok(got) => {
-                let off = normals_off(&got, &want);
+                let (ok, off) = normals_judged(&got, &want);
                 check(
                     "Q6",
-                    tally("places off", off.len(), 0),
+                    ok,
                     format!(
                         "{} of {} contacts off: {}",
                         off.len(),
@@ -1567,10 +1567,10 @@ fn joints_against<K: Kernel<Solid: Clone + 'static>>(
         k.normal(&s, &pts)
     }) {
         Ok(got) => {
-            let off = normals_off(&got, joints);
+            let (ok, off) = normals_judged(&got, joints);
             vec![Check::taken(
                 "B31",
-                tally("places off", off.len(), 0),
+                ok,
                 &format!(
                     "{} of {} joints off: {}",
                     off.len(),
@@ -3094,10 +3094,10 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         let pts: Vec<Vec3> = n.points.iter().map(|x| x.0).collect();
         match attempt(|| k.normal(&s, &pts)) {
             Ok(got) => {
-                let off = normals_off(&got, &n.points);
+                let (ok, off) = normals_judged(&got, &n.points);
                 checks.push(record(
                     "B31",
-                    tally("places off", off.len(), 0),
+                    ok,
                     format!(
                         "{} of {} places off: {}",
                         off.len(),
@@ -3723,13 +3723,22 @@ fn run_mirror<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: &Mirror
     finish(c, Outcome::Pass, ops, checks)
 }
 
-/// How the kernel's normals at points meet the expected: a normal within 1e-6 of each expected one,
-/// and none where none is expected. Returns the mismatches.
+/// How far a normal may turn from the exact one, per mm of the tier: 1e-6 rad at 1e-7 mm, 1e-5 at
+/// 1e-6, 1e-4 at 1e-5 and 1e-2 at 1e-3. The same for every kernel, as every tiered bound is.
+const NORMAL_PER_MM: f64 = 10.0;
+
+/// How the kernel's normals at points meet the expected at the tier being judged: a unit normal
+/// within [`NORMAL_PER_MM`] times the tier of each expected one, and none where none is expected.
+/// A normal where none is expected, or none where one is, is off at every tier. Returns the
+/// mismatches.
 fn normals_off(got: &[Option<Vec3>], want: &[(Vec3, Option<Vec3>)]) -> Vec<String> {
+    let bound = NORMAL_PER_MM * EPS.with(|e| e.get());
     let mut off = Vec::new();
     for (i, (g, (p, w))) in got.iter().zip(want).enumerate() {
         let ok = match (g, w) {
-            (Some(g), Some(w)) => (0..3).map(|k| (g[k] - w[k]).powi(2)).sum::<f64>().sqrt() <= 1e-6,
+            (Some(g), Some(w)) => {
+                (0..3).map(|k| (g[k] - w[k]).powi(2)).sum::<f64>().sqrt() <= bound
+            }
             (None, None) => true,
             _ => false,
         };
@@ -3741,6 +3750,13 @@ fn normals_off(got: &[Option<Vec3>], want: &[(Vec3, Option<Vec3>)]) -> Vec<Strin
         off.push(format!("{} answers for {} points", got.len(), want.len()));
     }
     off
+}
+
+/// Whether the kernel's normals meet the expected, judged at each tier, the count of places off
+/// at the suite's tolerance recorded; and those places, for the check's note.
+fn normals_judged(got: &[Option<Vec3>], want: &[(Vec3, Option<Vec3>)]) -> (bool, Vec<String>) {
+    let ok = tiers(|| tally("places off", normals_off(got, want).len(), 0));
+    (ok, normals_off(got, want))
 }
 
 /// Runs a normals case: B30, the outward normals at points of a solid's boundary.
@@ -3771,11 +3787,11 @@ fn run_normals<K: Kernel>(k: &mut K, c: &Case, n: &Normals) -> Value {
     let ms = t.elapsed().as_secs_f64() * 1e3;
     match r {
         Ok(got) => {
-            let off = normals_off(&got, &n.points);
+            let (ok, off) = normals_judged(&got, &n.points);
             let ops = vec![json!({"op": "normal", "ms": ms, "outcome": "done"})];
             let checks = vec![record(
                 "B30",
-                tally("places off", off.len(), 0),
+                ok,
                 format!(
                     "{} of {} off: {}",
                     off.len(),
@@ -6150,6 +6166,26 @@ mod tests {
         assert!(betti_either(open, closed, Some(open)).0);
         assert!(!betti_either([1, 2, 0], closed, Some(open)).0);
         assert!(!betti_either(open, closed, None).0);
+    }
+
+    #[test]
+    fn a_normal_is_judged_at_each_tier() {
+        // 1e-6 rad per 1e-7 mm of tier: a normal turned by 3e-6 rad holds at 1e-6 mm, one turned
+        // by 5e-7 at 1e-7 mm, and a null where a normal is due holds at none.
+        let tier_at = |turn: f64, got: Option<Vec3>| {
+            let want = vec![([0.0; 3], Some([0.0, 0.0, 1.0]))];
+            let got = vec![got.or(Some([turn.sin(), 0.0, turn.cos()]))];
+            let (ok, _) = normals_judged(&got, &want);
+            Check::taken("B30", ok, "").tier
+        };
+        assert_eq!(tier_at(5e-7, None), "1e-7");
+        assert_eq!(tier_at(3e-6, None), "1e-6");
+        assert_eq!(tier_at(5e-5, None), "1e-5");
+        assert_eq!(tier_at(5e-3, None), "1e-3");
+        assert_eq!(tier_at(0.1, None), "fail");
+        let want = vec![([0.0; 3], Some([0.0, 0.0, 1.0]))];
+        let (ok, _) = normals_judged(&[None], &want);
+        assert_eq!(Check::taken("B30", ok, "").tier, "fail");
     }
 
     #[test]
