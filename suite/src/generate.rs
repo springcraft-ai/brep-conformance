@@ -38,6 +38,7 @@ mod rolling;
 mod slant;
 mod splines;
 mod tight;
+mod vane;
 
 pub use paths::{DIRS, test_path};
 
@@ -2514,13 +2515,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-foot-through-a-valley-round",
-        version: 2,
+        version: 3,
         count: 8,
         draw: bodies::foot_through_a_valley_round,
     },
     Family {
         name: "fillet-convexity-flips-along-an-edge",
-        version: 1,
+        version: 2,
         count: 4,
         draw: flip::convexity_flips_along_an_edge,
     },
@@ -2550,7 +2551,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "blend-vane-on-a-crown",
-        version: 1,
+        version: 2,
         count: 4,
         draw: posts::vane_on_a_crown,
     },
@@ -2562,7 +2563,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-sloped-rim",
-        version: 1,
+        version: 2,
         count: 12,
         draw: rims::sloped_rim,
     },
@@ -2580,7 +2581,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-leaning-cylinder-foot",
-        version: 2,
+        version: 3,
         count: 6,
         draw: slant::leaning_cylinder_foot,
     },
@@ -9163,13 +9164,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "72dbbe1ccc7eb5d4" {
+        if got != "30ebf7bd380dc820" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "72dbbe1ccc7eb5d4");
+        assert_eq!(got, "30ebf7bd380dc820");
     }
 
     #[test]

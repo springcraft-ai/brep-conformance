@@ -281,6 +281,102 @@ pub fn round_area(r: f64, f: impl Fn(f64) -> (Vec3, Vec3, Vec3, Vec3), a: f64, b
     )
 }
 
+/// The flux of the field `(0, 0, z)` through the arc of a ball of radius `r` between its two
+/// contacts, per unit `t` along its centre's path `S(t)`: `f(t)` gives `S(t)`, `S′(t)`, `S″(t)`
+/// and the unit directions `d1`, `d2` from the centre to the contacts, square to `S′`. With
+/// `n = cos θ d1 + sin θ e2` the surface's unit normal away from the centre, `z = S_z + r n_z`
+/// and the element `r(|S′| − r n·S″/|S′|)` of [`round_area`], the integrand `z n_z` times the
+/// element is a cubic in `cos θ` and `sin θ`, integrated over `θ` in closed form. Since the
+/// field's divergence is 1, the flux through every face of a region adds up to its volume (the
+/// divergence theorem); through an upright face it is nothing.
+pub fn round_flux_z(r: f64, s: Vec3, s1: Vec3, s2: Vec3, d1: Vec3, d2: Vec3) -> f64 {
+    let (e2, th) = arc_frame(d1, d2);
+    round_flux_z_over(r, s, s1, s2, d1, e2, [0.0, th])
+}
+
+/// The unit direction `e2` square to `d1` toward `d2`, and the angle from `d1` to `d2`, taken by
+/// its sine and cosine so that it keeps its precision where the two nearly agree.
+pub fn arc_frame(d1: Vec3, d2: Vec3) -> (Vec3, f64) {
+    use crate::portable::Portable;
+    let k = dot(d1, d2);
+    let off = sub(d2, scale(d1, k));
+    let l = norm(off);
+    (scale(off, 1.0 / l), l.patan2(k))
+}
+
+/// [`round_flux_z`] over the part of the arc from `θ₀` to `θ₁`, `θ` from `d1` toward the unit
+/// `e2` square to it.
+pub fn round_flux_z_over(
+    r: f64,
+    s: Vec3,
+    s1: Vec3,
+    s2: Vec3,
+    d1: Vec3,
+    e2: Vec3,
+    [t0, t1]: [f64; 2],
+) -> f64 {
+    use crate::portable::Portable;
+    // Antiderivatives of cosⁱθ sinʲθ.
+    let anti = |a: usize, b: usize, t: f64| {
+        let (sn, co) = t.psin_cos();
+        match (a, b) {
+            (1, 0) => sn,
+            (0, 1) => -co,
+            (2, 0) => t / 2.0 + sn * co / 2.0,
+            (0, 2) => t / 2.0 - sn * co / 2.0,
+            (1, 1) => sn * sn / 2.0,
+            (3, 0) => sn - sn * sn * sn / 3.0,
+            (0, 3) => -co + co * co * co / 3.0,
+            (2, 1) => -co * co * co / 3.0,
+            (1, 2) => sn * sn * sn / 3.0,
+            _ => unreachable!(),
+        }
+    };
+    let i = |a: usize, b: usize| anti(a, b, t1) - anti(a, b, t0);
+    // n_z = α cos θ + β sin θ and n·S″ = a cos θ + b sin θ.
+    let (al, be) = (d1[2], e2[2]);
+    let (a, b) = (dot(d1, s2), dot(e2, s2));
+    let l = norm(s1);
+    let nz = al * i(1, 0) + be * i(0, 1);
+    let nz2 = al * al * i(2, 0) + 2.0 * al * be * i(1, 1) + be * be * i(0, 2);
+    let nz_ns = al * a * i(2, 0) + (al * b + be * a) * i(1, 1) + be * b * i(0, 2);
+    let nz2_ns = al * al * a * i(3, 0)
+        + (al * al * b + 2.0 * al * be * a) * i(2, 1)
+        + (2.0 * al * be * b + be * be * a) * i(1, 2)
+        + be * be * b * i(0, 3);
+    r * (s[2] * l * nz + r * l * nz2 - r / l * s[2] * nz_ns - r * r / l * nz2_ns)
+}
+
+/// The area element of [`round_area`] over the part of the arc from `θ₀` to `θ₁`, per unit `t`:
+/// `r ∫ (|S′| − r n·S″/|S′|) dθ`.
+pub fn round_area_over(r: f64, s1: Vec3, s2: Vec3, d1: Vec3, e2: Vec3, [t0, t1]: [f64; 2]) -> f64 {
+    use crate::portable::Portable;
+    let l = norm(s1);
+    let (s0, c0) = t0.psin_cos();
+    let (sa, ca) = t1.psin_cos();
+    r * (l * (t1 - t0) - r / l * (dot(d1, s2) * (sa - s0) + dot(e2, s2) * (c0 - ca)))
+}
+
+/// The area of the surface `x(t, λ)` over `[a, b] × [0, 1]` by a mesh of `n × m` quads, each two
+/// flat triangles, at that size and twice as fine, extrapolated (Richardson): the triangles'
+/// error falls with the square of the step. A check apart from the surfaces' own elements.
+#[cfg(test)]
+pub fn mesh_area(x: &impl Fn(f64, f64) -> Vec3, a: f64, b: f64, n: usize, m: usize) -> f64 {
+    let mesh = |n: usize, m: usize| {
+        let at = |i: usize, j: usize| x(a + (b - a) * i as f64 / n as f64, j as f64 / m as f64);
+        let tri = |p: Vec3, q: Vec3, w: Vec3| norm(cross(sub(q, p), sub(w, p))) / 2.0;
+        let mut sum = 0.0;
+        for i in 0..n {
+            for j in 0..m {
+                let (p, q, w, z) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+                sum += tri(p, q, w) + tri(p, w, z);
+            }
+        }
+        sum
+    };
+    (4.0 * mesh(2 * n, 2 * m) - mesh(n, m)) / 3.0
+}
+
 /// The area of the surface `X(u, v)` over [u0, u1] × [v0, v1], from its partial derivatives:
 /// `f(u, v)` gives `(∂X/∂u, ∂X/∂v)`.
 pub fn surface_area(f: impl Fn(f64, f64) -> (Vec3, Vec3), u: [f64; 2], v: [f64; 2]) -> f64 {
