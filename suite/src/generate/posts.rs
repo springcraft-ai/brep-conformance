@@ -7,6 +7,8 @@ use crate::portable::Portable;
 use crate::profile::{gn_center_radius, gn_equal_area_w};
 use crate::swept::{integrate, integrate2};
 
+mod corner;
+
 /// `fillets/posts-on-a-ball`, the unblended post first: a ball of radius R about the origin and a
 /// square post standing on it, from a floor inside the ball to above its top: centred on the
 /// pole, off centre, along the seam's half plane (y = 0, x > 0), or with a wall 10⁻² to 0 from
@@ -129,16 +131,6 @@ impl Wall {
             [0, 1, 2].map(|k| a[k].max(b[k])),
         )
     }
-
-    /// The square's two corners at the ends of this wall.
-    fn corners(self, lo: [f64; 2], hi: [f64; 2]) -> [[f64; 2]; 2] {
-        match self {
-            Wall::XLow => [lo, [lo[0], hi[1]]],
-            Wall::XHigh => [[hi[0], lo[1]], hi],
-            Wall::YLow => [lo, [hi[0], lo[1]]],
-            Wall::YHigh => [[lo[0], hi[1]], hi],
-        }
-    }
 }
 
 /// One wall's edge with the ball of radius `big` about the origin, in the wall's frame, blended
@@ -147,6 +139,10 @@ impl Wall {
 /// `(X0, s_e)`, `s_e = √(R² − X0²)`, and a ball of radius `r` touching the wall on the side away
 /// from the post or the hole has its centre at `(X0 − r, s_c)`, `s_c = √((R ± r)² − (X0 − r)²)`:
 /// `R + r` out from the ball's centre at a post's foot, `R − r` inside it at a hole's rim.
+/// At each end, by `ys[0]` and by `ys[1]`, the blend either runs on and is cut by the side face's
+/// plane (`None` in `stops`) or, where the side wall is rounded too in the same call, stops at the
+/// plane through the X axis at the angle given (about the X axis from Y toward Z), past which the
+/// corner's piece of [`corner::Corner`] takes over.
 #[derive(Clone, Copy, Debug)]
 struct Foot {
     big: f64,
@@ -155,6 +151,7 @@ struct Foot {
     r: f64,
     hole: bool,
     wall: Wall,
+    stops: [Option<f64>; 2],
 }
 
 impl Foot {
@@ -177,11 +174,20 @@ impl Foot {
         [(self.x0 - self.r) * f, self.centre() * f]
     }
 
-    /// `g(s) = s·(acos(Y0/s) − acos(Y1/s))`: summed over a region of the plane through the X
-    /// axis, the volume the region makes turned between the side faces, above `z = 0`.
+    /// The angles about the X axis a point at `s` from it turns between: from the end by `Y1`
+    /// to the end by `Y0`, at each the side face's plane, `acos(Y/s)`, or the stop.
+    fn span(&self, s: f64) -> [f64; 2] {
+        let at =
+            |i: usize| self.stops[i].unwrap_or_else(|| (self.ys[i] / s).clamp(-1.0, 1.0).pacos());
+        [at(1), at(0)]
+    }
+
+    /// `g(s) = s·(acos(Y0/s) − acos(Y1/s))`, or with a stop's angle for an end's: summed over a
+    /// region of the plane through the X axis, the volume the region makes turned between the
+    /// ends, above `z = 0`.
     fn turned(&self, s: f64) -> f64 {
-        let [y0, y1] = self.ys;
-        s * ((y0 / s).clamp(-1.0, 1.0).pacos() - (y1 / s).clamp(-1.0, 1.0).pacos())
+        let [lo, hi] = self.span(s);
+        s * (hi - lo)
     }
 
     /// What the round fills (or takes off) between the side faces. In the plane at angle θ about
@@ -226,8 +232,8 @@ impl Foot {
         sides: impl Fn(f64, f64) -> [Vec3; 2],
     ) -> crate::swept::Spine {
         let [y0, y1] = self.ys;
-        let t0 = ((y1 + margin) / rad).clamp(-1.0, 1.0).pacos();
-        let t1 = ((y0 - margin) / rad).clamp(-1.0, 1.0).pacos();
+        let t0 = self.stops[1].unwrap_or(((y1 + margin) / rad).clamp(-1.0, 1.0).pacos());
+        let t1 = self.stops[0].unwrap_or(((y0 - margin) / rad).clamp(-1.0, 1.0).pacos());
         let w = self.wall;
         crate::swept::Spine::sample(
             |t| {
@@ -300,7 +306,10 @@ impl Foot {
             radius: big,
         }
         .into();
-        let over = if self.hole { 3.0 * m } else { 0.0 };
+        // Past the side faces the closing reaches over the wall's plane on both sides: a post's
+        // round runs on past the side face, so its cut reaches into the air beyond; at a hole's
+        // rim a cut's section reaches over the hole, and the ball is solid there too.
+        let over = 3.0 * m;
         let past = |lo: f64, hi: f64| {
             let b = self
                 .wall
@@ -311,7 +320,13 @@ impl Foot {
                 Shape::bool(Op::Difference, b, ball.clone())
             }
         };
-        let parts = vec![past(y1, y1 + 4.0 * m), past(y0 - 4.0 * m, y0)];
+        let mut parts = vec![];
+        if self.stops[1].is_none() {
+            parts.push(past(y1, y1 + 4.0 * m));
+        }
+        if self.stops[0].is_none() {
+            parts.push(past(y0 - 4.0 * m, y0));
+        }
         if self.hole {
             (vec![], parts)
         } else {
@@ -400,8 +415,9 @@ impl Foot {
     fn ends_weight(&self, s: f64) -> f64 {
         self.ys
             .iter()
-            .filter(|y| y.abs() < s)
-            .map(|y| s / (s * s - y * y).sqrt())
+            .zip(self.stops)
+            .filter(|(y, stop)| stop.is_none() && y.abs() < s)
+            .map(|(y, _)| s / (s * s - y * y).sqrt())
             .sum()
     }
 
@@ -531,6 +547,7 @@ pub(super) fn post_foot_chamfer(r: &mut Rng) -> Drawn {
         r: d,
         hole: false,
         wall: Wall::XLow,
+        stops: [None, None],
     };
     let top = big + r.range(1.0, 5.0);
     let w = |x: f64, y: f64| (big * big - x * x - y * y).sqrt();
@@ -588,17 +605,33 @@ enum FootBlend {
     G2(f64),
 }
 
+/// What meets a rounded wall at one end of its edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PostEnd {
+    /// No other rounded wall: the round runs on and is cut by the side face's plane, at a vertex
+    /// with one named edge. The ball rides no edge there, not even the post's upright corner edge
+    /// that its contact on the wall reaches, since that edge meets the vertex where the chain ends.
+    Lone,
+    /// A rounded wall at the same radius: the ball rolls round the post's corner edge, as
+    /// [`corner::Corner`] works it.
+    Same,
+    /// A rounded wall at another radius, by `fillet_radii`: the corner is open, between the
+    /// corner of both walls rounded at the smaller radius and of both at the larger.
+    Other { least: f64, most: f64 },
+}
+
 /// A square post from `lo` to `hi`, standing on the ball of radius `big` from `floor` to `top`,
-/// the feet of `walls` blended at their radii. Each round is the turned one of [`Foot`] away from
-/// the post's corners. Near each corner its edge ends at, the contact on the wall runs off the
-/// wall before the edge ends, since the wall's contact circle is wider than the edge's: there the
-/// ball rides the post's upright corner edge, which the turned round does not model, and where two
-/// rounded walls meet, the ball rolls round that edge. So the case is sound: within a zone about
-/// each such corner (a box a side `m = 3r` out from both walls and one along each wall, from the
-/// floor up) the result lies between the base and anything; outside the zones it is the turned
-/// rounds, by volume (Q4) and point for point (Q10). A [`FootBlend::G2`] blend is known only by
-/// its contacts, where it meets the wall and the sphere with their curvature (Q6, Q8): it lies
-/// between the base and the chamfer through those contacts.
+/// the feet of `walls` blended at their radii. Each round is the turned one of [`Foot`], run on
+/// and cut by the side face at an end no other rounded wall meets, and stopped where one meets it
+/// at the same radius, where the ball rolls round the post's corner edge, touching it and the
+/// ball ([`corner::Corner`]). Exact, save in two ways. Where `fillet_radii` meets two walls at
+/// unequal radii, the corner is open: within a zone about it (a box a side `m = 3r` out from both
+/// walls and one along each, from the floor up, `r` the largest radius of the call) the result
+/// lies between the corner of both walls at the smaller radius and of both at the larger; outside
+/// the zones it is exact, by volume (Q4), and point for point within them (Q10), the limits there
+/// the exact rounds. A [`FootBlend::G2`] blend is open off the planes: it meets the wall and the
+/// sphere where the ball does, with their curvature (Q6, Q8), and in each plane square to the
+/// edge its section lies between the faces' traces and the chord between those contacts.
 fn post_feet(
     big: f64,
     floor: f64,
@@ -616,24 +649,267 @@ fn post_feet(
     let post = axis_box([lo[0], lo[1], floor], [hi[0], hi[1], top]);
     let base_v = ball.volume() + post.volume() - shared;
     let base = Shape::bool(Op::Union, Shape::from(ball), Shape::from(post));
-    let m = 3.0 * walls.iter().map(|w| w.1).fold(0.0, f64::max);
-    // The zones: about each corner a rounded wall ends at, the box out from both walls and one
-    // along each, outside the post, from the floor to above the ball.
-    let mut corners: Vec<[f64; 2]> = Vec::new();
-    for (wall, _) in walls {
-        for c in wall.corners(lo, hi) {
-            if !corners.contains(&c) {
-                corners.push(c);
+    let feet: Vec<Foot> = walls
+        .iter()
+        .map(|&(wall, r)| {
+            let (x0, ys) = wall.frame(lo, hi);
+            Foot {
+                big,
+                x0,
+                ys,
+                r,
+                hole: false,
+                wall,
+                stops: [None, None],
+            }
+        })
+        .collect();
+    // The corners two rounded walls share, as (wall, end, wall, end), and what meets each end.
+    let end_at = |f: &Foot, e: usize| {
+        let p = f.wall.place([f.x0, f.ys[e], 0.0]);
+        [p[0], p[1]]
+    };
+    let mut corners: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut kinds = vec![[PostEnd::Lone; 2]; feet.len()];
+    for i in 0..feet.len() {
+        for j in i + 1..feet.len() {
+            for (ei, ej) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                if end_at(&feet[i], ei) == end_at(&feet[j], ej) {
+                    corners.push((i, ei, j, ej));
+                    let (a, b) = (feet[i].r, feet[j].r);
+                    let kind = if a == b {
+                        PostEnd::Same
+                    } else {
+                        PostEnd::Other {
+                            least: a.min(b),
+                            most: a.max(b),
+                        }
+                    };
+                    kinds[i][ei] = kind;
+                    kinds[j][ej] = kind;
+                }
             }
         }
     }
+    let g2 = matches!(how, FootBlend::G2(_));
+    assert!(!g2 || corners.is_empty(), "fillet_g2 rounds one wall");
+    // Each round stopped where a wall at its own radius meets it.
+    let stopped: Vec<Foot> = feet
+        .iter()
+        .zip(&kinds)
+        .map(|(f, k)| Foot {
+            stops: [0, 1].map(|e| (k[e] == PostEnd::Same).then(|| f.corner_stop(e, f.r))),
+            ..*f
+        })
+        .collect();
+    let same: Vec<_> = corners
+        .iter()
+        .filter(|c| kinds[c.0][c.1] == PostEnd::Same)
+        .collect();
+    let pieces: Vec<corner::Measures> = same
+        .iter()
+        .map(|c| feet[c.0].corner(c.1, feet[c.0].r).piece())
+        .collect();
+    let rads: Vec<f64> = walls.iter().map(|w| w.1).collect();
+    let points: Vec<Vec3> = feet
+        .iter()
+        .map(|f| {
+            let ym = (f.ys[0] + f.ys[1]) / 2.0;
+            let se = f.edge();
+            f.wall.place([f.x0, ym, (se * se - ym * ym).sqrt()])
+        })
+        .collect();
+    let feature = match how {
+        FootBlend::Round => super::rolling::blend(Act::Fillet, points, rads[0], vec![]),
+        FootBlend::Radii => super::rolling::blend(Act::FilletRadii, points, rads[0], rads),
+        FootBlend::Setback(s) => {
+            super::rolling::blend(Act::FilletSetback, points, rads[0], vec![s])
+        }
+        FootBlend::G2(c) => super::rolling::blend(Act::FilletG2, points, rads[0], vec![c]),
+    };
+    let open = g2
+        || kinds
+            .iter()
+            .flatten()
+            .any(|k| matches!(k, PostEnd::Other { .. }));
+    let chain = Some(vec![Step::Act(feature)]);
+    let variant = Some("fillets/posts-on-a-ball");
+    // The lone ends' cuts.
+    let lone_cuts = |fs: &[Foot]| -> Vec<Shape> {
+        fs.iter()
+            .zip(&kinds)
+            .flat_map(|(f, k)| {
+                let cut = Foot {
+                    stops: [0, 1].map(|e| (k[e] != PostEnd::Lone).then_some(0.0)),
+                    ..*f
+                };
+                cut.ends(f.r).0
+            })
+            .collect()
+    };
+    if !open {
+        let (dx, dy) = (hi[0] - lo[0], hi[1] - lo[1]);
+        let (cap, sides) = cap_and_walls(big, floor, [lo[0], hi[0]], [lo[1], hi[1]]);
+        let base_a = 4.0 * PI * big * big - cap + dx * dy + 2.0 * (dx + dy) * (top - floor) - sides;
+        let volume = base_v
+            + stopped.iter().map(Foot::fill).sum::<f64>()
+            + pieces.iter().map(|p| p.volume).sum::<f64>();
+        let area = base_a
+            + stopped.iter().map(|f| f.area_change(None)).sum::<f64>()
+            + pieces.iter().map(|p| p.area).sum::<f64>();
+        let mut sweeps: Vec<_> = stopped.iter().map(Foot::round_sweep).collect();
+        sweeps.extend(
+            same.iter()
+                .map(|&&(i, e, _, _)| feet[i].corner_sweep(e, feet[i].r, 3.0 * feet[i].r)),
+        );
+        let exact = Exact {
+            result_volume: Some(volume),
+            result_area: Some(area),
+            truth: Some(crate::swept::Truth {
+                base: base.clone(),
+                sweeps,
+                cut: lone_cuts(&stopped),
+                join: vec![],
+            }),
+            chain,
+            variant,
+            ..Default::default()
+        };
+        return (base.clone(), base, exact);
+    }
+    // Points for the open cases: just past each contact, on the wall and on the sphere, where the
+    // blend must meet them tangentially; and inside each ball, short of its surface toward the
+    // edge, air.
+    let mut contacts = Vec::new();
+    let mut away = Vec::new();
+    let mut probes = Vec::new();
+    for f in &feet {
+        let (x0, r, wall) = (f.x0, f.r, f.wall);
+        let (sc, se) = (f.centre(), f.edge());
+        let qs = f.sphere_contact();
+        let ym = (f.ys[0] + f.ys[1]) / 2.0;
+        let lift = |p: [f64; 2]| wall.place([p[0], ym, (p[1] * p[1] - ym * ym).sqrt()]);
+        contacts.push((lift([x0, sc + 0.5 * r]), wall.place([-1.0, 0.0, 0.0])));
+        let past = qs[1].patan2(qs[0]) + 0.5 * r / big;
+        let on_sphere = lift([big * past.pcos(), big * past.psin()]);
+        contacts.push((on_sphere, on_sphere.map(|v| v / big)));
+        if g2 {
+            // Just short of each contact, where the blend bends as the face does.
+            probes.push(Probe {
+                point: lift([x0, sc - 1e-3 * r]),
+                want: [0.0, 0.0],
+                tol: 0.05 / r,
+            });
+            let short = qs[1].patan2(qs[0]) - 1e-3 * r / big;
+            probes.push(Probe {
+                point: lift([big * short.pcos(), big * short.psin()]),
+                want: [1.0 / big, 1.0 / big],
+                tol: 0.05 / r,
+            });
+        } else {
+            let to = [r, se - sc];
+            let l = to[0].phypot(to[1]);
+            away.push(lift([
+                x0 - r + 0.9 * r * to[0] / l,
+                sc + 0.9 * r * to[1] / l,
+            ]));
+        }
+    }
+    let sound = if g2 {
+        // Between the base and the chord's fan from the edge to the contacts, run on and cut.
+        let f = &feet[0];
+        let (a, qs) = ([f.x0, f.centre()], f.sphere_contact());
+        let se = f.edge();
+        let reach = 1.01 * (a[1] - se).max((qs[0] - f.x0).phypot(qs[1] - se));
+        let dq = [qs[0] - a[0], qs[1] - a[1]];
+        let chords = f.cut_fill(qs, |t| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq));
+        Sound {
+            zone: None,
+            outside: base_v,
+            least: base_v,
+            most: base_v + chords,
+            betti: [1, 0, 0],
+            contacts,
+            probes,
+            away,
+            limits: Some(Limits::Swept {
+                inner: Box::new(crate::swept::Truth {
+                    base: base.clone(),
+                    sweeps: vec![],
+                    cut: vec![],
+                    join: vec![],
+                }),
+                outer: Box::new(crate::swept::Truth {
+                    base: base.clone(),
+                    sweeps: vec![f.edge_sweep(a, qs, crate::swept::Section::Chord { reach })],
+                    cut: f.ends(f.r).0,
+                    join: vec![],
+                }),
+            }),
+            ..Default::default()
+        }
+    } else {
+        radii_open(
+            big, floor, base_v, &base, &feet, &kinds, &corners, contacts, away,
+        )
+    };
+    let exact = Exact {
+        chain,
+        variant,
+        sound: Some(sound),
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
+}
+
+/// [`post_feet`]'s case where `fillet_radii` meets two walls at unequal radii: open within a zone
+/// about each such corner, a box `m = 3r` out from both walls, `r` the call's largest radius, and
+/// one along each, from the floor up; exact outside. Both limits are the exact rounds outside the
+/// zones. Within a zone, the inner limit is the corner at the smaller radius, the round at the
+/// larger stopped short of the zone; the outer is the corner at the larger, both rounds run on.
+/// Q5's volumes are the exact ones outside the zones and within each the corner at the smaller
+/// radius and at the larger, each wall's round cut by the zone's face.
+#[allow(clippy::too_many_arguments)]
+fn radii_open(
+    big: f64,
+    floor: f64,
+    base_v: f64,
+    base: &Shape,
+    feet: &[Foot],
+    kinds: &[[PostEnd; 2]],
+    corners: &[(usize, usize, usize, usize)],
+    contacts: Vec<(Vec3, Vec3)>,
+    away: Vec<Vec3>,
+) -> Sound {
+    let m = 3.0 * feet.iter().map(|f| f.r).fold(0.0, f64::max);
+    let w = |x: f64, y: f64| (big * big - x * x - y * y).sqrt();
+    let open: Vec<_> = corners
+        .iter()
+        .filter(|c| matches!(kinds[c.0][c.1], PostEnd::Other { .. }))
+        .collect();
+    let same: Vec<_> = corners
+        .iter()
+        .filter(|c| kinds[c.0][c.1] == PostEnd::Same)
+        .collect();
+    // The zones: about each open corner, the box out from both walls and one along each,
+    // outside the post, from the floor to above the ball.
     let mut parts: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    for c in &corners {
-        let sx = if c[0] == lo[0] { -1.0 } else { 1.0 };
-        let sy = if c[1] == lo[1] { -1.0 } else { 1.0 };
-        for (dx, dy) in [(sx, sy), (sx, -sy), (-sx, sy)] {
-            let (x1, y1) = (c[0] + dx * m, c[1] + dy * m);
-            parts.push(([c[0].min(x1), c[0].max(x1)], [c[1].min(y1), c[1].max(y1)]));
+    for &&(i, e, _, _) in &open {
+        let f = &feet[i];
+        let p = f.wall.place([f.x0, f.ys[e], 0.0]);
+        // Out from the post: the wall's outward normal, and along it, away from the wall's middle.
+        let out = f.wall.place([-1.0, 0.0, 0.0]);
+        let along = f.wall.place([0.0, if e == 1 { 1.0 } else { -1.0 }, 0.0]);
+        let (u, v) = ([out[0], out[1]], [along[0], along[1]]);
+        for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0)] {
+            let c = [
+                p[0] + m * (a * u[0] + b * v[0]),
+                p[1] + m * (a * u[1] + b * v[1]),
+            ];
+            parts.push((
+                [p[0].min(c[0]), p[0].max(c[0])],
+                [p[1].min(c[1]), p[1].max(c[1])],
+            ));
         }
     }
     let reach = (big * big - floor * floor).sqrt();
@@ -644,145 +920,123 @@ fn post_feet(
             }
         }
     }
-    let zone_parts: Vec<Shape> = parts
+    let zone = parts
         .iter()
-        .map(|(xs, ys)| axis_box([xs[0], ys[0], floor], [xs[1], ys[1], big + m]).into())
-        .collect();
+        .map(|(xs, ys)| Shape::from(axis_box([xs[0], ys[0], floor], [xs[1], ys[1], big + m])))
+        .reduce(|a, b| Shape::bool(Op::Union, a, b));
     let in_ball: f64 = parts
         .iter()
         .map(|(xs, ys)| integrate2(|x, y| w(x, y) - floor, *xs, *ys))
         .sum();
-    let air: f64 = parts
+    // Outside the zones: each round stopped at its same-radius corners and cut by the zone's face
+    // at its open ones, with the same-radius corners' pieces.
+    let outside_fill: f64 = feet
         .iter()
-        .map(|(xs, ys)| (xs[1] - xs[0]) * (ys[1] - ys[0]) * (big + m - floor))
-        .sum::<f64>()
-        - in_ball;
-    let mut sweeps = Vec::new();
-    let mut cut = Vec::new();
-    let (mut mid, mut chords) = (0.0, 0.0);
-    let mut contacts = Vec::new();
-    let mut away = Vec::new();
-    let mut probes = Vec::new();
-    let mut points = Vec::new();
-    for &(wall, r) in walls {
-        let (x0, ys) = wall.frame(lo, hi);
-        let foot = Foot {
-            big,
-            x0,
-            ys,
-            r,
-            hole: false,
-            wall,
-        };
-        let (sc, se) = (foot.centre(), foot.edge());
-        let qs = foot.sphere_contact();
-        let e = [x0, se];
-        let ym = (ys[0] + ys[1]) / 2.0;
-        let lift = |p: [f64; 2]| wall.place([p[0], ym, (p[1] * p[1] - ym * ym).sqrt()]);
-        points.push(lift(e));
-        // Just past each contact, on the wall and on the sphere.
-        contacts.push((lift([x0, sc + 0.5 * r]), wall.place([-1.0, 0.0, 0.0])));
-        let past = qs[1].patan2(qs[0]) + 0.5 * r / big;
-        let on_sphere = lift([big * past.pcos(), big * past.psin()]);
-        contacts.push((on_sphere, on_sphere.map(|v| v / big)));
-        if let FootBlend::G2(_) = how {
-            // Just short of each contact, where the blend bends as the face does.
-            let wall_side = lift([x0, sc - 1e-3 * r]);
-            probes.push(Probe {
-                point: wall_side,
-                want: [0.0, 0.0],
-                tol: 0.05 / r,
-            });
-            let short = qs[1].patan2(qs[0]) - 1e-3 * r / big;
-            probes.push(Probe {
-                point: lift([big * short.pcos(), big * short.psin()]),
-                want: [1.0 / big, 1.0 / big],
-                tol: 0.05 / r,
-            });
-            let a = [x0, sc];
-            let reach = 1.01 * (sc - se).max((qs[0] - x0).phypot(qs[1] - se));
-            sweeps.push(foot.edge_sweep(a, qs, crate::swept::Section::Chord { reach }));
-            let dq = [qs[0] - a[0], qs[1] - a[1]];
-            chords += foot.cut_fill(qs, |t| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq));
-        } else {
-            // Inside the ball, just short of its surface toward the edge: air.
-            let to = [r, se - sc];
-            let l = to[0].phypot(to[1]);
-            away.push(lift([
-                x0 - r + 0.9 * r * to[0] / l,
-                sc + 0.9 * r * to[1] / l,
-            ]));
-            sweeps.push(foot.round_sweep());
-            mid += Foot {
-                ys: [ys[0] + m, ys[1] - m],
-                ..foot
+        .zip(kinds)
+        .map(|(f, k)| {
+            let mut ys = f.ys;
+            for e in 0..2 {
+                if matches!(k[e], PostEnd::Other { .. }) {
+                    ys[e] += if e == 1 { -m } else { m };
+                }
             }
-            .fill();
-        }
-        cut.extend(foot.ends(r).0);
-    }
-    let rads: Vec<f64> = walls.iter().map(|w| w.1).collect();
-    let feature = match how {
-        FootBlend::Round => super::rolling::blend(Act::Fillet, points, rads[0], vec![]),
-        FootBlend::Radii => super::rolling::blend(Act::FilletRadii, points, rads[0], rads),
-        FootBlend::Setback(s) => {
-            super::rolling::blend(Act::FilletSetback, points, rads[0], vec![s])
-        }
-        FootBlend::G2(c) => super::rolling::blend(Act::FilletG2, points, rads[0], vec![c]),
+            Foot {
+                ys,
+                stops: [0, 1].map(|e| (k[e] == PostEnd::Same).then(|| f.corner_stop(e, f.r))),
+                ..*f
+            }
+            .fill()
+        })
+        .sum::<f64>()
+        + same
+            .iter()
+            .map(|&&(i, e, _, _)| feet[i].corner(e, feet[i].r).piece().volume)
+            .sum::<f64>();
+    // Within an open corner's zone, at `rho`: each wall's round from the zone's face to its stop,
+    // and the corner's piece.
+    let in_zone = |&(i, ei, j, ej): &(usize, usize, usize, usize), rho: f64| {
+        let part = |f: &Foot, e: usize| {
+            let (ys, stops) = if e == 1 {
+                ([f.ys[1] - m, f.ys[1]], [None, Some(f.corner_stop(1, rho))])
+            } else {
+                ([f.ys[0], f.ys[0] + m], [Some(f.corner_stop(0, rho)), None])
+            };
+            Foot {
+                ys,
+                r: rho,
+                stops,
+                ..*f
+            }
+            .fill()
+        };
+        part(&feet[i], ei) + part(&feet[j], ej) + feet[i].corner(ei, rho).piece().volume
     };
-    let g2 = matches!(how, FootBlend::G2(_));
-    let outer = crate::swept::Truth {
-        base: base.clone(),
-        sweeps: sweeps.clone(),
-        cut: cut.clone(),
-        join: zone_parts.clone(),
+    let bound = |pick: fn(f64, f64) -> f64| -> f64 {
+        open.iter()
+            .map(|c| match kinds[c.0][c.1] {
+                PostEnd::Other { least, most } => in_zone(c, pick(least, most)),
+                _ => 0.0,
+            })
+            .sum()
     };
-    let inner = if g2 {
-        crate::swept::Truth {
-            base: base.clone(),
-            sweeps: vec![],
-            cut: vec![],
-            join: vec![],
+    let outside = base_v - in_ball + outside_fill;
+    let least = outside + in_ball + bound(f64::min);
+    let most = outside + in_ball + bound(f64::max);
+    // The limits: each round stopped at its same-radius corners; at an open corner, in the
+    // inner limit, stopped where the corner at the smaller radius takes over or, at the larger,
+    // short of the zone, and in the outer run on uncut; the lone ends cut.
+    let truth = |inner: bool| {
+        let mut sweeps = Vec::new();
+        let mut cut = Vec::new();
+        for (f, k) in feet.iter().zip(kinds) {
+            let stops = [0, 1].map(|e| match k[e] {
+                PostEnd::Lone => None,
+                PostEnd::Same => Some(f.corner_stop(e, f.r)),
+                PostEnd::Other { least, .. } if inner => Some(if f.r == least {
+                    f.corner_stop(e, least)
+                } else {
+                    f.clear_stop(e, m)
+                }),
+                PostEnd::Other { .. } => None,
+            });
+            let g = Foot { stops, ..*f };
+            sweeps.push(g.round_sweep());
+            let lone = Foot {
+                stops: [0, 1].map(|e| (k[e] != PostEnd::Lone).then_some(0.0)),
+                ..*f
+            };
+            cut.extend(lone.ends(f.r).0);
         }
-    } else {
-        let mut inner_cut = cut;
-        inner_cut.extend(
-            zone_parts
-                .iter()
-                .map(|z| Shape::bool(Op::Difference, z.clone(), base.clone())),
-        );
+        for &(i, e, _, _) in corners {
+            let f = &feet[i];
+            sweeps.push(match kinds[i][e] {
+                PostEnd::Other { least, most } => {
+                    f.corner_sweep(e, if inner { least } else { most }, m)
+                }
+                _ => f.corner_sweep(e, f.r, 3.0 * f.r),
+            });
+        }
         crate::swept::Truth {
             base: base.clone(),
             sweeps,
-            cut: inner_cut,
+            cut,
             join: vec![],
         }
     };
-    let zone = zone_parts
-        .into_iter()
-        .reduce(|a, b| Shape::bool(Op::Union, a, b));
-    let sound = Sound {
-        zone: if g2 { None } else { zone },
-        outside: base_v - in_ball + mid,
-        least: base_v + mid,
-        most: base_v + if g2 { chords } else { mid } + air,
+    Sound {
+        zone,
+        outside,
+        least,
+        most,
         betti: [1, 0, 0],
         contacts,
-        probes,
         away,
         limits: Some(Limits::Swept {
-            inner: Box::new(inner),
-            outer: Box::new(outer),
+            inner: Box::new(truth(true)),
+            outer: Box::new(truth(false)),
         }),
         ..Default::default()
-    };
-    let exact = Exact {
-        chain: Some(vec![Step::Act(feature)]),
-        variant: Some("fillets/posts-on-a-ball"),
-        sound: Some(sound),
-        ..Default::default()
-    };
-    (base.clone(), base, exact)
+    }
 }
 
 /// A post's square for the blended feet: R from 5 to 10, the floor at 0.3R, the side 0.25R to
@@ -803,7 +1057,8 @@ fn post_square(r: &mut Rng) -> (f64, f64, ([f64; 2], [f64; 2]), f64) {
 }
 
 /// `fillets/posts-on-a-ball`, one wall's foot rounded: the post of [`post_square`], its wall
-/// `x = x0` rounded by `r`, a tenth to an eighth of the side. Sound, as [`post_feet`] says.
+/// `x = x0` rounded by `r`, a tenth to an eighth of the side. Exact: the turned round, run on and
+/// cut by the side faces, as [`post_feet`] says.
 pub(super) fn post_foot_round(r: &mut Rng) -> Drawn {
     let (big, floor, sq, top) = post_square(r);
     let rad = (sq.1[0] - sq.0[0]) * r.range(0.1, 0.125);
@@ -814,10 +1069,12 @@ pub(super) fn post_foot_round(r: &mut Rng) -> Drawn {
 /// radius or by `fillet_radii` at each wall's own: two walls beside each other, two across from
 /// each other, or all four; or a long post 8 × 30 about (5, 3), its wall x = 1 beside the pole,
 /// the sizes those of a ball of radius 41.23 scaled to R, all four walls rounded 0.5 to 1.3 so
-/// scaled, the round of x = 1 reaching over the pole past 1. Sound, as [`post_feet`] says: where
-/// two rounded walls meet, the ball rolls round the post's corner, inside the zone. A post that
-/// stands on the ball all round never makes a round whose section misses the plane of the wall it
-/// ends on: its edge is the section's nearest point to the axis square to the wall.
+/// scaled, the round of x = 1 reaching over the pole past 1. Exact at one radius, and at two
+/// walls across from each other: where two rounded walls meet, the ball rolls round the post's
+/// corner. Open, as [`post_feet`] says, only where two walls beside each other have unequal
+/// radii. A post that stands on the ball all round never makes a round whose section misses the
+/// plane of the wall it ends on: its edge is the section's nearest point to the axis square to
+/// the wall.
 pub(super) fn post_feet_round(r: &mut Rng) -> Drawn {
     if r.next_u64().is_multiple_of(4) {
         let big = r.range(5.0, 10.0);
@@ -871,8 +1128,8 @@ pub(super) fn post_feet_round(r: &mut Rng) -> Drawn {
 /// `fillets/posts-on-a-ball`, one wall's foot by `fillet_radii` with its one radius, by
 /// `fillet_setback` (no corner has three named edges, so it is `fillet`), or by `fillet_g2`, its
 /// tangent offset the radius and its center radius the equal-area one of the section between
-/// planes at the angle the wall makes with the sphere at the middle of the edge. Sound, as
-/// [`post_feet`] says.
+/// planes at the angle the wall makes with the sphere at the middle of the edge. The first two
+/// are exact; `fillet_g2` is open off the planes, as [`post_feet`] says.
 pub(super) fn post_foot_kinds(r: &mut Rng) -> Drawn {
     let (big, floor, sq, top) = post_square(r);
     let rad = (sq.1[0] - sq.0[0]) * r.range(0.1, 0.125);
@@ -917,6 +1174,7 @@ pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
         r: size,
         hole: true,
         wall: Wall::XLow,
+        stops: [None, None],
     };
     let top = big + r.range(1.0, 5.0);
     let w = |x: f64, y: f64| (big * big - x * x - y * y).sqrt();
@@ -1032,6 +1290,7 @@ pub(super) fn hole_rims_past_their_limit(r: &mut Rng) -> Drawn {
             r: rad,
             hole: true,
             wall,
+            stops: [None, None],
         };
         let (sc, se) = (foot.centre(), foot.edge());
         let reach = ys[0].abs().max(ys[1].abs());
@@ -1360,7 +1619,7 @@ mod tests {
         let (lo, hi) = ([-1.5, 0.5], [2.0, 3.25]);
         for wall in [Wall::XLow, Wall::XHigh, Wall::YLow, Wall::YHigh] {
             let (x0, ys) = wall.frame(lo, hi);
-            let corners = wall.corners(lo, hi);
+            let corners = [lo, [lo[0], hi[1]], [hi[0], lo[1]], hi];
             for y in ys {
                 let p = wall.place([x0, y, 0.0]);
                 assert!(
@@ -1387,6 +1646,7 @@ mod tests {
                 r: 0.8,
                 hole,
                 wall: Wall::XLow,
+                stops: [None, None],
             };
             // Over a half turn the volume is π∬ s ds dx, the section's moment about the axis,
             // here by the same parametrisation in φ and a plain inner integral.
@@ -1461,6 +1721,7 @@ mod tests {
                 r: 0.9,
                 hole,
                 wall: Wall::XLow,
+                stops: [None, None],
             };
             let (d, rho) = (0.9, 0.4);
             let (_, a, q) = foot.chamfer_points(d);
@@ -1544,24 +1805,19 @@ mod tests {
         }
     }
 
-    /// A sound post's limits: the inner truth within the outer at a sample about the post's foot;
-    /// and for one wall, outside the zone, the round's fill by a jittered sample about the wall
-    /// against the quadrature's.
+    /// The posts' rounded feet. Where exact, a jittered sample's count of the points where the
+    /// truth and the base differ, about the post's foot, against the change the figures give.
+    /// Where open, the inner limit within the outer at a sample about the zones (or the foot),
+    /// and Q5's volumes in order about the base's.
     #[test]
-    fn rounded_feet_keep_their_limits() {
+    fn rounded_feet_keep_their_figures() {
         let mut rng = Rng::new(5);
         let mut jitter = Rng::new(2);
-        for k in 0..4 {
-            let one = k % 2 == 0;
-            let (base, _, exact) = if one {
-                post_foot_round(&mut rng)
-            } else {
-                post_feet_round(&mut rng)
-            };
-            let sound = exact.sound.unwrap();
-            let Some(Limits::Swept { inner, outer }) = &sound.limits else {
-                panic!("swept limits");
-            };
+        let mut draws: Vec<Drawn> = (0..2).map(|_| post_foot_round(&mut rng)).collect();
+        draws.extend((0..8).map(|_| post_feet_round(&mut rng)));
+        draws.extend((0..4).map(|_| post_foot_kinds(&mut rng)));
+        let (mut exact_n, mut open_n) = (0, 0);
+        for (base, _, exact) in draws {
             let Shape::Bool(_, ball, post) = &base else {
                 panic!("ball and post");
             };
@@ -1571,32 +1827,64 @@ mod tests {
             let Shape::Prim(Primitive::Sphere { radius: big, .. }) = ball.as_ref() else {
                 panic!("a ball");
             };
+            let Some(Step::Act(f)) = exact.chain.as_ref().and_then(|c| c.first()) else {
+                panic!("one act");
+            };
+            let rad = if f.act == Act::FilletRadii {
+                f.radii.iter().copied().fold(0.0, f64::max)
+            } else {
+                f.size
+            };
             let o = frame.origin;
-            let zone = sound.zone.as_ref().unwrap();
-            let (zlo, zhi) = crate::oracle::bounds(zone).unwrap();
-            for q in crate::oracle::samples((zlo, zhi), 3000) {
-                assert!(!inner.contains(q) || outer.contains(q), "{q:?}");
-            }
-            if !one {
-                continue;
-            }
             let shared = integrate2(
                 |x, y| (big * big - x * x - y * y).sqrt() - o[2],
                 [o[0], o[0] + size[0]],
                 [o[1], o[1] + size[1]],
             );
             let base_v = 4.0 * PI * big.powi(3) / 3.0 + size[0] * size[1] * size[2] - shared;
-            let want = sound.least - base_v;
-            let Some(Step::Act(f)) = exact.chain.as_ref().and_then(|c| c.first()) else {
-                panic!("one act");
+            let lo = [o[0] - 2.0 * rad, o[1] - 2.0 * rad];
+            let hi = [o[0] + size[0] + 2.0 * rad, o[1] + size[1] + 2.0 * rad];
+            let far = lo[0]
+                .abs()
+                .max(hi[0].abs())
+                .hypot(lo[1].abs().max(hi[1].abs()));
+            let near = |a: f64, b: f64| {
+                if a * b <= 0.0 {
+                    0.0
+                } else {
+                    a.abs().min(b.abs())
+                }
             };
-            let (x0, rad, m) = (o[0], f.size, 3.0 * f.size);
-            let (y0, y1) = (o[1] + m, o[1] + size[1] - m);
-            let z = |y: f64| (big * big - x0 * x0 - y * y).sqrt();
-            let far = y0.abs().max(y1.abs());
-            let lo = [x0 - 2.0 * rad, y0, z(far) - 2.0 * rad];
-            let hi = [x0, y1, z(0.0) + 1.5 * rad];
-            let n = [16, 60, 80];
+            let near = near(lo[0], hi[0]).hypot(near(lo[1], hi[1]));
+            let z = |d: f64| (big * big - d * d).sqrt();
+            let lo = [lo[0], lo[1], z(far) - 2.0 * rad];
+            let hi = [hi[0], hi[1], z(near) + 1.5 * rad];
+            if let Some(sound) = &exact.sound {
+                let Some(Limits::Swept { inner, outer }) = &sound.limits else {
+                    panic!("swept limits");
+                };
+                let bx = sound
+                    .zone
+                    .as_ref()
+                    .and_then(crate::oracle::bounds)
+                    .unwrap_or((lo, hi));
+                for q in crate::oracle::samples(bx, 3000) {
+                    assert!(!inner.contains(q) || outer.contains(q), "{q:?}");
+                }
+                assert!(base_v <= sound.least && sound.least <= sound.most);
+                open_n += 1;
+                continue;
+            }
+            let truth = exact.truth.unwrap();
+            // Only within 2r outside the post's square can the blend change anything.
+            let ring = |q: Vec3| {
+                let dx = (o[0] - q[0]).max(q[0] - o[0] - size[0]).max(0.0);
+                let dy = (o[1] - q[1]).max(q[1] - o[1] - size[1]).max(0.0);
+                let d = dx.hypot(dy);
+                d > 0.0 && d <= 2.0 * rad
+            };
+            let n =
+                [0, 1, 2].map(|k| ((hi[k] - lo[k]) / rad * if k < 2 { 6.0 } else { 8.0 }) as usize);
             let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
             let mut got = 0.0;
             for i in 0..n[0] {
@@ -1604,14 +1892,21 @@ mod tests {
                     for l in 0..n[2] {
                         let q = [i, j, l].map(|x| x as f64 + jitter.range(0.0, 1.0));
                         let q = [0, 1, 2].map(|a| lo[a] + q[a] * (hi[a] - lo[a]) / n[a] as f64);
-                        if inner.contains(q) != crate::oracle::contains(&base, q) {
+                        if ring(q) && truth.contains(q) != crate::oracle::contains(&base, q) {
                             got += cell;
                         }
                     }
                 }
             }
-            assert!((got - want).abs() < 0.05 * want, "{got} {want}");
+            let want = exact.result_volume.unwrap() - base_v;
+            assert!(
+                (got - want).abs() < 0.05 * want,
+                "{:?}: {got} {want}",
+                f.act
+            );
+            exact_n += 1;
         }
+        assert!(exact_n >= 4 && open_n >= 2, "{exact_n} {open_n}");
     }
 
     /// The vane's round and chamfer along a straight run, where each is turned about the line
