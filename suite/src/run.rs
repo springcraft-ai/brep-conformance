@@ -830,20 +830,24 @@ fn volume_bound(area: f64, volume: f64) -> Bound {
     Bound::linear(10.0 * area, 1e-9 * volume.abs())
 }
 
-fn area_bound(area: f64) -> f64 {
+/// The part of an area's bound that does not grow with the tolerance: a relative 1e-6 for the
+/// kernel's measuring, and 1e-9 mm² so that a zero area has a bound.
+fn area_floor(area: f64) -> f64 {
     1e-6 * area.abs() + 1e-9
 }
 
-/// [`area_bound`] of a solid of `volume` whose geometry may lie the tolerance off: moved out by
-/// `ε` a convex body gains at most `(2/3)·A²/V·ε` of area (Minkowski's `A² ≥ 3V∫H dA`), which on
-/// a part microns across is far above the relative bound.
-fn area_bound_of(area: f64, volume: f64) -> Bound {
+/// The bound a measured area must meet against an exact `area` of a solid of `volume`, the
+/// contract's `10·ε·A²/V + 1e-6·A`: moved out by `ε` a convex body gains at most `(2/3)·A²/V·ε`
+/// of area (Minkowski's `A² ≥ 3V∫H dA`), which on a part microns across is far above the
+/// relative bound. It grows with the tier as the volume bound does. A `volume` that is not
+/// positive leaves [`area_floor`] alone.
+fn area_bound(area: f64, volume: f64) -> Bound {
     let slope = if volume > 0.0 {
         10.0 * area * area / volume
     } else {
         0.0
     };
-    Bound::linear(slope, area_bound(area))
+    Bound::linear(slope, area_floor(area))
 }
 
 fn b0_primitive(
@@ -856,7 +860,9 @@ fn b0_primitive(
     let (dv, da) = (got.volume - want.volume(), got.area - want.area());
     check(
         "B0",
-        tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(want.area()))),
+        tiers(|| {
+            within(VOLUME, dv, vb) && within(AREA, da, area_bound(want.area(), want.volume()))
+        }),
         name.to_string(),
     );
 }
@@ -1478,7 +1484,7 @@ fn against_shape<K: Kernel<Solid: Clone + 'static>>(
         tiers(|| {
             within(VOLUME, dv, vb)
                 && w.area
-                    .is_none_or(|a| within(AREA, g.area - a, area_bound(a)))
+                    .is_none_or(|a| within(AREA, g.area - a, area_bound(a, w.volume)))
         }),
         String::new(),
     );
@@ -1768,7 +1774,9 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     if let (Some(g), Some(r)) = (&res, &through) {
         let (dv, da) = (r.volume - g.volume, r.area - g.area);
         let ok = tiers(|| {
-            valid(&r.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(g.area))
+            valid(&r.issues)
+                && within(VOLUME, dv, vb)
+                && within(AREA, da, area_bound(g.area, g.volume))
         });
         take(&mut checks, "B17", ok, "through STEP: ".to_string());
     }
@@ -1836,7 +1844,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                             &mut checks,
                             "B43",
                             tiers(|| {
-                                within(VOLUME, dv, vb) && within(AREA, da, area_bound(g.area))
+                                within(VOLUME, dv, vb)
+                                    && within(AREA, da, area_bound(g.area, g.volume))
                             }),
                             format!("turned {what}"),
                         );
@@ -1944,7 +1953,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                             tiers(|| {
                                 valid(&m.issues)
                                     && within(VOLUME, dv, vb)
-                                    && within(AREA, da, area_bound(g.area))
+                                    && within(AREA, da, area_bound(g.area, g.volume))
                             }),
                             format!("{what}: ; {}", m.issues.join("; ")),
                         );
@@ -2028,7 +2037,9 @@ fn run_step<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case) -> Value {
     let mut checks = vec![record(
         "B22",
         tiers(|| {
-            valid(&g.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(p.area()))
+            valid(&g.issues)
+                && within(VOLUME, dv, vb)
+                && within(AREA, da, area_bound(p.area(), p.volume()))
         }),
         format!("read: ; {}", g.issues.join("; ")),
     )];
@@ -2155,7 +2166,9 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
     let mut checks = vec![record(
         clause,
         tiers(|| {
-            valid(&g.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(fx.area))
+            valid(&g.issues)
+                && within(VOLUME, dv, vb)
+                && within(AREA, da, area_bound(fx.area, fx.volume))
         }),
         format!("read: ; {}", g.issues.join("; ")),
     )];
@@ -2215,7 +2228,9 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
         let (dv, da) = (h.volume - want_volume, h.area - want_area);
         checks.push(record(
             "B14",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(want_area))),
+            tiers(|| {
+                within(VOLUME, dv, vb) && within(AREA, da, area_bound(want_area, want_volume))
+            }),
             String::new(),
         ));
         let bx = oracle::bounds(&c.a).zip(want_bounds(c)).map(|(x, y)| {
@@ -2292,7 +2307,11 @@ fn run_transform<K: Kernel<Solid: Clone + 'static>>(
         tiers(|| {
             valid(&got.issues)
                 && within(VOLUME, dv, vb)
-                && within(AREA, da, area_bound(factor * factor * p.area()))
+                && within(
+                    AREA,
+                    da,
+                    area_bound(factor * factor * p.area(), f3 * p.volume()),
+                )
         }),
         format!("×{factor}: ; {}", got.issues.join("; ")),
     )];
@@ -2428,12 +2447,13 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(
     let vb = volume_bound(s1 * s2 * area, det * volume);
     let dv = g.volume - det * volume;
     let (lo, hi) = (s2 * s3 * area, s1 * s2 * area);
-    let slack = area_bound(hi);
+    // The area lies between the least and the most a face's area is stretched by; what it lies
+    // outside that range is its error, bounded as the largest area's would be.
+    let da = (lo - g.area).max(g.area - hi).max(0.0);
+    let ab = area_bound(hi, (det * volume).abs());
     let mut checks = vec![record(
         clause,
-        tiers(|| valid(&g.issues) && within(VOLUME, dv, vb))
-            && g.area >= lo - slack
-            && g.area <= hi + slack,
+        tiers(|| valid(&g.issues) && within(VOLUME, dv, vb) && within(AREA, da, ab)),
         format!(
             "σ {s1:.3}, {s2:.3}, {s3:.3}: volume off by {dv:.3e}, area {:.6} \
                            against {lo:.6} to {hi:.6}; {}",
@@ -3058,7 +3078,7 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         let mut detail = format!("volume {:.9} against {v:.9}: off by {dv:.3e}", g.volume);
         if let Some(a) = c.exact.result_area {
             let da = g.area - a;
-            ok &= tiers(|| within(AREA, da, area_bound(a)));
+            ok &= tiers(|| within(AREA, da, area_bound(a, v)));
             detail += &format!("; area {:.9} against {a:.9}: off by {da:.3e}", g.area);
         }
         checks.push(record("B14", ok, detail));
@@ -3362,7 +3382,7 @@ fn run_sew<K: Kernel<Solid: Clone + 'static>>(
         _ => 0.0,
     };
     let vb = volume_bound(area, volume) + SEW_GAP * area;
-    let ab = area_bound(area) + 4.0 * SEW_GAP * edges;
+    let ab = area_bound(area, volume) + 4.0 * SEW_GAP * edges;
     let (dv, da) = (g.volume - volume, g.area - area);
     let mut checks = vec![record(
         "B36",
@@ -3668,7 +3688,7 @@ fn run_many<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: &Many) ->
         let (dv, da) = (g.volume - m.volume, g.area - m.area);
         checks.push(record(
             "B28",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area))),
+            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area, m.volume))),
             String::new(),
         ));
         if let Some(e) = &each {
@@ -3716,7 +3736,7 @@ fn run_mirror<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: &Mirror
         record("B1", valid(&g.issues), g.issues.join("; ")),
         record(
             "B29",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area))),
+            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area, m.volume))),
             String::new(),
         ),
     ];
@@ -3881,7 +3901,11 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
             let o = [0, 1, 2].map(|j| l.frame.origin[j] + l.frame.z[j] * h);
             let want = p.area();
             let got = attempt(|| k.section_area(&s, o, l.frame.z));
-            let ok = tiers(|| matches!(got, Ok(a) if meets(AREA, a, want, area_bound(want))));
+            // A section is a plane region, with no volume: a region whose edges lie within `ε`
+            // of a convex region's gains at most `ε` times its perimeter, the plane form of the
+            // bound a solid's area meets, with the same factor of 10 for measuring.
+            let ab = Bound::linear(10.0 * p.perimeter(), area_floor(want));
+            let ok = tiers(|| matches!(got, Ok(a) if meets(AREA, a, want, ab)));
             checks.push(record(
                 "Q7",
                 ok,
@@ -3903,7 +3927,7 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
         let (dv, da) = (m.volume - p.volume(), m.area - p.area());
         checks.push(record(
             "B0",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(p.area()))),
+            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(p.area(), p.volume()))),
             "the loft against the prism of its sections",
         ));
         if let Some(bx) = oracle::bounds(&c.b) {
@@ -4326,7 +4350,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         }
         if let (Some(i), Some(want)) = (&i, c.exact.intersection_area) {
             let v = c.exact.intersection_volume.unwrap_or(i.volume);
-            let ok = tiers(|| meets(AREA, i.area, want, area_bound_of(want, v)));
+            let ok = tiers(|| meets(AREA, i.area, want, area_bound(want, v)));
             check(
                 "B2",
                 ok,
@@ -4631,7 +4655,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             let mut ok = tiers(|| {
                 r.issues.is_empty()
                     && within(VOLUME, dv, vb)
-                    && within(AREA, da, area_bound_of(u.area, u.volume))
+                    && within(AREA, da, area_bound(u.area, u.volume))
             });
             let mut how = String::new();
             if let (Ok(mu), Ok(mr)) = (&u.mass, &r.mass) {
@@ -4652,7 +4676,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             let ok = tiers(|| {
                 r.issues.is_empty()
                     && within(VOLUME, dv, vb)
-                    && within(AREA, da, area_bound_of(d.area, d.volume))
+                    && within(AREA, da, area_bound(d.area, d.volume))
             });
             check("B17", ok, format!("{through}: {}", r.issues.join("; ")));
         }
@@ -6166,6 +6190,34 @@ mod tests {
         assert!(betti_either(open, closed, Some(open)).0);
         assert!(!betti_either([1, 2, 0], closed, Some(open)).0);
         assert!(!betti_either(open, closed, None).0);
+    }
+
+    #[test]
+    fn an_area_is_judged_at_each_tier() {
+        // A 1 mm cube: A²/V = 36, so the area's bound is 360·ε + 6e-6. An area 2e-5 off holds at
+        // 1e-7 mm, 1e-4 off at 1e-6, 1e-3 off at 1e-5, 0.1 off at 1e-3 and 1 off at none. The
+        // volume is exact, so the area alone decides.
+        let cube = Primitive::Box {
+            frame: crate::model::Frame::at([0.0; 3]),
+            size: [1.0; 3],
+        };
+        let tier_at = |off: f64| {
+            let got = Measure::new(1.0, 6.0 + off, vec![]);
+            let mut taken = Vec::new();
+            let mut check = |clause: &'static str, ok: bool, note: String| {
+                taken.push(Check::taken(clause, ok, &note));
+            };
+            b0_primitive(&mut check, "cube", &got, &cube, volume_bound(6.0, 1.0));
+            taken[0].tier
+        };
+        assert_eq!(tier_at(2e-5), "1e-7");
+        assert_eq!(tier_at(-1e-4), "1e-6");
+        assert_eq!(tier_at(1e-3), "1e-5");
+        assert_eq!(tier_at(0.1), "1e-3");
+        assert_eq!(tier_at(1.0), "fail");
+        // Without a volume the bound is the floor alone, at every tier.
+        assert_eq!(area_bound(6.0, 0.0).slope, 0.0);
+        assert!((area_bound(6.0, 1.0).slope - 360.0).abs() < 1e-12);
     }
 
     #[test]
