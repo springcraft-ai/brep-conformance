@@ -1107,4 +1107,77 @@ mod tests {
             assert!((got - v).abs() < 0.5, "{under} {got} {v}");
         }
     }
+
+    /// The drawn plates' areas by Cauchy's surface area formula: a convex body's area is four
+    /// times its mean shadow (L. A. Santaló, *Integral Geometry and Geometric Probability*, 1976,
+    /// ch. 13). The swelled plate is the core's prism plus a ball, so its shadow along `u` is the
+    /// prism's shadow, the hull of its corners seen along `u`, swelled by `r` in the plane: area
+    /// `a + rp + πr²` for the hull's area `a` and perimeter `p`. The mean is a midpoint sum over
+    /// the half sphere in `cos θ` and `φ`; the hull's corners change at creases, so it meets
+    /// Steiner's figure to a few parts in 10⁶, not to rounding.
+    #[test]
+    fn a_swelled_plate_s_area_is_four_times_its_mean_shadow() {
+        let hull = |mut q: Vec<[f64; 2]>| {
+            q.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let turn = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+                (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+            };
+            let mut h: Vec<[f64; 2]> = Vec::new();
+            for pass in [q.clone(), q.into_iter().rev().collect()] {
+                let start = h.len();
+                for p in pass {
+                    while h.len() >= start + 2 && turn(h[h.len() - 2], h[h.len() - 1], p) <= 0.0 {
+                        h.pop();
+                    }
+                    h.push(p);
+                }
+                h.pop();
+            }
+            let n = h.len();
+            let (mut a, mut l) = (0.0, 0.0);
+            for i in 0..n {
+                let (p, q) = (h[i], h[(i + 1) % n]);
+                a += 0.5 * (p[0] * q[1] - q[0] * p[1]);
+                l += (q[0] - p[0]).phypot(q[1] - p[1]);
+            }
+            (a.abs(), l)
+        };
+        let dot3 = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let mut rng = Rng::new(17);
+        for i in 0..8 {
+            let pts = plate_outline(&mut rng);
+            let r = if i % 2 == 0 { 2.5 } else { PLATE / 2.0 - 1e-5 };
+            let core = super::super::inset(&pts, r);
+            let (_, _, want) = swelled(&core, r, PLATE - r, r);
+            let corners: Vec<Vec3> = [r, PLATE - r]
+                .iter()
+                .flat_map(|&z| core.iter().map(move |c| [c[0], c[1], z]))
+                .collect();
+            let (nc, nphi) = (400, 800);
+            let mut sum = 0.0;
+            for j in 0..nc {
+                let cz = (j as f64 + 0.5) / nc as f64;
+                let sz = (1.0 - cz * cz).sqrt();
+                for k in 0..nphi {
+                    let (sp, cp) = (TAU * (k as f64 + 0.5) / nphi as f64).psin_cos();
+                    // Two unit vectors square to u = (sz cp, sz sp, cz) and to each other.
+                    let e1 = [-sp, cp, 0.0];
+                    let e2 = [-cz * cp, -cz * sp, sz];
+                    let seen = corners
+                        .iter()
+                        .map(|p| [dot3(*p, e1), dot3(*p, e2)])
+                        .collect();
+                    let (a, l) = hull(seen);
+                    sum += a + r * l + PI * r * r;
+                }
+            }
+            // Over the half sphere, of area 2π, and both halves alike.
+            let mean = sum / (nc * nphi) as f64;
+            let got = 4.0 * mean;
+            assert!(
+                (got - want).abs() < 1e-5 * want,
+                "{i}: {got} against {want}"
+            );
+        }
+    }
 }
