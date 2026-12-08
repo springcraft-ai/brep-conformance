@@ -6445,11 +6445,15 @@ mod tests {
     #[test]
     fn a_blend_with_no_closed_form_area_is_bounded_by_its_base_area_and_judged_on_volume() {
         let all = cases(1);
-        let c = all
+        // A blend whose result is no one primitive, its stated area taken away.
+        let mut c = all
             .iter()
             .find(|c| c.family == "fillet-rim-after-a-concave-round-at-once")
-            .unwrap();
-        assert!(c.exact.result_area.is_none() && matches!(c.b, Shape::Bool(..)));
+            .unwrap()
+            .clone();
+        c.exact.result_area = None;
+        let c = &c;
+        assert!(matches!(c.b, Shape::Bool(..)) && c.exact.truth.is_none());
         // The test kernel builds the blend as a solid of no volume: B14 fails on its volume, by a
         // bound that is a number.
         let v = run_feature(
