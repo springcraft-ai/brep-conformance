@@ -26,6 +26,7 @@ mod flip;
 mod hair;
 mod hard;
 mod kinds;
+mod knot_cut;
 mod limits;
 mod matrix;
 mod pairs;
@@ -3316,6 +3317,13 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: crossed::variable_round_dying_where_its_faces_touch,
+    },
+    // A cut across a spline top's C1 knot line, its traced edge then rounded or chamfered.
+    Family {
+        name: "fillet-cut-across-a-knot-then-blended",
+        version: 1,
+        count: 8,
+        draw: knot_cut::cut_across_a_knot_then_blended,
     },
 ];
 
@@ -9395,13 +9403,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "2222d3bf9306a82d" {
+        if got != "2794b251c7f6e7f3" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "2222d3bf9306a82d");
+        assert_eq!(got, "2794b251c7f6e7f3");
     }
 
     #[test]
