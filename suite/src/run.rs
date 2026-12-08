@@ -1480,9 +1480,9 @@ fn limit_view(c: &Case) -> Option<Case> {
 /// Checks that compare a result with the shape it must be, taken by `judge` against `drawn`, the
 /// shape for the input as sent, and, where the case is within the band of a limit, against
 /// `limit`, the shape at the limit; `judge`'s second argument says which it is given. The contract
-/// passes a build there that meets either. Each clause is held to one shape: the drawn shape where
-/// every one of its records holds there, else the shape at the limit where every one holds there,
-/// else it fails against the drawn shape. Its detail says which.
+/// passes a build there that meets either. Each clause is held to the shape it holds at the
+/// tightest tier against, the drawn shape where the two tie; where it holds against neither, it
+/// fails against the drawn shape. Its detail says which.
 fn either_shape(
     drawn: &Case,
     limit: Option<&Case>,
@@ -1510,21 +1510,36 @@ fn either_shape(
             cs.iter().filter(|x| x.clause == clause).cloned().collect()
         };
         let (a, b) = (of(&first), of(&second));
-        let holds = |cs: &[Check]| !cs.is_empty() && cs.iter().all(|x| x.ok);
-        let (kept, words) = if holds(&a) {
-            (a, "against the shape for the input as sent")
-        } else if holds(&b) {
-            (b, "against the shape at the limit")
-        } else if !a.is_empty() {
-            worst = worst.max(worst_drawn);
-            (
-                a,
-                "meets neither the shape for the input as sent nor the shape at the limit; \
-                 against the first",
-            )
-        } else {
-            worst = worst.max(worst_limit);
-            (b, "against the shape at the limit")
+        // The tier a clause holds at against one shape: the loosest of its records', as an index
+        // into [`TIERS`], or `None` where it holds at no tier or has no record there.
+        let at = |cs: &[Check]| -> Option<usize> {
+            if cs.is_empty() {
+                return None;
+            }
+            cs.iter()
+                .map(|x| {
+                    ["1e-7", "1e-6", "1e-5", "1e-3"]
+                        .iter()
+                        .position(|t| *t == x.tier)
+                })
+                .try_fold(0, |worst, t| t.map(|t| worst.max(t)))
+        };
+        let (kept, words) = match (at(&a), at(&b)) {
+            (Some(i), Some(j)) if j < i => (b, "against the shape at the limit"),
+            (Some(_), _) => (a, "against the shape for the input as sent"),
+            (None, Some(_)) => (b, "against the shape at the limit"),
+            (None, None) if !a.is_empty() => {
+                worst = worst.max(worst_drawn);
+                (
+                    a,
+                    "meets neither the shape for the input as sent nor the shape at the limit; \
+                     against the first",
+                )
+            }
+            (None, None) => {
+                worst = worst.max(worst_limit);
+                (b, "against the shape at the limit")
+            }
         };
         out.extend(kept.into_iter().map(|mut x| {
             x.detail = if x.detail.is_empty() {
@@ -3285,28 +3300,19 @@ fn diagonal(s: &Shape) -> f64 {
     })
 }
 
-/// B37: the principal curvatures at the boundary point nearest each point, to a millionth of the
-/// larger of their size and the reciprocal of the solid's size.
-fn run_curvature<K: Kernel>(k: &mut K, c: &Case, cv: &crate::generate::Curvatures) -> Value {
-    let s = match made(k, c, "curvature") {
-        Ok(s) => s,
-        Err(v) => return v,
-    };
-    let (got, op) = match timed(c, "curvature", || k.curvature(&s, &cv.points)) {
-        Ok(x) => x,
-        Err(v) => return v,
-    };
-    let floor = 1.0 / diagonal(&c.a);
+/// How much a curvature's bound grows per mm of the tolerance, relative to the larger of the
+/// curvature and the reciprocal of the solid's size: a millionth at the suite's tolerance.
+const CURVATURE_PER_MM: f64 = 10.0;
+
+/// The points whose principal curvatures are off at the current tier, each with a sentence.
+fn curvatures_off(got: &[Option<[f64; 2]>], want: &[[f64; 2]], floor: f64) -> Vec<String> {
+    let per = CURVATURE_PER_MM * EPS.with(|e| e.get());
     let mut off = Vec::new();
-    if got.len() != cv.want.len() {
-        off.push(format!(
-            "{} answers for {} points",
-            got.len(),
-            cv.want.len()
-        ));
+    if got.len() != want.len() {
+        off.push(format!("{} answers for {} points", got.len(), want.len()));
     }
-    for (i, (g, w)) in got.iter().zip(&cv.want).enumerate() {
-        let tol = 1e-6 * (w[0].abs().max(w[1].abs()) + floor);
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        let tol = per * (w[0].abs().max(w[1].abs()) + floor);
         match g {
             Some(g) if (g[0] - w[0]).abs() <= tol && (g[1] - w[1]).abs() <= tol => {}
             Some(g) => off.push(format!(
@@ -3319,9 +3325,27 @@ fn run_curvature<K: Kernel>(k: &mut K, c: &Case, cv: &crate::generate::Curvature
             )),
         }
     }
+    off
+}
+
+/// B37: the principal curvatures at the boundary point nearest each point, within
+/// [`CURVATURE_PER_MM`] times the tier of the larger of their size and the reciprocal of the
+/// solid's size.
+fn run_curvature<K: Kernel>(k: &mut K, c: &Case, cv: &crate::generate::Curvatures) -> Value {
+    let s = match made(k, c, "curvature") {
+        Ok(s) => s,
+        Err(v) => return v,
+    };
+    let (got, op) = match timed(c, "curvature", || k.curvature(&s, &cv.points)) {
+        Ok(x) => x,
+        Err(v) => return v,
+    };
+    let floor = 1.0 / diagonal(&c.a);
+    let ok = tiers(|| tally("places off", curvatures_off(&got, &cv.want, floor).len(), 0));
+    let off = curvatures_off(&got, &cv.want, floor);
     let checks = vec![record(
         "B37",
-        tally("places off", off.len(), 0),
+        ok,
         format!(
             "{} of {} off: {}",
             off.len(),
@@ -6432,6 +6456,48 @@ mod tests {
         let want = vec![([0.0; 3], Some([0.0, 0.0, 1.0]))];
         let (ok, _) = normals_judged(&[None], &want);
         assert_eq!(Check::taken("B30", ok, "").tier, "fail");
+    }
+
+    #[test]
+    fn a_curvature_is_judged_at_each_tier() {
+        // A millionth of the curvature at 1e-7 mm, ten times more at each looser tier; a crease
+        // where a curvature is due holds at none.
+        let want = vec![[1.0, 0.5]];
+        let tier_at = |got: Option<[f64; 2]>| {
+            let ok = tiers(|| tally("places off", curvatures_off(&[got], &want, 0.0).len(), 0));
+            Check::taken("B37", ok, "").tier
+        };
+        assert_eq!(tier_at(Some([1.0 + 5e-7, 0.5])), "1e-7");
+        assert_eq!(tier_at(Some([1.0, 0.5 + 5e-6])), "1e-6");
+        assert_eq!(tier_at(Some([1.0 + 5e-5, 0.5])), "1e-5");
+        assert_eq!(tier_at(Some([1.0 + 5e-3, 0.5])), "1e-3");
+        assert_eq!(tier_at(Some([1.1, 0.5])), "fail");
+        assert_eq!(tier_at(None), "fail");
+    }
+
+    #[test]
+    fn a_clause_near_a_limit_is_held_to_the_shape_it_meets_at_the_tightest_tier() {
+        let c = cases(1).into_iter().next().unwrap();
+        let check = |tier: &'static str| Check {
+            clause: "B14",
+            ok: tier == "1e-7",
+            detail: String::new(),
+            tier,
+            measures: Value::Null,
+            counts: Value::Null,
+        };
+        let held = |drawn: &'static str, limit: &'static str| {
+            let out = either_shape(&c, Some(&c), |_, at_limit| {
+                vec![check(if at_limit { limit } else { drawn })]
+            });
+            (out[0].tier, out[0].detail.starts_with("against the shape at the limit"))
+        };
+        assert_eq!(held("1e-3", "1e-6"), ("1e-6", true));
+        assert_eq!(held("1e-5", "1e-5"), ("1e-5", false));
+        assert_eq!(held("1e-7", "1e-7"), ("1e-7", false));
+        assert_eq!(held("fail", "1e-3"), ("1e-3", true));
+        assert_eq!(held("1e-6", "fail"), ("1e-6", false));
+        assert_eq!(held("fail", "fail"), ("fail", false));
     }
 
     #[test]
