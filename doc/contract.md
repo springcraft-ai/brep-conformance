@@ -49,10 +49,12 @@ belongs to. A case is one piece of geometry, so it is wrong if any check on it f
 run only count their cases.
 
 **A check** that compares an error with a bound is judged at four tolerances: 1e-7, 1e-6, 1e-5 and
-1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. Its tier is
-the tightest of the four tolerances at which it holds. Some checks do not depend on a tolerance,
-such as a result's validity, its Betti numbers, a point placed on the wrong side, or a refusal that
-was due. Such a check holds at every tier or at none.
+1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. A normal's
+bound is an angle of 10 rad per mm of the tolerance: 1e-6 rad at 1e-7 mm, 1e-5 at 1e-6, 1e-4 at 1e-5
+and 1e-2 at 1e-3. Its tier is the tightest of the four tolerances at which it holds. Some checks do
+not depend on a tolerance, such as a result's validity, its Betti numbers, a point placed on the
+wrong side, a normal where there is a crease or none where there is not, or a refusal that was due.
+Such a check holds at every tier or at none.
 
 **A case** takes the loosest of its checks' tiers. One check that holds only at 1e-3 mm makes the
 case 1e-3, however many of its other checks hold at 1e-7. A case fails if any of its checks holds at
