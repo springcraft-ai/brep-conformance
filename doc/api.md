@@ -678,11 +678,12 @@ within the ball's reach, either is a result.
 `edges` must name one edge or more, `radius` must be positive, and the ball must fit. The ball fits
 when its contact with each face stays on that face, except where the fillet runs on past a smooth
 edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
-described below. At a convex edge, the result is `s` less the
-material between the ball's sweep and the edge. At a concave edge, the result is `s` with the space
-between the ball's sweep and the edge filled. Where the two faces are planes, or surfaces of
-revolution meeting round a circle, the section across the edge is the circle of `radius` tangent to
-both faces' traces. `s` is left as it was.
+described below. Where the edge curves, no contact may lie farther from the edge, toward the edge's
+centre of curvature, than the edge's radius of curvature: past that the fillet would cross itself.
+At a convex edge, the result is `s` less the material between the ball's sweep and the edge. At a
+concave edge, the result is `s` with the space between the ball's sweep and the edge filled. Where
+the two faces are planes, or surfaces of revolution meeting round a circle, the section across the
+edge is the circle of `radius` tangent to both faces' traces. `s` is left as it was.
 
 A fillet swallows a face too narrow for its ball. Take a narrow face `N` between two faces `A` and
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
@@ -700,7 +701,7 @@ Where a fillet reaches a vertex, the edges that meet there set the corner:
 
 | At the vertex                                                        | The corner                                                                                                             |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| One named edge                                                       | The fillet runs on and is cut by the face at its end                                                                   |
+| One named edge                                                       | The fillet runs on and is cut by the face at its end, that face's surface continued                                    |
 | Two named edges of one convexity, the third edge sharp, of the other | The ball rolls round the sharp edge, touching it: the corner is part of a horn torus about that edge                   |
 | Two named edges of one convexity, the third edge sharp, of the same  | Each fillet runs to its edge's end, and the two are trimmed against each other; the sharp edge carries on between them |
 | Every edge named, all convex                                         | What the balls inside `s` leave                                                                                        |
@@ -726,14 +727,15 @@ from convex to concave, the fillet narrows to nothing where the faces meet flush
 the other kind. Where the convexity changes at a vertex instead, the chain stops there, and each
 fillet ends as at a vertex with one named edge. That rule decides only where a fillet ends: at the
 vertex where its chain ends, the table above sets the corner, and the ball rides no edge that meets
-there. Along its run, wherever a face the ball touches ends within the ball's reach, the ball rides the edge
-where it ends, as at a rim, if it can touch that edge, and otherwise runs straight on. Where a chain
-turns more tightly than the ball can follow, the fillet is the envelope of the balls whose centres
-follow the path of centres with its self-crossing cut away. Where that path turns sharply, the
-corner is open within limits: within a ball centred on the turn, of radius `radius·(1 + 1/sin(α/2))`
-where α is the angle between the path's two branches there, the result lies, point for point,
-between `s` and what `s` becomes when the ball pivots there, leaving part of a sphere. Outside that
-ball the fillet is as specified. The corner joins the fillets and faces it meets with no crease.
+there, anywhere along its run. Elsewhere along its run, wherever a face the ball touches ends within
+the ball's reach, the ball rides the edge where it ends, as at a rim, if it can touch that edge, and
+otherwise runs straight on. Where a chain turns more tightly than the ball can follow, the fillet is
+the envelope of the balls whose centres follow the path of centres with its self-crossing cut away.
+Where that path turns sharply, the corner is open within limits: within a ball centred on the turn,
+of radius `radius·(1 + 1/sin(α/2))` where α is the angle between the path's two branches there, the
+result lies, point for point, between `s` and what `s` becomes when the ball pivots there, leaving
+part of a sphere. Outside that ball the fillet is as specified. The corner joins the fillets and
+faces it meets with no crease.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets, where
 it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away from those creases, where
@@ -1330,9 +1332,11 @@ box's 6000 to within the shifts.
 `read_step(text: string) -> Solid`
 
 Reads the solids that a STEP file holds, together as one solid set. A file with an instance that
-names a part it does not hold may be refused, or read as the parts it holds. `text` is the contents
-of a STEP file, in AP203, AP214 or AP242. A file written by `write_step` reads back as the same
-solid, which means the same set of points within the tolerance.
+names a part it does not hold may be refused, or read as the parts it holds. A file whose shells
+bound no solid, such as one whose void shell lies outside its outer shell, must be refused, or read
+as a solid that `check` finds invalid. `text` is the contents of a STEP file, in AP203, AP214 or
+AP242. A file written by `write_step` reads back as the same solid, which means the same set of
+points within the tolerance.
 
 **Example.** The text is the file `write_step` returned for the box.
 
