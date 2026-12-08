@@ -15,6 +15,7 @@ mod bodies;
 mod bowed;
 mod chains;
 mod conics;
+mod crossed;
 mod curved;
 mod cuts;
 mod drawing;
@@ -3303,6 +3304,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 12,
         draw: bowed::rides_a_hole_rim_in_a_bowed_wall,
+    }, // A round dying out where two crossed cylinders touch at its edge's end.
+    Family {
+        name: "fillet-dies-out-where-its-faces-touch",
+        version: 1,
+        count: 12,
+        draw: crossed::round_dying_where_its_faces_touch,
     },
 ];
 
@@ -9382,13 +9389,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "cdb96ac33627a951" {
+        if got != "18ce09e19c7d80f6" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "cdb96ac33627a951");
+        assert_eq!(got, "18ce09e19c7d80f6");
     }
 
     #[test]
