@@ -36,6 +36,7 @@ mod rims;
 mod robust;
 mod rolling;
 mod slant;
+mod splines;
 mod tight;
 
 pub use paths::{DIRS, test_path};
@@ -2624,6 +2625,60 @@ pub const FAMILIES: &[Family] = &[
         version: 2,
         count: 24,
         draw: matrix::surface_pair_matrix,
+    },
+    Family {
+        name: "fillet-turned-spline-rim",
+        version: 1,
+        count: 12,
+        draw: splines::turned_spline_rim,
+    },
+    Family {
+        name: "fillet-spline-against-spline",
+        version: 1,
+        count: 12,
+        draw: splines::spline_against_spline,
+    },
+    Family {
+        name: "fillet-spline-walls-at-a-sharp-corner",
+        version: 2,
+        count: 12,
+        draw: splines::spline_walls_at_a_sharp_corner,
+    },
+    Family {
+        name: "fillet-spline-walls-chamfer-two",
+        version: 2,
+        count: 8,
+        draw: splines::spline_walls_chamfer_two,
+    },
+    Family {
+        name: "fillet-across-a-repeated-knot",
+        version: 2,
+        count: 6,
+        draw: splines::across_a_repeated_knot,
+    },
+    Family {
+        name: "fillet-ends-on-a-curved-spline-face",
+        version: 1,
+        count: 12,
+        draw: splines::ends_on_a_curved_spline_face,
+    },
+    Family {
+        name: "fillet-curved-slab-top-with-boss-and-hole",
+        version: 2,
+        count: 12,
+        draw: splines::curved_slab_top_with_boss_and_hole,
+    },
+    Family {
+        name: "fillet-loft-caps",
+        version: 2,
+        count: 12,
+        draw: splines::loft_caps,
+    },
+    Family {
+        name: "fillet-sweep-path-caps",
+        version: 2,
+        count: 12,
+        draw: splines::sweep_path_caps,
     },
     Family {
         name: "chain-after-union-l",
@@ -9108,13 +9163,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "fdd783cf1889b928" {
+        if got != "7609442ec144b3ba" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "fdd783cf1889b928");
+        assert_eq!(got, "7609442ec144b3ba");
     }
 
     #[test]

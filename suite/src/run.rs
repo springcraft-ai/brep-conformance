@@ -2951,8 +2951,8 @@ fn apply_step<K: Kernel>(
 
 /// A chain or a part: `c.a` built, then each step applied in turn to what the last gave. The
 /// result must be valid (B1), meet the closed form's volume and area (B14), and hold the sample
-/// points as the expected shape `c.b` does (B15). Each step's time and outcome is recorded, so a
-/// failure says which step broke.
+/// points as the expected shape `c.b` does (B15), and have the exact normals at the case's points
+/// (B31). Each step's time and outcome is recorded, so a failure says which step broke.
 fn run_chain<K: Kernel<Solid: Clone + 'static>>(
     k: &mut K,
     c: &Case,
@@ -3082,6 +3082,32 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
             }
             Some(Err(why)) => checks.push(record("B15", false, why)),
             None => {}
+        }
+    }
+    // B31: at the case's points of the result the normal is the exact one, or none at a crease,
+    // so points either side of a seam a fillet should cross smoothly must agree. The points are
+    // on the chain's result; their `op` is not read. A kernel without the query, or one that has
+    // not built it for these points, leaves the check out.
+    if let Some(n) = &c.exact.normals
+        && !unsupported.iter().any(|u| u == "normal")
+    {
+        let pts: Vec<Vec3> = n.points.iter().map(|x| x.0).collect();
+        match attempt(|| k.normal(&s, &pts)) {
+            Ok(got) => {
+                let off = normals_off(&got, &n.points);
+                checks.push(record(
+                    "B31",
+                    tally("places off", off.len(), 0),
+                    format!(
+                        "{} of {} places off: {}",
+                        off.len(),
+                        pts.len(),
+                        off.iter().take(3).cloned().collect::<Vec<_>>().join("; ")
+                    ),
+                ));
+            }
+            Err(e) if e.outcome() == Outcome::Unsupported => {}
+            Err(e) => checks.push(record("B31", false, e.message().to_string())),
         }
     }
     let mut v = finish(c, Outcome::Pass, ops, checks);
@@ -6124,6 +6150,39 @@ mod tests {
         assert!(betti_either(open, closed, Some(open)).0);
         assert!(!betti_either([1, 2, 0], closed, Some(open)).0);
         assert!(!betti_either(open, closed, None).0);
+    }
+
+    #[test]
+    fn a_chain_checks_the_normals_at_its_points() {
+        // A chain the stand-in kernel can run, which answers every normal as a crease: points
+        // with no normal pass, and a point with one is off.
+        let all = cases(1);
+        let c = all
+            .iter()
+            .find(|c| {
+                c.exact.chain.as_ref().is_some_and(|steps| {
+                    steps
+                        .iter()
+                        .all(|st| matches!(st, crate::generate::Step::Join(_)))
+                })
+            })
+            .unwrap();
+        let b31 = |points: Vec<(Vec3, Option<Vec3>)>| {
+            let mut c = c.clone();
+            c.exact.normals = Some(Normals { op: None, points });
+            let v = run_chain(&mut RefusesBlends, &c, c.exact.chain.as_ref().unwrap());
+            let checks = v["checks"].as_array().unwrap().clone();
+            checks
+                .into_iter()
+                .filter(|ch| ch["clause"] == "B31")
+                .map(|ch| ch["ok"].as_bool().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(b31(vec![([0.0; 3], None), ([1.0; 3], None)]), [true]);
+        assert_eq!(
+            b31(vec![([0.0; 3], None), ([1.0; 3], Some([0.0, 0.0, 1.0]))]),
+            [false]
+        );
     }
 
     #[test]
