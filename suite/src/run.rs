@@ -775,6 +775,13 @@ fn tiers(ok: impl Fn() -> bool) -> bool {
         EPS.with(|e| e.set(*eps));
         at[i] = ok();
     }
+    judged(at)
+}
+
+/// A check's verdict at each of [`TIERS`], judged where [`tiers`] cannot be because it asks the
+/// kernel again at each, and its verdict at the suite's tolerance as the value. The check
+/// recorded next takes its tier from this, as from [`tiers`].
+fn judged(at: [bool; 4]) -> bool {
     JUDGED.with(|j| {
         let before = j.get().unwrap_or([true; 4]);
         j.set(Some(std::array::from_fn(|i| before[i] && at[i])));
@@ -830,20 +837,24 @@ fn volume_bound(area: f64, volume: f64) -> Bound {
     Bound::linear(10.0 * area, 1e-9 * volume.abs())
 }
 
-fn area_bound(area: f64) -> f64 {
+/// The part of an area's bound that does not grow with the tolerance: a relative 1e-6 for the
+/// kernel's measuring, and 1e-9 mm² so that a zero area has a bound.
+fn area_floor(area: f64) -> f64 {
     1e-6 * area.abs() + 1e-9
 }
 
-/// [`area_bound`] of a solid of `volume` whose geometry may lie the tolerance off: moved out by
-/// `ε` a convex body gains at most `(2/3)·A²/V·ε` of area (Minkowski's `A² ≥ 3V∫H dA`), which on
-/// a part microns across is far above the relative bound.
-fn area_bound_of(area: f64, volume: f64) -> Bound {
+/// The bound a measured area must meet against an exact `area` of a solid of `volume`, the
+/// contract's `10·ε·A²/V + 1e-6·A`: moved out by `ε` a convex body gains at most `(2/3)·A²/V·ε`
+/// of area (Minkowski's `A² ≥ 3V∫H dA`), which on a part microns across is far above the
+/// relative bound. It grows with the tier as the volume bound does. A `volume` that is not
+/// positive leaves [`area_floor`] alone.
+fn area_bound(area: f64, volume: f64) -> Bound {
     let slope = if volume > 0.0 {
         10.0 * area * area / volume
     } else {
         0.0
     };
-    Bound::linear(slope, area_bound(area))
+    Bound::linear(slope, area_floor(area))
 }
 
 fn b0_primitive(
@@ -856,7 +867,9 @@ fn b0_primitive(
     let (dv, da) = (got.volume - want.volume(), got.area - want.area());
     check(
         "B0",
-        tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(want.area()))),
+        tiers(|| {
+            within(VOLUME, dv, vb) && within(AREA, da, area_bound(want.area(), want.volume()))
+        }),
         name.to_string(),
     );
 }
@@ -1295,14 +1308,23 @@ const BOUNDARY_POINTS: usize = 64;
 
 /// Points of the exact boundary of the solid `holds` describes: for each pair of consecutive
 /// sample points it places on either side, the segment between them halved 60 times, to well
-/// under a picometre, and its end inside kept. Up to [`BOUNDARY_POINTS`] of them.
-fn boundary_points(pts: &[Vec3], truth: &[bool], holds: impl Fn(Vec3) -> bool) -> Vec<Vec3> {
+/// under a picometre, and its end inside kept. Up to [`BOUNDARY_POINTS`] of them, each with the
+/// segment's direction from its inside end to its outside one, a unit vector across the boundary
+/// there for B41's probes.
+fn boundary_points(
+    pts: &[Vec3],
+    truth: &[bool],
+    holds: impl Fn(Vec3) -> bool,
+) -> Vec<(Vec3, Option<Vec3>)> {
     pts.windows(2)
         .zip(truth.windows(2))
         .filter(|(_, t)| t[0] != t[1])
         .take(BOUNDARY_POINTS)
         .map(|(p, t)| {
             let (mut inside, mut outside) = if t[0] { (p[0], p[1]) } else { (p[1], p[0]) };
+            let d = [0, 1, 2].map(|i| outside[i] - inside[i]);
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let across = (len > 0.0).then(|| d.map(|x| x / len));
             for _ in 0..60 {
                 let mid = [0, 1, 2].map(|i| 0.5 * (inside[i] + outside[i]));
                 if holds(mid) {
@@ -1311,9 +1333,66 @@ fn boundary_points(pts: &[Vec3], truth: &[bool], holds: impl Fn(Vec3) -> bool) -
                     outside = mid;
                 }
             }
-            inside
+            (inside, across)
         })
         .collect()
+}
+
+/// For each point `p` of the exact boundary, with a unit direction `u` across the boundary there,
+/// the index in [`TIERS`] of the tightest tolerance at which the kernel holds it, `None` where it
+/// holds at none. `sides` are the kernel's answers for the points. A point it places on the
+/// boundary holds at every tier. One it places otherwise holds at tier `t` when it places `p − t·u`
+/// and `p + t·u` as the exact solid, `holds`, holds them, or on the boundary: the points that far
+/// to either side of it, across the boundary. One classification per tier asks about every point
+/// not yet held, tightest first. A point with no direction holds only where it is placed on the
+/// boundary.
+fn boundary_tiers<K: Kernel>(
+    k: &mut K,
+    s: &K::Solid,
+    on: &[(Vec3, Option<Vec3>)],
+    sides: &[crate::model::Side],
+    holds: impl Fn(Vec3) -> bool,
+) -> Result<Vec<Option<usize>>, Ran> {
+    use crate::model::Side;
+    let mut tier: Vec<Option<usize>> = sides
+        .iter()
+        .map(|side| (*side == Side::On).then_some(0))
+        .collect();
+    for (i, t) in TIERS.iter().enumerate() {
+        let open: Vec<(usize, Vec3, Vec3)> = on
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| tier[*j].is_none())
+            .filter_map(|(j, (p, u))| u.map(|u| (j, *p, u)))
+            .collect();
+        if open.is_empty() {
+            break;
+        }
+        let probes: Vec<Vec3> = open
+            .iter()
+            .flat_map(|(_, p, u)| [-1.0, 1.0].map(|sign| [0, 1, 2].map(|k| p[k] + sign * t * u[k])))
+            .collect();
+        let got = attempt(|| k.classify(s, &probes))?;
+        if got.len() != probes.len() {
+            return Err(Ran::Refused(Refusal::new(
+                Kind::Failed,
+                format!("{} answers for {} points", got.len(), probes.len()),
+            )));
+        }
+        for (n, (j, _, _)) in open.iter().enumerate() {
+            let right = |m: usize| got[m] == Side::On || (got[m] == Side::In) == holds(probes[m]);
+            if right(2 * n) && right(2 * n + 1) {
+                tier[*j] = Some(i);
+            }
+        }
+    }
+    Ok(tier)
+}
+
+/// Whether every point holds at each of [`TIERS`], from each point's tightest tier: a check of
+/// points takes the loosest of its points' tiers, and fails where one holds at none.
+fn every_point_at(tiers: &[Option<usize>]) -> [bool; 4] {
+    std::array::from_fn(|i| tiers.iter().all(|t| t.is_some_and(|t| t <= i)))
 }
 
 /// How many faces, edges and vertices a STEP file holds: its `ADVANCED_FACE`, `EDGE_CURVE` and
@@ -1480,7 +1559,7 @@ fn against_shape<K: Kernel<Solid: Clone + 'static>>(
         tiers(|| {
             within(VOLUME, dv, vb)
                 && w.area
-                    .is_none_or(|a| within(AREA, g.area - a, area_bound(a)))
+                    .is_none_or(|a| within(AREA, g.area - a, area_bound(a, w.volume)))
         }),
         String::new(),
     );
@@ -1518,37 +1597,65 @@ fn against_shape<K: Kernel<Solid: Clone + 'static>>(
         Some(Err(why)) => check("B15", false, why),
         None => {}
     }
-    // B41 over the result: points of its exact boundary are "on" it. They are found by halving
-    // the segment between sample points the exact solid places on either side, where its
-    // membership is exact: primitives of lines and arcs, no swept truth.
+    // B41 over the result: points of its exact boundary are "on" it, or at a tier `t` the points
+    // `t` to either side of each, across the boundary, are in and out as the exact solid holds
+    // them. They are found by halving the segment between sample points the exact solid places
+    // on either side, where its membership is exact: primitives of lines and arcs, no swept
+    // truth. The segment's direction is the one across the boundary.
     if c.exact.truth.is_none() && exactly_held(&c.b) {
         let on = boundary_points(&pts, &truth, holds);
         if let (Some(s), false) = (&blended, on.is_empty()) {
-            match attempt(|| k.classify(s, &on)) {
-                Ok(sides) => {
-                    let off: Vec<&Vec3> = on
-                        .iter()
-                        .zip(&sides)
-                        .filter(|(_, side)| **side != crate::model::Side::On)
-                        .map(|(p, _)| p)
-                        .collect();
-                    check(
-                        "B41",
-                        tally("boundary points not on it", off.len(), 0) && sides.len() == on.len(),
-                        format!(
-                            "{} of {} points of the boundary not on it{}",
-                            off.len(),
-                            on.len(),
-                            off.first().map_or(String::new(), |p| format!(": {p:?}"))
-                        ),
-                    );
+            let asked: Vec<Vec3> = on.iter().map(|x| x.0).collect();
+            match attempt(|| k.classify(s, &asked)) {
+                Ok(sides) if sides.len() == on.len() => {
+                    match boundary_tiers(k, s, &on, &sides, holds) {
+                        Ok(at) => {
+                            let (ok, detail) = boundary_judged(&on, &sides, &at);
+                            check("B41", ok, detail);
+                        }
+                        Err(e) => check("B41", false, unplaced(&e.message())),
+                    }
                 }
+                Ok(sides) => check(
+                    "B41",
+                    false,
+                    format!("{} answers for {} points", sides.len(), on.len()),
+                ),
                 Err(e) if e.outcome() == Outcome::Unsupported => {}
                 Err(e) => check("B41", false, unplaced(&e.message())),
             }
         }
     }
     checks
+}
+
+/// B41's verdict over points of the boundary, from the kernel's `sides` for them and each one's
+/// tier from [`boundary_tiers`], set for the check recorded next to take its tier from, and the
+/// check's sentence.
+fn boundary_judged(
+    on: &[(Vec3, Option<Vec3>)],
+    sides: &[crate::model::Side],
+    at: &[Option<usize>],
+) -> (bool, String) {
+    let off = sides
+        .iter()
+        .filter(|s| **s != crate::model::Side::On)
+        .count();
+    let lost: Vec<&Vec3> = on
+        .iter()
+        .zip(at)
+        .filter(|(_, t)| t.is_none())
+        .map(|(p, _)| &p.0)
+        .collect();
+    tally("boundary points held at no tier", lost.len(), 0);
+    let ok = judged(every_point_at(at));
+    let detail = format!(
+        "{off} of {} points of the boundary not on it, {} of them held at no tier{}",
+        on.len(),
+        lost.len(),
+        lost.first().map_or(String::new(), |p| format!(": {p:?}"))
+    );
+    (ok, detail)
 }
 
 /// B31 at `joints`, the places where the expected shape's blend meets a face: smooth where a
@@ -1770,7 +1877,9 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     if let (Some(g), Some(r)) = (&res, &through) {
         let (dv, da) = (r.volume - g.volume, r.area - g.area);
         let ok = tiers(|| {
-            valid(&r.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(g.area))
+            valid(&r.issues)
+                && within(VOLUME, dv, vb)
+                && within(AREA, da, area_bound(g.area, g.volume))
         });
         take(&mut checks, "B17", ok, "through STEP: ".to_string());
     }
@@ -1838,7 +1947,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                             &mut checks,
                             "B43",
                             tiers(|| {
-                                within(VOLUME, dv, vb) && within(AREA, da, area_bound(g.area))
+                                within(VOLUME, dv, vb)
+                                    && within(AREA, da, area_bound(g.area, g.volume))
                             }),
                             format!("turned {what}"),
                         );
@@ -1946,7 +2056,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                             tiers(|| {
                                 valid(&m.issues)
                                     && within(VOLUME, dv, vb)
-                                    && within(AREA, da, area_bound(g.area))
+                                    && within(AREA, da, area_bound(g.area, g.volume))
                             }),
                             format!("{what}: ; {}", m.issues.join("; ")),
                         );
@@ -2030,7 +2140,9 @@ fn run_step<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case) -> Value {
     let mut checks = vec![record(
         "B22",
         tiers(|| {
-            valid(&g.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(p.area()))
+            valid(&g.issues)
+                && within(VOLUME, dv, vb)
+                && within(AREA, da, area_bound(p.area(), p.volume()))
         }),
         format!("read: ; {}", g.issues.join("; ")),
     )];
@@ -2161,7 +2273,9 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
     let mut checks = vec![record(
         clause,
         tiers(|| {
-            valid(&g.issues) && within(VOLUME, dv, vb) && within(AREA, da, area_bound(fx.area))
+            valid(&g.issues)
+                && within(VOLUME, dv, vb)
+                && within(AREA, da, area_bound(fx.area, fx.volume))
         }),
         format!("read: ; {}", g.issues.join("; ")),
     )];
@@ -2221,7 +2335,9 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
         let (dv, da) = (h.volume - want_volume, h.area - want_area);
         checks.push(record(
             "B14",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(want_area))),
+            tiers(|| {
+                within(VOLUME, dv, vb) && within(AREA, da, area_bound(want_area, want_volume))
+            }),
             String::new(),
         ));
         let bx = oracle::bounds(&c.a).zip(want_bounds(c)).map(|(x, y)| {
@@ -2298,7 +2414,11 @@ fn run_transform<K: Kernel<Solid: Clone + 'static>>(
         tiers(|| {
             valid(&got.issues)
                 && within(VOLUME, dv, vb)
-                && within(AREA, da, area_bound(factor * factor * p.area()))
+                && within(
+                    AREA,
+                    da,
+                    area_bound(factor * factor * p.area(), f3 * p.volume()),
+                )
         }),
         format!("×{factor}: ; {}", got.issues.join("; ")),
     )];
@@ -2434,12 +2554,13 @@ fn run_affine<K: Kernel<Solid: Clone + 'static>>(
     let vb = volume_bound(s1 * s2 * area, det * volume);
     let dv = g.volume - det * volume;
     let (lo, hi) = (s2 * s3 * area, s1 * s2 * area);
-    let slack = area_bound(hi);
+    // The area lies between the least and the most a face's area is stretched by; what it lies
+    // outside that range is its error, bounded as the largest area's would be.
+    let da = (lo - g.area).max(g.area - hi).max(0.0);
+    let ab = area_bound(hi, (det * volume).abs());
     let mut checks = vec![record(
         clause,
-        tiers(|| valid(&g.issues) && within(VOLUME, dv, vb))
-            && g.area >= lo - slack
-            && g.area <= hi + slack,
+        tiers(|| valid(&g.issues) && within(VOLUME, dv, vb) && within(AREA, da, ab)),
         format!(
             "σ {s1:.3}, {s2:.3}, {s3:.3}: volume off by {dv:.3e}, area {:.6} \
                            against {lo:.6} to {hi:.6}; {}",
@@ -2660,8 +2781,11 @@ fn run_closest<K: Kernel>(k: &mut K, c: &Case) -> Value {
 }
 
 /// B41: a point of the boundary is on it, and a point clear of the boundary is in or out as the
-/// solid holds it.
+/// solid holds it. A point of the boundary the kernel places otherwise holds at a tier `t` when
+/// the points `t` to either side of it, across the boundary, are placed as the solid holds them;
+/// a point clear of it placed otherwise holds at none.
 fn run_sides<K: Kernel>(k: &mut K, c: &Case) -> Value {
+    use crate::model::Side;
     let s = match made(k, c, "classify") {
         Ok(s) => s,
         Err(v) => return v,
@@ -2679,13 +2803,38 @@ fn run_sides<K: Kernel>(k: &mut K, c: &Case) -> Value {
         .filter(|((_, want), got)| want != *got)
         .map(|((q, want), got)| format!("{q:?} is {}, not {}", want.word(), got.word()))
         .collect();
-    let ok = tiers(|| wrong.is_empty() && got.len() == asked.len());
     let detail = format!(
         "{} of {} points placed otherwise; {}",
         wrong.len(),
         asked.len(),
         wrong.iter().take(3).cloned().collect::<Vec<_>>().join("; ")
     );
+    // Each point's tightest tier: a point clear of the boundary at every tier where placed as the
+    // solid holds it and at none where not, and a point of the boundary as its probes find.
+    let mut at: Vec<Option<usize>> = Vec::new();
+    let mut on: Vec<(Vec3, Option<Vec3>)> = Vec::new();
+    let mut on_sides: Vec<Side> = Vec::new();
+    for (i, ((q, want), g)) in c.exact.sides.iter().zip(&got).enumerate() {
+        if *want == Side::On {
+            on.push((*q, c.exact.across.get(i).copied().flatten()));
+            on_sides.push(*g);
+        } else {
+            at.push((want == g).then_some(0));
+        }
+    }
+    let held = if got.len() != asked.len() {
+        Err(format!("{} answers for {} points", got.len(), asked.len()))
+    } else {
+        boundary_tiers(k, &s, &on, &on_sides, |q| oracle::contains(&c.a, q))
+            .map_err(|e| unplaced(&e.message()))
+    };
+    let (ok, detail) = match held {
+        Ok(t) => {
+            at.extend(t);
+            (judged(every_point_at(&at)), detail)
+        }
+        Err(why) => (false, format!("{detail}; {why}")),
+    };
     finish(
         c,
         if ok { Outcome::Pass } else { Outcome::Fail },
@@ -3072,7 +3221,7 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         let mut detail = format!("volume {:.9} against {v:.9}: off by {dv:.3e}", g.volume);
         if let Some(a) = c.exact.result_area {
             let da = g.area - a;
-            ok &= tiers(|| within(AREA, da, area_bound(a)));
+            ok &= tiers(|| within(AREA, da, area_bound(a, v)));
             detail += &format!("; area {:.9} against {a:.9}: off by {da:.3e}", g.area);
         }
         checks.push(record("B14", ok, detail));
@@ -3376,7 +3525,7 @@ fn run_sew<K: Kernel<Solid: Clone + 'static>>(
         _ => 0.0,
     };
     let vb = volume_bound(area, volume) + SEW_GAP * area;
-    let ab = area_bound(area) + 4.0 * SEW_GAP * edges;
+    let ab = area_bound(area, volume) + 4.0 * SEW_GAP * edges;
     let (dv, da) = (g.volume - volume, g.area - area);
     let mut checks = vec![record(
         "B36",
@@ -3682,7 +3831,7 @@ fn run_many<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: &Many) ->
         let (dv, da) = (g.volume - m.volume, g.area - m.area);
         checks.push(record(
             "B28",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area))),
+            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area, m.volume))),
             String::new(),
         ));
         if let Some(e) = &each {
@@ -3730,7 +3879,7 @@ fn run_mirror<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, m: &Mirror
         record("B1", valid(&g.issues), g.issues.join("; ")),
         record(
             "B29",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area))),
+            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(m.area, m.volume))),
             String::new(),
         ),
     ];
@@ -3895,7 +4044,11 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
             let o = [0, 1, 2].map(|j| l.frame.origin[j] + l.frame.z[j] * h);
             let want = p.area();
             let got = attempt(|| k.section_area(&s, o, l.frame.z));
-            let ok = tiers(|| matches!(got, Ok(a) if meets(AREA, a, want, area_bound(want))));
+            // A section is a plane region, with no volume: a region whose edges lie within `ε`
+            // of a convex region's gains at most `ε` times its perimeter, the plane form of the
+            // bound a solid's area meets, with the same factor of 10 for measuring.
+            let ab = Bound::linear(10.0 * p.perimeter(), area_floor(want));
+            let ok = tiers(|| matches!(got, Ok(a) if meets(AREA, a, want, ab)));
             checks.push(record(
                 "Q7",
                 ok,
@@ -3917,7 +4070,7 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
         let (dv, da) = (m.volume - p.volume(), m.area - p.area());
         checks.push(record(
             "B0",
-            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(p.area()))),
+            tiers(|| within(VOLUME, dv, vb) && within(AREA, da, area_bound(p.area(), p.volume()))),
             "the loft against the prism of its sections",
         ));
         if let Some(bx) = oracle::bounds(&c.b) {
@@ -4340,7 +4493,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         }
         if let (Some(i), Some(want)) = (&i, c.exact.intersection_area) {
             let v = c.exact.intersection_volume.unwrap_or(i.volume);
-            let ok = tiers(|| meets(AREA, i.area, want, area_bound_of(want, v)));
+            let ok = tiers(|| meets(AREA, i.area, want, area_bound(want, v)));
             check(
                 "B2",
                 ok,
@@ -4645,7 +4798,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             let mut ok = tiers(|| {
                 r.issues.is_empty()
                     && within(VOLUME, dv, vb)
-                    && within(AREA, da, area_bound_of(u.area, u.volume))
+                    && within(AREA, da, area_bound(u.area, u.volume))
             });
             let mut how = String::new();
             if let (Ok(mu), Ok(mr)) = (&u.mass, &r.mass) {
@@ -4666,7 +4819,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             let ok = tiers(|| {
                 r.issues.is_empty()
                     && within(VOLUME, dv, vb)
-                    && within(AREA, da, area_bound_of(d.area, d.volume))
+                    && within(AREA, da, area_bound(d.area, d.volume))
             });
             check("B17", ok, format!("{through}: {}", r.issues.join("; ")));
         }
@@ -6234,6 +6387,34 @@ mod tests {
     }
 
     #[test]
+    fn an_area_is_judged_at_each_tier() {
+        // A 1 mm cube: A²/V = 36, so the area's bound is 360·ε + 6e-6. An area 2e-5 off holds at
+        // 1e-7 mm, 1e-4 off at 1e-6, 1e-3 off at 1e-5, 0.1 off at 1e-3 and 1 off at none. The
+        // volume is exact, so the area alone decides.
+        let cube = Primitive::Box {
+            frame: crate::model::Frame::at([0.0; 3]),
+            size: [1.0; 3],
+        };
+        let tier_at = |off: f64| {
+            let got = Measure::new(1.0, 6.0 + off, vec![]);
+            let mut taken = Vec::new();
+            let mut check = |clause: &'static str, ok: bool, note: String| {
+                taken.push(Check::taken(clause, ok, &note));
+            };
+            b0_primitive(&mut check, "cube", &got, &cube, volume_bound(6.0, 1.0));
+            taken[0].tier
+        };
+        assert_eq!(tier_at(2e-5), "1e-7");
+        assert_eq!(tier_at(-1e-4), "1e-6");
+        assert_eq!(tier_at(1e-3), "1e-5");
+        assert_eq!(tier_at(0.1), "1e-3");
+        assert_eq!(tier_at(1.0), "fail");
+        // Without a volume the bound is the floor alone, at every tier.
+        assert_eq!(area_bound(6.0, 0.0).slope, 0.0);
+        assert!((area_bound(6.0, 1.0).slope - 360.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn a_normal_is_judged_at_each_tier() {
         // 1e-6 rad per 1e-7 mm of tier: a normal turned by 3e-6 rad holds at 1e-6 mm, one turned
         // by 5e-7 at 1e-7 mm, and a null where a normal is due holds at none.
@@ -6528,15 +6709,137 @@ mod tests {
         let truth: Vec<bool> = pts.iter().map(|&p| holds(p)).collect();
         let on = boundary_points(&pts, &truth, holds);
         assert_eq!(on.len(), BOUNDARY_POINTS);
-        for p in on {
+        for (p, u) in on {
             let r = ((p[0] - 0.5).powi(2) + (p[1] + 1.0).powi(2) + (p[2] - 2.0).powi(2)).sqrt();
             assert!(
                 (r - 1.7).abs() < 1e-12,
                 "{p:?} lies {} from the sphere",
                 r - 1.7
             );
+            // The direction runs from inside to outside, across the boundary.
+            let u = u.unwrap();
+            let at = |t: f64| [0, 1, 2].map(|k| p[k] + t * u[k]);
+            assert!(holds(at(-1e-6)) && !holds(at(1e-6)), "{p:?} along {u:?}");
         }
         assert!(exactly_held(&ball));
+    }
+
+    /// A kernel whose solids are the suite's primitives grown by `by`: it places a point within
+    /// `by` of the solid inside it, and never on the boundary.
+    struct Grown {
+        by: f64,
+    }
+
+    impl Kernel for Grown {
+        type Solid = Primitive;
+        fn supports(&self) -> Vec<String> {
+            vec!["make".into(), "classify".into()]
+        }
+        fn name(&self) -> String {
+            "grown".into()
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn tolerance(&self) -> f64 {
+            TOLERANCE
+        }
+        fn make(&mut self, p: &Primitive) -> Result<Primitive, Refusal> {
+            Ok(p.clone())
+        }
+        fn union(&mut self, _a: &Primitive, _b: &Primitive) -> Result<Primitive, Refusal> {
+            Err(Refusal::unsupported("no booleans"))
+        }
+        fn intersection(&mut self, _a: &Primitive, _b: &Primitive) -> Result<Primitive, Refusal> {
+            Err(Refusal::unsupported("no booleans"))
+        }
+        fn difference(&mut self, _a: &Primitive, _b: &Primitive) -> Result<Primitive, Refusal> {
+            Err(Refusal::unsupported("no booleans"))
+        }
+        fn volume(&mut self, s: &Primitive) -> Result<f64, Refusal> {
+            Ok(s.volume())
+        }
+        fn area(&mut self, s: &Primitive) -> Result<f64, Refusal> {
+            Ok(s.area())
+        }
+        fn check(&mut self, _s: &Primitive) -> Result<Vec<String>, Refusal> {
+            Ok(Vec::new())
+        }
+        fn classify(
+            &mut self,
+            s: &Primitive,
+            points: &[Vec3],
+        ) -> Result<Vec<crate::model::Side>, Refusal> {
+            use crate::model::Side;
+            Ok(points
+                .iter()
+                .map(|&p| match oracle::solid_distance(s, p) {
+                    Some(d) if d <= self.by => Side::In,
+                    _ => Side::Out,
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn a_point_of_the_boundary_holds_at_the_tightest_tier_whose_probes_straddle_it() {
+        // A ball grown by 3e-6: a point of the exact sphere is placed inside, as is the point 1e-6
+        // out from it, but the point 1e-5 out is placed outside: it holds at 1e-5 mm.
+        let ball = Primitive::Sphere {
+            frame: crate::model::Frame::at([0.5, -1.0, 2.0]),
+            radius: 1.7,
+        };
+        let on: Vec<(Vec3, Option<Vec3>)> = [[1.0, 0.0, 0.0], [0.0, 0.6, 0.8]]
+            .iter()
+            .map(|u| {
+                (
+                    [0, 1, 2].map(|k| [0.5, -1.0, 2.0][k] + 1.7 * u[k]),
+                    Some(*u),
+                )
+            })
+            .collect();
+        let holds = |q: Vec3| oracle::solid_distance(&ball, q) == Some(0.0);
+        let tier_at = |by: f64, on: &[(Vec3, Option<Vec3>)]| {
+            let mut k = Grown { by };
+            let pts: Vec<Vec3> = on.iter().map(|x| x.0).collect();
+            let sides = k.classify(&ball, &pts).unwrap();
+            let at = boundary_tiers(&mut k, &ball, on, &sides, holds).unwrap();
+            let (ok, _) = boundary_judged(on, &sides, &at);
+            (at, Check::taken("B41", ok, "").tier)
+        };
+        assert_eq!(tier_at(3e-6, &on), (vec![Some(2), Some(2)], "1e-5"));
+        assert_eq!(tier_at(5e-8, &on), (vec![Some(0), Some(0)], "1e-7"));
+        assert_eq!(tier_at(5e-7, &on), (vec![Some(1), Some(1)], "1e-6"));
+        assert_eq!(tier_at(1e-4, &on), (vec![Some(3), Some(3)], "1e-3"));
+        assert_eq!(tier_at(0.1, &on), (vec![None, None], "fail"));
+        // A point with no direction across holds only where it is placed on the boundary.
+        let blind = vec![(on[0].0, None), on[1]];
+        assert_eq!(tier_at(3e-6, &blind), (vec![None, Some(2)], "fail"));
+        // The check takes its loosest point's tier.
+        assert_eq!(
+            every_point_at(&[Some(0), Some(2)]),
+            [false, false, true, true]
+        );
+    }
+
+    #[test]
+    fn a_classify_case_takes_the_tier_its_boundary_points_hold_at() {
+        // Every boundary-points case, against a kernel whose solid is grown: by 5e-8 every point
+        // holds at 1e-7 mm, by 3e-6 at 1e-5, and by 0.02 the points 0.01 outside are placed in.
+        let all = cases(1);
+        let drawn: Vec<&Case> = all
+            .iter()
+            .filter(|c| c.family == "boundary-points")
+            .collect();
+        assert!(!drawn.is_empty());
+        for c in drawn {
+            assert_eq!(c.exact.across.len(), c.exact.sides.len(), "{}", c.id);
+            for (by, want) in [(5e-8, "1e-7"), (3e-6, "1e-5"), (0.02, "fail")] {
+                let v = run_sides(&mut Grown { by }, c);
+                let b41 = &v["checks"][0];
+                assert_eq!(b41["tier"], want, "{} grown by {by}: {v}", c.id);
+            }
+        }
     }
 
     /// A kernel whose every solid has the one volume and area given, which reads any file, or
@@ -6592,6 +6895,27 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_file_whose_void_lies_outside_its_shell_is_refused_or_found_invalid() {
+        // Its shells bound no solid: a reading as the box, valid, with the box's measures fails.
+        let c = cases(1)
+            .into_iter()
+            .find(|c| c.family == "fixture-void-outside")
+            .unwrap();
+        let run = |refuses: bool, issues: &[&str]| {
+            let mut k = Reads {
+                volume: 6000.0,
+                area: 2200.0,
+                refuses,
+                issues: issues.iter().map(|s| s.to_string()).collect(),
+            };
+            run_case(&mut k, &c, None)["outcome"].clone()
+        };
+        assert_eq!(run(true, &[]), "pass");
+        assert_eq!(run(false, &["a void outside its shell"]), "pass");
+        assert_eq!(run(false, &[]), "fail");
     }
 
     #[test]

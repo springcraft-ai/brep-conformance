@@ -81,6 +81,11 @@ pub struct Exact {
     pub closest: Vec<(Vec3, f64, Option<Vec3>)>,
     /// Points, and where each lies against `a`: inside it, on its boundary or outside it.
     pub sides: Vec<(Vec3, Side)>,
+    /// For each of `sides`' points on the boundary, a unit direction across it there, outward:
+    /// B41 holds such a point at a tier `t` when the kernel places the points `t` along it to
+    /// either side as the solid holds them. None for the points off the boundary. Drawn from what
+    /// `sides` already holds, and so left out of the case's id.
+    pub across: Vec<Option<Vec3>>,
     /// A plane to split `a` by: a point on it and its normal.
     pub split: Option<(Vec3, Vec3)>,
     /// A plane section of `a` and its closed form.
@@ -1117,7 +1122,7 @@ pub const STEP_FAMILIES: &[Family] = &[
     },
     Family {
         name: "fixture-void-outside",
-        version: 2,
+        version: 3,
         count: 1,
         draw: files::void_outside,
     },
@@ -7829,8 +7834,11 @@ fn boundary_case(r: &mut Rng) -> Drawn {
     let f = a.frame();
     let step = 0.01;
     let mut sides = Vec::new();
+    let mut across = Vec::new();
+    let turned = |d: Vec3| [0, 1, 2].map(|k| f.x[k] * d[0] + f.y[k] * d[1] + f.z[k] * d[2]);
     for (l, normal) in surface_points(r, &a) {
         sides.push((at_frame(&f, l), Side::On));
+        across.push(normal.or_else(|| crease_across(&a, l)).map(turned));
         let Some(n) = normal else { continue };
         for (sign, side) in [(-1.0, Side::In), (1.0, Side::Out)] {
             let q = at_frame(&f, [0, 1, 2].map(|k| l[k] + sign * step * n[k]));
@@ -7839,14 +7847,61 @@ fn boundary_case(r: &mut Rng) -> Drawn {
             let held = crate::oracle::solid_distance(&a, q) == Some(0.0);
             if clear && held == (side == Side::In) {
                 sides.push((q, side));
+                across.push(None);
             }
         }
     }
     let exact = Exact {
         sides,
+        across,
         ..Default::default()
     };
     (a.clone().into(), a.into(), exact)
+}
+
+/// A direction across the boundary at a point `l` of a crease of a box, cylinder or frustum, in
+/// its frame: the sum of the outward normals of the faces that meet there, made a unit. The
+/// solids are convex, so a point a distance `t` out along it lies `t` from the solid, and one in
+/// along it lies inside.
+fn crease_across(p: &Primitive, l: Vec3) -> Option<Vec3> {
+    let rho = l[0].phypot(l[1]);
+    let radial = |z: f64| [l[0] / rho, l[1] / rho, z];
+    let cap = |height: f64| {
+        if l[2] == 0.0 {
+            -1.0
+        } else if l[2] == height {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let sum = match *p {
+        Primitive::Box { size, .. } => [0, 1, 2].map(|k| {
+            if l[k] == 0.0 {
+                -1.0
+            } else if l[k] == size[k] {
+                1.0
+            } else {
+                0.0
+            }
+        }),
+        Primitive::Cylinder { height, .. } if rho > 0.0 => {
+            let r = radial(0.0);
+            [r[0], r[1], cap(height)]
+        }
+        Primitive::Cone {
+            bottom,
+            top,
+            height,
+            ..
+        } if rho > 0.0 => {
+            let side = unit3(radial((bottom - top) / height));
+            [side[0], side[1], side[2] + cap(height)]
+        }
+        _ => return None,
+    };
+    let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+    (len > 0.0).then(|| sum.map(|x| x / len))
 }
 
 /// A box, cylinder, frustum, ball or ring turned at random, alone or joined to a second: the box
@@ -9164,13 +9219,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "601061c52767dd59" {
+        if got != "4ae57132fc3be216" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "601061c52767dd59");
+        assert_eq!(got, "4ae57132fc3be216");
     }
 
     #[test]
