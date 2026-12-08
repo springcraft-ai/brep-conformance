@@ -144,7 +144,9 @@ fn lug_truth(base: Shape, r: f64) -> crate::swept::Truth {
 /// a concave edge from y = −15 to 15 that runs on tangentially into each waist's convex bottom
 /// edge, where the convexity changes at a vertex and the chain stops. Rounded 2: for |y| > 11 the
 /// underside under the ball has ended, and the ball, in the air, rides the waist's bottom edge
-/// until it reaches the vertex. Before the round the solid holds 32500 − 125π.
+/// until it reaches the vertex. Before the round the solid holds 32500 − 125π, its faces
+/// 7500 + 25π: the plate's `2·(2050 − 12.5π) + 10·(200 + 5π)` and the lug's 3800, less the 1200
+/// they share twice.
 pub(super) fn tangent_run_on(r: &mut Rng) -> Drawn {
     let rad = 2.0;
     let base = Shape::bool(
@@ -153,9 +155,12 @@ pub(super) fn tangent_run_on(r: &mut Rng) -> Drawn {
         axis_box([-30.0, -20.0, -10.0], [0.0, 20.0, 0.0]),
     );
     let volume = 32500.0 - 125.0 * PI + lug_fill(rad);
+    let rim = waist_rim(rad);
+    let area = 7500.0 + 25.0 * PI - rim.faces_taken(2.0 * HALF) + rim.round_area(2.0 * HALF);
     let y = r.range(-10.0, 10.0);
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![[0.0, y, 0.0]],
@@ -211,7 +216,10 @@ pub(super) fn rim_round_ending_at_a_cusp(r: &mut Rng) -> Drawn {
 /// the ball touches the rim alone. The plate and wall lose `3π·2.5²/cos lean` to it (Cavalieri, the
 /// ellipse through the wall's thickness); the mirror's rod adds `π·2.5²` times its length past the
 /// face, since a cylinder cut slant by a plane through a point of its axis loses on one side what
-/// it gains on the other.
+/// it gains on the other. The faces hold the plate and wall's 1134 (the block's 720), less the
+/// hole's mouths and with its side (the rod's side past the face and its end), less the strips the
+/// round takes from the floor and the wall and the section it fills (takes) at each end, with the
+/// round's own area.
 pub(super) fn rides_a_leaning_hole_rim(r: &mut Rng) -> Drawn {
     let lean = [5.0f64, 8.0][(r.next_u64() % 2) as usize].to_radians();
     let (s, c) = lean.psin_cos();
@@ -235,23 +243,28 @@ pub(super) fn rides_a_leaning_hole_rim(r: &mut Rng) -> Drawn {
     let mirror = r.next_u64().is_multiple_of(2);
     // Past the face the ball's wedge may reach into the hole (or rod), which the round leaves
     // as it was: the truth keeps it so.
-    let (base, volume, keep) = if mirror {
+    let ends = 2.0 * rim.r * rim.r * (1.0 - FRAC_PI_4);
+    let round = rim.round_area(len) - rim.faces_taken(len);
+    let (base, volume, keep, area) = if mirror {
         let rod = rod(at(9.0), at(17.0), hole);
         let block = axis_box([0.0; 3], [12.0, 12.0, 9.0]);
         let v = 1296.0 + PI * hole * hole * 5.0 / c - swept;
+        let a = 720.0 + PI * hole * hole * (1.0 - 1.0 / c) + TAU * hole * 5.0 / c + round - ends;
         let keep = Shape::bool(Op::Difference, rod.clone(), block.clone());
-        (Shape::bool(Op::Union, block, rod), v, keep)
+        (Shape::bool(Op::Union, block, rod), v, keep, a)
     } else {
         // Past the wall on both sides, the end discs clear of its faces and of the plate.
         let rod = rod(at(8.5), at(15.5), hole);
         let plate = axis_box([0.0, 0.0, -4.0], [24.0, 12.0, 0.0]);
         let wall = axis_box([12.0, 0.0, 0.0], [15.0, 12.0, 9.0]);
         let v = 1476.0 - 3.0 * PI * hole * hole / c + swept;
+        let a = 1134.0 - TAU * hole * hole / c + TAU * hole * 3.0 / c + round + ends;
         let keep = Shape::bool(Op::Intersection, rod.clone(), wall.clone());
         (
             Shape::bool(Op::Difference, Shape::bool(Op::Union, plate, wall), rod),
             v,
             keep,
+            a,
         )
     };
     let mut truth = rim.truth(base.clone(), len, !mirror);
@@ -267,6 +280,7 @@ pub(super) fn rides_a_leaning_hole_rim(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![[12.0, y, 0.0]],
@@ -496,6 +510,61 @@ impl TurnedRim {
         plain + 4.0 * ride
     }
 
+    /// The round's area less what it takes from the floor and the wall, all round. Away from
+    /// the rims the ball's quarter arc turns about z, `r(ρπ/2 ∓ r)` a radian for its centre `ρ`
+    /// from the axis (Pappus), and the floor loses the band between the wall and the contacts,
+    /// `|ρ² − wall²|/2` a radian, and the wall a strip `r` tall. Over each ride the ball's arc from
+    /// the floor to the rim is swept, the floor's band runs to the contact under the centre and the
+    /// wall's strip to the rim, its lowest `high − √(hole² − wall² sin² φ)` above the floor; by
+    /// symmetry four times the half.
+    pub(super) fn round_less_taken(&self) -> f64 {
+        let (h, r, w) = (self.half_span(), self.r, self.wall);
+        let side = if self.inside { -1.0 } else { 1.0 };
+        let rho = w + side * r;
+        let plain = r * (rho * FRAC_PI_2 - side * r) - (rho * rho - w * w).abs() / 2.0 - r * w;
+        let round = crate::swept::round_area(
+            r,
+            |phi| {
+                let (_, d1, d2, [a, b]) = self.spine(phi);
+                (d1, d2, a, b)
+            },
+            0.0,
+            h,
+        );
+        let taken = crate::swept::integrate(
+            |phi| {
+                let rho = self.centre(phi).0;
+                let under = self.high - (self.hole.powi(2) - (w * phi.psin()).powi(2)).sqrt();
+                (rho * rho - w * w).abs() / 2.0 + w * under
+            },
+            0.0,
+            h,
+        );
+        (TAU - 4.0 * h) * plain + 4.0 * (round - taken)
+    }
+
+    /// The area of one of the hole's mouths in the wall, `∫ wall·2√(hole² − wall² sin² φ) dφ`,
+    /// with `wall·sin φ = hole·sin t`; and the area of the hole's side within the drum,
+    /// `∫ hole·2√(wall² − hole² sin² ψ) dψ` round it.
+    pub(super) fn mouth_and_bore(&self) -> (f64, f64) {
+        let (h, w) = (self.hole, self.wall);
+        let mouth = crate::swept::integrate(
+            |t| {
+                let (s, c) = t.psin_cos();
+                let phi = (h * s / w).pasin();
+                2.0 * h * h * c * c / phi.pcos()
+            },
+            -FRAC_PI_2,
+            FRAC_PI_2,
+        );
+        let bore = crate::swept::integrate(
+            |psi| 2.0 * h * (w * w - (h * psi.psin()).powi(2)).sqrt(),
+            0.0,
+            TAU,
+        );
+        (mouth, bore)
+    }
+
     /// The hole's (or rod's) part in the drum: `∫ 2√(wall² − y²)·2√(hole² − y²) dy` over the
     /// hole's width, with y = hole·sin θ.
     pub(super) fn through(&self) -> f64 {
@@ -586,15 +655,22 @@ pub(super) fn rides_a_hole_rim_turned(r: &mut Rng) -> Drawn {
     };
     let bar = rod([-12.0, 0.0, rim.high], [12.0, 0.0, rim.high], rim.hole);
     let drum_v = PI * 64.0 * 9.0;
-    let (base, volume) = if inside {
+    // The faces: the drum's 272π and the rod's side outside it and its ends, or the plate and
+    // boss's 1536 + 144π with the hole's side in it; either less the hole's two mouths.
+    let (mouth, bore) = rim.mouth_and_bore();
+    let round = rim.round_less_taken() - 2.0 * mouth;
+    let (base, volume, area) = if inside {
         let v = drum_v + PI * rim.hole * rim.hole * 24.0 - rim.through() - swept;
-        (Shape::bool(Op::Union, drum, bar), v)
+        let a = 272.0 * PI + TAU * rim.hole * (24.0 + rim.hole) - bore + round;
+        (Shape::bool(Op::Union, drum, bar), v, a)
     } else {
         let plate = axis_box([-12.0, -12.0, -4.0], [12.0, 12.0, 0.0]);
         let v = 2304.0 + drum_v - rim.through() + swept;
+        let a = 1536.0 + 144.0 * PI + bore + round;
         (
             Shape::bool(Op::Difference, Shape::bool(Op::Union, plate, drum), bar),
             v,
+            a,
         )
     };
     let truth = rim.truth(base.clone(), &bar_and_drum(&rim));
@@ -606,6 +682,7 @@ pub(super) fn rides_a_hole_rim_turned(r: &mut Rng) -> Drawn {
         };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![[8.0 * phi.pcos(), 8.0 * phi.psin(), 0.0]],
@@ -741,6 +818,42 @@ mod tests {
         // The base's own part of that box: the bridge's strip of it is all above z = 0, so none.
         let want = lug_fill(2.0);
         assert!((filled - want).abs() < 0.05 * want, "{filled} {want}");
+    }
+
+    /// A turned wall's ride: the swept arc's area against a mesh of the ball's arcs along it,
+    /// and the hole's mouth a little over the disc it projects to, its bore a little under the
+    /// tube through the drum's width.
+    #[test]
+    fn a_turned_walls_ride_has_its_meshed_area() {
+        for inside in [false, true] {
+            let rim = TurnedRim {
+                wall: 8.0,
+                r: 1.5,
+                hole: 2.5,
+                high: 3.25,
+                inside,
+            };
+            let h = rim.half_span();
+            let round = crate::swept::round_area(
+                1.5,
+                |phi| {
+                    let (_, d1, d2, [a, b]) = rim.spine(phi);
+                    (d1, d2, a, b)
+                },
+                0.0,
+                h,
+            );
+            let mesh =
+                super::super::curved::tests::arc_mesh(1.5, |phi| rim.spine(phi), -h, h, 2000);
+            assert!((mesh - 2.0 * round).abs() < 1e-4 * mesh, "{mesh} {round}");
+            let (mouth, bore) = rim.mouth_and_bore();
+            let disc = PI * 6.25;
+            assert!(mouth > disc && mouth < 1.02 * disc, "{mouth}");
+            assert!(
+                bore < TAU * 2.5 * 16.0 && bore > 0.97 * TAU * 2.5 * 16.0,
+                "{bore}"
+            );
+        }
     }
 
     /// A turned wall's rim: the centre's derivatives meet differences, the contact on the rim is

@@ -149,6 +149,38 @@ impl PlaneCylinder {
         )
     }
 
+    /// The round's area, the ball's arc between its contacts swept once round the edge.
+    pub(super) fn round_area(&self) -> f64 {
+        crate::swept::round_area(
+            self.r,
+            |t| {
+                let (_, c1, c2, [d1, d2]) = self.spine(t);
+                (c1, c2, d1, d2)
+            },
+            0.0,
+            TAU,
+        )
+    }
+
+    /// The area the round takes from the base's faces: on the plane the band between the edge
+    /// and the ellipse its contacts trace, `π|ρ² − R²|/|n·a|` for `ρ` the contacts' distance from
+    /// the axis; on the cylinder `∫R|s_c − s_e| dt`, the contacts' run along the axis less the
+    /// edge's, `(±r ∓ r n·u)/(n·a)` at `t`.
+    pub(super) fn faces_taken(&self) -> f64 {
+        let na = dot(self.normal, self.axis);
+        let rho = self.big + self.out_cyl * self.r;
+        let band = PI * (rho * rho - self.big * self.big).abs() / na.abs();
+        let run = crate::swept::integrate(
+            |t| {
+                let (u, ..) = self.radial(t);
+                (self.out_plane * self.r - self.out_cyl * self.r * dot(self.normal, u)) / na
+            },
+            0.0,
+            TAU,
+        );
+        band + self.big * run.abs()
+    }
+
     /// The farthest the section reaches from the centre, the edge, over 64 places round it.
     fn reach(&self) -> f64 {
         (0..64)
@@ -199,7 +231,8 @@ fn leaning(lean: f64) -> (Vec3, Vec3, Vec3) {
 /// outside the hole, taking). The cylinder's radius is 2 to 4 and the round 0.3 to 1. The boss
 /// stands on the plate from its axis's crossing of the plate's top, `πR²h` above it for an axis
 /// `h` long, the slant cut through a point of the axis gaining on one side what it loses on the
-/// other; the hole takes `πR²T/cos α` from a plate `T` thick (Cavalieri).
+/// other; the hole takes `πR²T/cos α` from a plate `T` thick (Cavalieri). The area is the
+/// base's, less what the round takes from the plate and the cylinder, plus the round's.
 pub(super) fn leaning_cylinder_foot(r: &mut Rng) -> Drawn {
     let lean = r.range(5.0, 60.0).to_radians();
     let big = r.range(2.0, 4.0);
@@ -221,14 +254,15 @@ pub(super) fn leaning_cylinder_foot(r: &mut Rng) -> Drawn {
         fill: !hole,
     };
     let swept = pc.swept_volume();
-    let (base, volume) = if hole {
+    let (base, volume, area) = if hole {
         let thick = 6.0;
         let plate = axis_box([-span, -span, -thick], [span, span, 0.0]);
         let down = (thick + big * sl + 1.0) / cl;
         let up = (big * sl + 1.0) / cl;
         let well = rod(mul(axis, -down), mul(axis, up), big);
         let v = 4.0 * span * span * thick - PI * big * big * thick / cl - swept;
-        (Shape::bool(Op::Difference, plate, well), v)
+        let a = 8.0 * span * (span + thick) - TAU * big * big / cl + TAU * big * thick / cl;
+        (Shape::bool(Op::Difference, plate, well), v, a)
     } else {
         let thick = 2.0 * big * sl + 3.0;
         let plate = axis_box([-span, -span, -thick], [span, span, 0.0]);
@@ -236,10 +270,12 @@ pub(super) fn leaning_cylinder_foot(r: &mut Rng) -> Drawn {
         let h = big * sl / cl + 6.0;
         let post = rod(mul(axis, low), mul(axis, h), big);
         let v = 4.0 * span * span * thick + PI * big * big * h + swept;
-        (Shape::bool(Op::Union, plate, post), v)
+        let a = 8.0 * span * (span + thick) - PI * big * big / cl + TAU * big * h + PI * big * big;
+        (Shape::bool(Op::Union, plate, post), v, a)
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area - pc.faces_taken() + pc.round_area()),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![pc.edge_point(r.range(0.0, TAU))],
@@ -293,8 +329,11 @@ pub(super) fn slant_cut_cylinder_rim(r: &mut Rng) -> Drawn {
     };
     let base = Shape::bool(Op::Difference, drum, above);
     let volume = PI * big * big * h - pc.swept_volume();
+    // The floor, the side up to the slant plane through the axis at H, and the ellipse there.
+    let area = PI * big * big * (1.0 + 1.0 / ct) + TAU * big * h;
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area - pc.faces_taken() + pc.round_area()),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![pc.edge_point(r.range(0.0, TAU))],
@@ -337,6 +376,12 @@ mod tests {
             let want = TAU * (3.0 * a + out_cyl * m);
             let got = pc.swept_volume();
             assert!((got - want).abs() < 1e-9, "{out_cyl} {got} {want}");
+            // Its area, Pappus on the quarter arc, and the band and strip it takes.
+            let rho = 3.0 + out_cyl;
+            let want = TAU * (rho * FRAC_PI_2 - out_cyl);
+            assert!((pc.round_area() - want).abs() < 1e-9, "{out_cyl}");
+            let want = PI * (rho * rho - 9.0).abs() + TAU * 3.0;
+            assert!((pc.faces_taken() - want).abs() < 1e-9, "{out_cyl}");
         }
         // A boss leaning 40° on a plate, the rim of a hole leaning 40°, and a cylinder cut 30°
         // slant: the round's volume against a jittered sample of what the truth flips.
@@ -418,6 +463,11 @@ mod tests {
                 "{}: {got} {want}",
                 pc.out_plane
             );
+            // The round's area against a mesh of its surface, the ball's arc between its
+            // contacts at each of 2048 places round the edge.
+            let mesh = super::super::curved::tests::arc_mesh(pc.r, |t| pc.spine(t), 0.0, TAU, 2048);
+            let want = pc.round_area();
+            assert!((mesh - want).abs() < 1e-3 * want, "{mesh} {want}");
         }
     }
 }

@@ -2471,13 +2471,13 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-rides-a-hole-rim",
-        version: 1,
+        version: 2,
         count: 6,
         draw: curved::rides_a_hole_rim,
     },
     Family {
         name: "fillet-tangent-run-on-into-other-convexity",
-        version: 1,
+        version: 2,
         count: 4,
         draw: ride::tangent_run_on,
     },
@@ -2543,7 +2543,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-rides-a-hole-rim-in-a-turned-wall",
-        version: 1,
+        version: 2,
         count: 4,
         draw: ride::rides_a_hole_rim_turned,
     },
@@ -2555,19 +2555,19 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-leaning-cylinder-foot",
-        version: 1,
+        version: 2,
         count: 6,
         draw: slant::leaning_cylinder_foot,
     },
     Family {
         name: "fillet-slant-cut-cylinder-rim",
-        version: 1,
+        version: 2,
         count: 4,
         draw: slant::slant_cut_cylinder_rim,
     },
     Family {
         name: "fillet-rides-a-leaning-hole-rim",
-        version: 1,
+        version: 2,
         count: 4,
         draw: ride::rides_a_leaning_hole_rim,
     },
@@ -9078,13 +9078,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5fc9161a965d3a5c" {
+        if got != "4c4723f9f4bab9fe" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5fc9161a965d3a5c");
+        assert_eq!(got, "4c4723f9f4bab9fe");
     }
 
     #[test]

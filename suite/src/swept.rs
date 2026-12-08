@@ -251,6 +251,36 @@ pub fn tube_volume(f: impl Fn(f64) -> (Vec3, Vec3, f64, Vec3), a: f64, b: f64) -
     )
 }
 
+/// The area a ball of radius `r` sweeps between its two contacts along a spine `S(t)`, `t` over
+/// [a, b]: `f(t)` gives `S′(t)`, `S″(t)` and the unit directions `d1`, `d2` from the centre to the
+/// contacts, both square to `S′`. The sweep is a canal surface `S + r·n`, `n` square to `S′`, whose
+/// element is `r(|S′| − r n·S″/|S′|)` per unit angle and unit `t`, since differentiating
+/// `n·S′ = 0` gives `n′·S′ = −n·S″` (M. P. do Carmo, *Differential Geometry of Curves and
+/// Surfaces*, 1976, §2-8 on area). Across the arc from `d1` through `θ` toward `d2` the angle
+/// integral of `n` is `sin θ d1 + (1 − cos θ) e2`.
+pub fn round_area(r: f64, f: impl Fn(f64) -> (Vec3, Vec3, Vec3, Vec3), a: f64, b: f64) -> f64 {
+    use crate::portable::Portable;
+    integrate(
+        |t| {
+            let (s1, s2, d1, d2) = f(t);
+            let k = dot(d1, d2).clamp(-1.0, 1.0);
+            let theta = k.pacos();
+            let speed = norm(s1);
+            let off = [d2[0] - k * d1[0], d2[1] - k * d1[1], d2[2] - k * d1[2]];
+            let len = norm(off);
+            if len == 0.0 {
+                return r * theta * speed;
+            }
+            let e2 = off.map(|x| x / len);
+            let (s, c) = theta.psin_cos();
+            let n = [0, 1, 2].map(|i| s * d1[i] + (1.0 - c) * e2[i]);
+            r * (theta * speed - r * dot(n, s2) / speed)
+        },
+        a,
+        b,
+    )
+}
+
 /// The area of the surface `X(u, v)` over [u0, u1] × [v0, v1], from its partial derivatives:
 /// `f(u, v)` gives `(∂X/∂u, ∂X/∂v)`.
 pub fn surface_area(f: impl Fn(f64, f64) -> (Vec3, Vec3), u: [f64; 2], v: [f64; 2]) -> f64 {

@@ -552,7 +552,7 @@ pub(super) fn straight_edge_plane_and_bore(r: &mut Rng) -> Drawn {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn turned_volume(lp: Vec<Seg>) -> f64 {
@@ -709,6 +709,54 @@ mod tests {
         assert!((half - 8.0 * 216.0 / 3.0).abs() < 1e-9, "{half}");
     }
 
+    /// The area of a mesh of a ball's arcs between its contacts at `n + 1` places over [a, b],
+    /// 32 pieces to each arc.
+    pub(in crate::generate) fn arc_mesh(
+        r: f64,
+        spine: impl Fn(f64) -> (Vec3, Vec3, Vec3, [Vec3; 2]),
+        a: f64,
+        b: f64,
+        n: usize,
+    ) -> f64 {
+        let m = 32;
+        let grid: Vec<Vec<Vec3>> = (0..=n)
+            .map(|i| {
+                let (c, _, _, [d1, d2]) = spine(a + (b - a) * i as f64 / n as f64);
+                let k = dot3(d1, d2);
+                let off = sub3(d2, mul3(d1, k));
+                let e2 = if dot3(off, off) > 0.0 {
+                    unit3(off)
+                } else {
+                    off
+                };
+                let theta = k.min(1.0).pacos();
+                (0..=m)
+                    .map(|j| {
+                        let (s, co) = (theta * j as f64 / m as f64).psin_cos();
+                        add3(c, mul3(add3(mul3(d1, co), mul3(e2, s)), r))
+                    })
+                    .collect()
+            })
+            .collect();
+        let tri = |p: Vec3, q: Vec3, w: Vec3| {
+            let (u, v) = (sub3(q, p), sub3(w, p));
+            let x = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            dot3(x, x).sqrt() / 2.0
+        };
+        let mut sum = 0.0;
+        for i in 0..n {
+            for j in 0..m {
+                let (p, q) = (&grid[i], &grid[i + 1]);
+                sum += tri(p[j], q[j], q[j + 1]) + tri(p[j], q[j + 1], p[j + 1]);
+            }
+        }
+        sum
+    }
+
     /// The draft's worked hole rim: the round adds 5.385299 to 1476 − 18.75π, and the floor
     /// contact under the hole's lowest point is √1.6875 in from the wall.
     #[test]
@@ -745,6 +793,13 @@ mod tests {
         }
         let v = rim.swept_volume(12.0);
         assert!((v - 5.385299).abs() < 1e-6, "{v}");
+        // The round's area against a mesh of the ball's arcs at 4800 places along the wall, and
+        // the rim's lowest at the span's end level with the wall's plain contact.
+        let mesh = arc_mesh(1.5, |y| rim.spine(y), 0.0, 12.0, 4800);
+        let area = rim.round_area(12.0);
+        assert!((mesh - area).abs() < 1e-4 * area, "{mesh} {area}");
+        let h = rim.half_span();
+        assert!((3.25 - 2.5 * (1.0 - (h / 2.5).powi(2)).sqrt() - 1.5).abs() < 1e-12);
         assert!((1476.0 - 18.75 * PI + v - 1422.480436).abs() < 1e-6);
         assert!((1296.0 + 31.25 * PI - v - 1388.789472).abs() < 1e-6);
     }
@@ -1416,6 +1471,41 @@ impl HoleRim {
         plain + 2.0 * ride
     }
 
+    /// The round's area along `len` of wall: a quarter turn of the ball, `πr/2` a unit length,
+    /// along all of it, and over the rim's span the ball's arc from the floor to the rim swept
+    /// instead, by symmetry twice its half.
+    pub(super) fn round_area(&self, len: f64) -> f64 {
+        let h = self.half_span();
+        let ride = crate::swept::round_area(
+            self.r,
+            |y| {
+                let (_, d1, d2, [a, b]) = self.spine(y);
+                (d1, d2, a, b)
+            },
+            self.mid,
+            self.mid + h,
+        );
+        self.r * FRAC_PI_2 * (len - 2.0 * h) + 2.0 * ride
+    }
+
+    /// What the round takes from the floor and the wall along `len`: a strip `r` wide on each,
+    /// but over the rim's span the floor's strip runs to the floor contact under the centre,
+    /// `wall − x` wide, and the wall's to the rim, which the ball rides, its lowest
+    /// `high − tall·√(1 − ((y − mid)/hole)²)` above the floor.
+    pub(super) fn faces_taken(&self, len: f64) -> f64 {
+        let h = self.half_span();
+        let ride = crate::swept::integrate(
+            |y| {
+                let e = (y - self.mid) / self.hole;
+                let under = self.high - self.tall * (1.0 - e * e).sqrt();
+                self.wall - self.centre_x(y).0 + under
+            },
+            self.mid,
+            self.mid + h,
+        );
+        2.0 * self.r * (len - 2.0 * h) + 2.0 * ride
+    }
+
     pub(super) fn truth(&self, base: Shape, len: f64, fill: bool) -> crate::swept::Truth {
         let spine = crate::swept::Spine::sample(
             |y| {
@@ -1464,17 +1554,25 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
     let swept = rim.swept_volume(len);
     let mirror = r.next_u64().is_multiple_of(2);
     let hole = rod([9.0, 6.0, 3.25], [17.0, 6.0, 3.25], 2.5);
-    let (base, volume) = if mirror {
+    // The faces: the block's 720 with the rod's side past the face and its end, or the plate and
+    // wall's 1134 less the hole's mouths and with its side; less the strips the round takes from
+    // the floor and the wall and the section it takes (fills) at each end, with its own area.
+    let ends = 2.0 * rim.r * rim.r * (1.0 - FRAC_PI_4);
+    let round = rim.round_area(len) - rim.faces_taken(len);
+    let (base, volume, area) = if mirror {
         let block = axis_box([0.0; 3], [12.0, 12.0, 9.0]);
         let v = 1296.0 + 31.25 * PI - swept;
-        (Shape::bool(Op::Union, block, hole), v)
+        let a = 720.0 + 25.0 * PI + round - ends;
+        (Shape::bool(Op::Union, block, hole), v, a)
     } else {
         let plate = axis_box([0.0, 0.0, -4.0], [24.0, 12.0, 0.0]);
         let wall = axis_box([12.0, 0.0, 0.0], [15.0, 12.0, 9.0]);
         let v = 1476.0 - 18.75 * PI + swept;
+        let a = 1134.0 - 12.5 * PI + 15.0 * PI + round + ends;
         (
             Shape::bool(Op::Difference, Shape::bool(Op::Union, plate, wall), hole),
             v,
+            a,
         )
     };
     let truth = rim.truth(base.clone(), len, !mirror);
@@ -1486,6 +1584,7 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
     };
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![[12.0, y, 0.0]],
