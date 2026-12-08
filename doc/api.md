@@ -828,7 +828,10 @@ thumbweight that gives the middle of the section the center radius. The blend sh
 tangent plane and the face's curvature too, so the blend starts as straight as the face. A circular
 fillet bends at once by `1/offset`, and so fails to share the face's curvature. The section at the
 equal-area thumbweight takes off what the ball's round takes off. At a square edge, the center
-radius of that section is about 1.389 times the offset.
+radius of that section is about 1.389 times the offset. Where a face is not a plane, the blend is
+open within limits: it meets each face where the ball of `offset` touches that face, shares that
+face's tangent plane and curvature there, and in each plane square to the edge its section lies
+between the faces' traces and the straight line between the ball's two contacts.
 
 Both lengths must be positive, a ball of `offset` must fit as `fillet` requires, and `center` must
 be a radius that the section takes at some thumbweight between 0 and 1.
@@ -875,12 +878,13 @@ fillets and the patch curvature-continuous throughout. Each fillet is the `fille
 tangent offset `radius` at the equal-area thumbweight, so the fillet meets its faces with their
 curvature and takes off what the round of `radius` does. Each fillet holds that section until
 `setback` from the corner. The patch meets the three fillets and the three faces with their
-curvature as well as their tangent planes. Where fillet i ends, on its section square to its edge
-`setback` from the corner, the boundary bends by the section's center radius round the edge and not
-along it, on both sides of the seam. Across the whole corner, which is its faces, fillets and patch,
-the boundary's curvature changes without a jump. Circular fillets cannot be closed this way. They
-meet their faces with a jump in curvature, and no patch matches both the fillet and the face where a
-fillet's end section meets a face.
+curvature as well as their tangent planes. The patch is open within limits, as `fillet_setback`'s
+is. Where fillet i ends, on its section square to its edge `setback` from the corner, the boundary
+bends by the section's center radius round the edge and not along it, on both sides of the seam.
+Across the whole corner, which is its faces, fillets and patch, the boundary's curvature changes
+without a jump. Circular fillets cannot be closed this way. They meet their faces with a jump in
+curvature, and no patch matches both the fillet and the face where a fillet's end section meets a
+face.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
