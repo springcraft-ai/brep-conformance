@@ -32,8 +32,9 @@ true.
   as [contract.md](../doc/contract.md) requires. Running a kernel to find out what the answer
   "should" be makes that kernel the standard.
 - **Cite what you used.** An algorithm from a paper or a book names it where the code uses it.
-- **No proprietary kernel is run.** No workflow, test or benchmark in this repository runs one, and
-  no result here comes from one.
+- **A proprietary kernel runs only as a registered kernel.** No workflow, test or benchmark in this
+  repository runs one, and no result here comes from one, except an official run of a kernel its
+  owner has registered on [the terms in process.md](../doc/process.md#a-proprietary-kernel).
 
 ## Names
 
@@ -42,12 +43,16 @@ comments, commit messages or documents. Describe the behaviour: "a kernel that s
 checks", not the product that does it. The suite holds no list of such names, plain or hashed, and a
 change must not add one.
 
-The rule is about CAD software only. Open-source kernels the suite scores are named where the suite
-needs to say what it ran, and the tools the project is built and hosted with are named as usual.
+The rule is about CAD software only. Open-source kernels the suite scores, and proprietary kernels
+their owners have registered in [kernels.json](../kernels.json), are named where the suite needs to
+say what it ran, and the tools the project is built and hosted with are named as usual. Registration
+names a kernel in the registry, the results and the changes that move its pin, and nowhere else: a
+test, a check or a document still describes behavior and never names a proprietary kernel.
 
 ## Files
 
-- No compiled binaries and no vendor SDK files.
+- No compiled binaries and no vendor SDK files. A registered proprietary kernel's library and
+  header are downloaded by its adapter's build, and committed neither here nor to the adapter.
 - No CAD files outside a fixture folder. A fixture is one the suite wrote, or one whose terms allow
   it to be redistributed, with a notice beside it, as [NOTICE](../nist/NOTICE) is.
 - No secrets. A key or a token in a commit stays in the history after it is removed.
