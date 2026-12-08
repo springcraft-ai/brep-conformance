@@ -7,6 +7,8 @@ use crate::portable::Portable;
 use crate::profile::{gn_center_radius, gn_equal_area_w};
 use crate::swept::{integrate, integrate2};
 
+mod corner;
+
 /// `fillets/posts-on-a-ball`, the unblended post first: a ball of radius R about the origin and a
 /// square post standing on it, from a floor inside the ball to above its top: centred on the
 /// pole, off centre, along the seam's half plane (y = 0, x > 0), or with a wall 10⁻² to 0 from
