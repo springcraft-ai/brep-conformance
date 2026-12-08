@@ -34,10 +34,10 @@ adapter commit that builds it.
 
 ### A proprietary kernel
 
-A kernel under a proprietary licence enters the registry only when its owner registers it, on these
+A kernel under a proprietary license enters the registry only when its owner registers it, on these
 terms. The suite's maintainers decide whether to accept it.
 
-- **The adapter is open.** It is under a permissive licence, `MIT OR Apache-2.0` by preference, in a
+- **The adapter is open.** It is under a permissive license, `MIT OR Apache-2.0` by preference, in a
   repository the owner maintains, with the owner among its `reviewers`. It implements the protocol
   itself and calls the kernel's public API, one call per function, under
   [the adapter rule](contract.md#what-an-adapter-may-do). A binary that answers the protocol itself
@@ -47,8 +47,8 @@ terms. The suite's maintainers decide whether to accept it.
   owner keeps available, and checks it against a SHA-256 hash; the URL and the hash are in the
   pinned adapter commit. The suite does not mirror it. The official machine runs Ubuntu 24.04 on
   x86_64 ([bench/README.md](../bench/README.md)), so a build for that platform is required.
-- **The kernel's licence allows the suite.** The owner holds the rights to the kernel and its name,
-  and its published licence lets anyone download and run it at no cost, without signing up, for
+- **The kernel's license allows the suite.** The owner holds the rights to the kernel and its name,
+  and its published license lets anyone download and run it at no cost, without signing up, for
   comparison and testing; lets anyone publish the results under the kernel's name, whatever the
   score; allows factual use of the name, a listing being no endorsement by the suite; and gives no
   warranty. The owner brings no claim against anyone for downloading it, running it or publishing

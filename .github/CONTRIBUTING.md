@@ -47,7 +47,7 @@ The rule is about CAD software only. Open-source kernels the suite scores, and p
 their owners have registered in [kernels.json](../kernels.json), are named where the suite needs to
 say what it ran, and the tools the project is built and hosted with are named as usual. Registration
 names a kernel in the registry, the results and the changes that move its pin, and nowhere else: a
-test, a check or a document still describes behaviour and never names a proprietary kernel.
+test, a check or a document still describes behavior and never names a proprietary kernel.
 
 ## Files
 
