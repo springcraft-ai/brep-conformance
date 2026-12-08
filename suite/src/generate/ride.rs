@@ -1,7 +1,7 @@
-//! Rounds whose ball rides a rim: a concave root round whose underside ends at a waist, the ball
-//! riding the waist's edge, and the convex rim of a step that ends in a cusp, where the ball cannot
-//! ride and the round runs straight on; and a floor round riding a hole's rim in a leaning hole
-//! and in a turned wall.
+//! Rounds whose ball rides a rim, or may not: a concave root round whose underside ends at a
+//! waist whose edge meets the root's end, where the ball rides nothing and the round runs straight
+//! on, and the convex rim of a step that ends in a cusp, where the ball cannot ride and the round
+//! runs straight on; and a floor round riding a hole's rim in a leaning hole and in a turned wall.
 
 use super::curved::HoleRim;
 use super::rolling::blend;
@@ -67,86 +67,60 @@ pub(super) fn cut_back_round(r: f64) -> f64 {
     )
 }
 
-/// The waist's bottom edge as the rim a ball of radius `r` rides, in the coordinates of
-/// [`HoleRim`]: its wall is the plate's underside, its floor the lug's inner side and its hole the
-/// waist. `HoleRim`'s (x, y, z) is the plate's (z, y, x).
-fn waist_rim(r: f64) -> HoleRim {
-    HoleRim {
-        wall: 0.0,
-        r,
-        hole: WAIST,
-        tall: WAIST,
-        mid: HALF,
-        high: WAIST,
-    }
-}
-
-/// `HoleRim`'s (x, y, z) as the plate's, mirrored in y where `flip`.
-fn plate_coords(v: Vec3, flip: bool) -> Vec3 {
-    [v[2], if flip { -v[1] } else { v[1] }, v[0]]
-}
-
-/// What the lug's root round fills: the plain section along the root where the ball touches the
-/// underside, and the tube formula where it rides each waist's bottom edge.
-pub(super) fn lug_fill(r: f64) -> f64 {
-    waist_rim(r).swept_volume(2.0 * HALF)
-}
-
-/// The lug's root round as a truth on `base`: the ball's centre `r` out from the lug's side, and
-/// `r` below the underside, or `r` from the waist's bottom edge where the underside has ended
-/// under it, from y = −15 to 15.
-fn lug_truth(base: Shape, r: f64) -> crate::swept::Truth {
-    let rim = waist_rim(r);
-    let ride = HALF - rim.half_span();
-    let spine = crate::swept::Spine::sample(
-        |y| {
-            if y.abs() <= ride {
-                return (
-                    [r, y, -r],
-                    [0.0, 1.0, 0.0],
-                    [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-                );
-            }
-            let flip = y < 0.0;
-            let (c, d, _, sides) = rim.spine(y.abs());
-            let d = plate_coords(d, flip);
-            let d = if flip { d.map(|a| -a) } else { d };
-            (
-                plate_coords(c, flip),
-                d,
-                sides.map(|s| plate_coords(s, flip)),
-            )
+/// The underside's strip that the run-on root round covers: `∫₀^r L(x) dx`, with `x = r(1 − cos θ)`
+/// so that the root in `L` is smooth to the ends.
+fn run_on_strip(r: f64) -> f64 {
+    crate::swept::integrate(
+        |t| {
+            let (s, c) = t.psin_cos();
+            let x = r * (1.0 - c);
+            (2.0 * HALF - 2.0 * (x * (2.0 * WAIST - x)).sqrt()) * r * s
         },
-        -HALF,
-        HALF,
-        // 26 a millimetre, so the samples fall on y = ±11, where the ball starts to ride.
-        780,
-        false,
-    );
-    crate::swept::Truth {
-        base,
-        sweeps: vec![crate::swept::Sweep {
-            spine,
-            section: crate::swept::Section::Round {
-                radius: r,
-                // The farthest point of a section is the edge, at most r√2 from the centre.
-                reach: r * SQRT_2 * 1.01,
-            },
-            fill: true,
-        }],
-        cut: vec![],
-        join: vec![],
-    }
+        0.0,
+        FRAC_PI_2,
+    )
+}
+
+/// The run-on root round's own area: its quarter cylinder, `r·dθ` round the arc times the bridge's
+/// width `L(x)` where the arc stands, `x = r(1 − cos θ)` out from the lug's side.
+fn run_on_round_area(r: f64) -> f64 {
+    crate::swept::integrate(
+        |t| {
+            let x = r * (1.0 - t.pcos());
+            (2.0 * HALF - 2.0 * (x * (2.0 * WAIST - x)).sqrt()) * r
+        },
+        0.0,
+        FRAC_PI_2,
+    )
+}
+
+/// The face a waist's cylinder gains below the underside where it cuts the run-on round back: the
+/// spandrel's height `w(x) = r − √(x(2r − x))` along the waist's arc, `x = 5(1 − cos α)` out from
+/// the lug's side, to where `x = r`.
+fn run_on_cap(r: f64) -> f64 {
+    crate::swept::integrate(
+        |a| {
+            let x = WAIST * (1.0 - a.pcos());
+            (r - (x * (2.0 * r - x)).max(0.0).sqrt()) * WAIST
+        },
+        0.0,
+        (1.0 - r / WAIST).pacos(),
+    )
 }
 
 /// The draft's lug: a plate z in [0, 10] waisted by cylinders of radius 5 about (5, ±15), with a
 /// lug x in [−30, 0], z in [−10, 0] under its end. The lug's side meets the bridge's underside in
-/// a concave edge from y = −15 to 15 that runs on tangentially into each waist's convex bottom
-/// edge, where the convexity changes at a vertex and the chain stops. Rounded 2: for |y| > 11 the
-/// underside under the ball has ended, and the ball, in the air, rides the waist's bottom edge
-/// until it reaches the vertex. Before the round the solid holds 32500 − 125π, its faces
-/// 7500 + 25π: the plate's `2·(2050 − 12.5π) + 10·(200 + 5π)` and the lug's 3800, less the 1200
-/// they share twice.
+/// a concave edge from y = −15 to 15, which ends at (0, ±15, 0), where each waist's convex bottom
+/// edge meets it: the convexity changes at that vertex and the chain stops. Rounded 2. For
+/// |y| > 11 the underside under the ball has ended at the waist's bottom edge, but that edge meets
+/// the vertex where the chain ends, and by the contract the ball rides no edge that meets there: at
+/// that vertex the corner table decides, and with one named edge the round runs straight on and is
+/// cut by the face at its end, the waist's cylinder. The round fills the plain spandrel under the
+/// bridge, cut back by the waists: [`cut_back_round`]. Before the round the solid holds
+/// 32500 − 125π, its faces 7500 + 25π: the plate's `2·(2050 − 12.5π) + 10·(200 + 5π)` and the
+/// lug's 3800, less the 1200 they share twice. The round takes a strip `r` high and 30 wide from
+/// the lug's side and [`run_on_strip`] from the underside, and adds its own area and a cap on each
+/// waist.
 pub(super) fn tangent_run_on(r: &mut Rng) -> Drawn {
     let rad = 2.0;
     let base = Shape::bool(
@@ -154,9 +128,18 @@ pub(super) fn tangent_run_on(r: &mut Rng) -> Drawn {
         waisted_plate(0.0, 10.0, false),
         axis_box([-30.0, -20.0, -10.0], [0.0, 20.0, 0.0]),
     );
-    let volume = 32500.0 - 125.0 * PI + lug_fill(rad);
-    let rim = waist_rim(rad);
-    let area = 7500.0 + 25.0 * PI - rim.faces_taken(2.0 * HALF) + rim.round_area(2.0 * HALF);
+    let spandrel = Shape::bool(
+        Op::Difference,
+        axis_box([0.0, -21.0, -rad], [rad, 21.0, 0.0]),
+        rod([rad, -22.0, -rad], [rad, 22.0, -rad], rad),
+    );
+    // The bridge's plan, below the underside, holds what the waists leave of the spandrel.
+    let fill = Shape::bool(Op::Intersection, spandrel, waisted_plate(-rad, rad, true));
+    let want = Shape::bool(Op::Union, base.clone(), fill);
+    let volume = 32500.0 - 125.0 * PI + cut_back_round(rad);
+    let area = 7500.0 + 25.0 * PI - 2.0 * HALF * rad - run_on_strip(rad)
+        + run_on_round_area(rad)
+        + 2.0 * run_on_cap(rad);
     let y = r.range(-10.0, 10.0);
     let exact = Exact {
         result_volume: Some(volume),
@@ -167,11 +150,10 @@ pub(super) fn tangent_run_on(r: &mut Rng) -> Drawn {
             rad,
             vec![],
         ))]),
-        truth: Some(lug_truth(base.clone(), rad)),
         variant: Some("fillets/tangent-run-on-into-other-convexity"),
         ..Default::default()
     };
-    (base.clone(), base, exact)
+    (base, want, exact)
 }
 
 /// The same plate with its end cut down to z = 5: the step's wall x = 0 meets the bridge's top in a
@@ -758,47 +740,86 @@ mod tests {
         }
     }
 
-    /// The draft's figures: the lug's ride fills 21.269327 (worked there from the balls' upper
-    /// envelope, here by the tube formula), the step's round takes 22.582335, and a round run on
-    /// past the waists would fill that much under the lug instead.
+    /// The draft's figures: a round run on past the waists fills 22.582335 under the lug, and the
+    /// step's round takes as much.
     #[test]
     fn the_lug_and_the_step_keep_the_worked_figures() {
-        let ride = lug_fill(2.0);
-        assert!((ride - 21.269327).abs() < 1e-6, "{ride}");
-        assert!((32500.0 - 125.0 * PI + ride - 32128.570246).abs() < 1e-6);
         let on = cut_back_round(2.0);
         assert!((on - 22.582335).abs() < 1e-6, "{on}");
         assert!((32500.0 - 125.0 * PI + on - 32129.883253).abs() < 1e-6);
         assert!((14500.0 - 125.0 * PI - on - 14084.718583).abs() < 1e-6);
-        // The ride starts at y = 11, where the ball's contact on the underside reaches the waist.
-        assert!((HALF - waist_rim(2.0).half_span() - 11.0).abs() < 1e-14);
     }
 
-    /// The waisted plate's volume, and the step's and lug's, from the profile's own area.
+    /// The run-on lug round's area terms against a count of cells: the underside's strip over a
+    /// grid in (x, y), the round over a grid in (θ, y), each cell kept where the bridge's plan
+    /// holds it, and each waist's cap over a grid in (arc length, z) under the spandrel's height.
+    /// They agree to 2·10⁻⁵ of each term, and the case's area adds them up.
     #[test]
-    fn the_waisted_plates_hold_their_closed_forms() {
-        let full = waisted_plate(0.0, 10.0, false).volume();
-        assert!((full - (20500.0 - 125.0 * PI)).abs() < 1e-9, "{full}");
-        let bridge = waisted_plate(5.0, 5.0, true).volume();
-        let low = waisted_plate(0.0, 5.0, false).volume();
-        assert!((bridge + low - (14500.0 - 125.0 * PI)).abs() < 1e-9);
-    }
-
-    /// The lug's truth fills what its volume counts, by a sample about the root.
-    #[test]
-    fn the_lugs_truth_fills_its_volume() {
-        let truth = lug_truth(
-            Shape::bool(
-                Op::Union,
-                waisted_plate(0.0, 10.0, false),
-                axis_box([-30.0, -20.0, -10.0], [0.0, 20.0, 0.0]),
-            ),
-            2.0,
+    fn the_run_on_lug_rounds_area_meets_a_count_of_cells() {
+        let r = 2.0;
+        let width = |x: f64| 2.0 * HALF - 2.0 * (x * (2.0 * WAIST - x)).max(0.0).sqrt();
+        let n = 1500;
+        let count = |inside: &dyn Fn(f64, f64) -> bool, du: f64, dv: f64| -> f64 {
+            let mut k = 0usize;
+            for i in 0..n {
+                for j in 0..n {
+                    if inside((i as f64 + 0.5) * du, (j as f64 + 0.5) * dv) {
+                        k += 1;
+                    }
+                }
+            }
+            k as f64 * du * dv
+        };
+        let side = 2.0 * HALF;
+        let strip = count(
+            &|x, y| (y - HALF).abs() <= width(x) / 2.0,
+            r / n as f64,
+            side / n as f64,
         );
-        // Points in the air by the root, x in [0, 2], z in [−2, 0], |y| ≤ 16, on a jittered grid:
-        // each the base does not hold counts if the truth fills it.
+        let round = count(
+            &|s, y| (y - HALF).abs() <= width(r * (1.0 - (s / r).pcos())) / 2.0,
+            r * FRAC_PI_2 / n as f64,
+            side / n as f64,
+        );
+        let top = WAIST * (1.0 - r / WAIST).pacos();
+        let cap = count(
+            &|s, z| {
+                let x = WAIST * (1.0 - (s / WAIST).pcos());
+                z <= r - (x * (2.0 * r - x)).max(0.0).sqrt()
+            },
+            top / n as f64,
+            r / n as f64,
+        );
+        for (counted, formed) in [
+            (strip, run_on_strip(r)),
+            (round, run_on_round_area(r)),
+            (cap, run_on_cap(r)),
+        ] {
+            assert!(
+                (counted - formed).abs() < 2e-5 * formed,
+                "{counted} {formed}"
+            );
+        }
+        let Exact {
+            result_area: Some(area),
+            result_volume: Some(volume),
+            ..
+        } = tangent_run_on(&mut Rng::new(1)).2
+        else {
+            panic!("the case states its measures");
+        };
+        let sum = 7500.0 + 25.0 * PI - side * r - strip + round + 2.0 * cap;
+        assert!((area - sum).abs() < 1e-3, "{area} {sum}");
+        assert!((volume - (32500.0 - 125.0 * PI + cut_back_round(r))).abs() < 1e-9);
+    }
+
+    /// The run-on lug round's shape fills what its volume counts, by a jittered grid about the
+    /// root: each point the base does not hold counts where the expected shape holds it.
+    #[test]
+    fn the_run_on_lug_rounds_shape_fills_its_volume() {
+        let (base, want, _) = tangent_run_on(&mut Rng::new(1));
         let mut rng = Rng::new(5);
-        let (nx, ny, nz) = (24, 192, 24);
+        let (nx, ny, nz) = (40, 320, 40);
         let cell = (2.0 / nx as f64) * (32.0 / ny as f64) * (2.0 / nz as f64);
         let mut filled = 0.0;
         for i in 0..nx {
@@ -809,15 +830,24 @@ mod tests {
                         -16.0 + (j as f64 + rng.range(0.0, 1.0)) * 32.0 / ny as f64,
                         -2.0 + (k as f64 + rng.range(0.0, 1.0)) * 2.0 / nz as f64,
                     ];
-                    if truth.contains(p) {
+                    if crate::oracle::contains(&want, p) && !crate::oracle::contains(&base, p) {
                         filled += cell;
                     }
                 }
             }
         }
-        // The base's own part of that box: the bridge's strip of it is all above z = 0, so none.
-        let want = lug_fill(2.0);
-        assert!((filled - want).abs() < 0.05 * want, "{filled} {want}");
+        let on = cut_back_round(2.0);
+        assert!((filled - on).abs() < 0.01 * on, "{filled} {on}");
+    }
+
+    /// The waisted plate's volume, and the step's and lug's, from the profile's own area.
+    #[test]
+    fn the_waisted_plates_hold_their_closed_forms() {
+        let full = waisted_plate(0.0, 10.0, false).volume();
+        assert!((full - (20500.0 - 125.0 * PI)).abs() < 1e-9, "{full}");
+        let bridge = waisted_plate(5.0, 5.0, true).volume();
+        let low = waisted_plate(0.0, 5.0, false).volume();
+        assert!((bridge + low - (14500.0 - 125.0 * PI)).abs() < 1e-9);
     }
 
     /// A turned wall's ride: the swept arc's area against a mesh of the ball's arcs along it,
