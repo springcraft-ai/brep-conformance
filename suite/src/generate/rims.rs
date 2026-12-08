@@ -1339,6 +1339,119 @@ mod tests {
         assert_eq!(seen, [true, true]);
     }
 
+    /// An elliptic prism `h` high, its top rim rounded `top` or chamfered `top` across the top and
+    /// `side` down the wall, as flat faces on `n` points round the ellipse and `n/16` across the
+    /// blend: the bottom and the top's inner offset by the shoelace sum, the wall's strip below
+    /// the blend by the polygon's perimeter, and the blend as triangles between its sections.
+    fn meshed_rim_area(e: Ellipse, h: f64, fillet: bool, top: f64, side: f64, n: usize) -> f64 {
+        let m = n / 16;
+        let polygon = |pts: &[[f64; 2]]| -> (f64, f64) {
+            (0..pts.len()).fold((0.0, 0.0), |(a, l), i| {
+                let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+                (
+                    a + 0.5 * (p[0] * q[1] - q[0] * p[1]),
+                    l + (q[0] - p[0]).hypot(q[1] - p[1]),
+                )
+            })
+        };
+        let at = |i: usize| e.at(TAU * i as f64 / n as f64);
+        let outline: Vec<[f64; 2]> = (0..n).map(|i| at(i).0).collect();
+        let inner: Vec<[f64; 2]> = (0..n)
+            .map(|i| {
+                let (p, _, nn, _) = at(i);
+                [p[0] - top * nn[0], p[1] - top * nn[1]]
+            })
+            .collect();
+        let (bottom, perimeter) = polygon(&outline);
+        let mut area = bottom + polygon(&inner).0 + perimeter * (h - side);
+        // The blend's point at (i, j): across the round from the wall up to the top, or along
+        // the chamfer's line from the wall to the top.
+        let point = |i: usize, j: usize| -> [f64; 3] {
+            let (p, _, nn, _) = at(i % n);
+            let u = j as f64 / m as f64;
+            if fillet {
+                let (sn, cs) = (FRAC_PI_2 * u).psin_cos();
+                let k = top * (cs - 1.0);
+                [p[0] + k * nn[0], p[1] + k * nn[1], h - top + top * sn]
+            } else {
+                let k = -top * u;
+                [p[0] + k * nn[0], p[1] + k * nn[1], h - side + side * u]
+            }
+        };
+        let tri = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+            let (u, v) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            let w = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            0.5 * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt()
+        };
+        for i in 0..n {
+            for j in 0..m {
+                let (p, q) = (point(i, j), point(i + 1, j + 1));
+                area += tri(p, point(i + 1, j), q) + tri(p, q, point(i, j + 1));
+            }
+        }
+        area
+    }
+
+    /// The elliptic prism's rim and the elliptic drum's chamfers by two distances: each draw's
+    /// stated area against [`meshed_rim_area`] at two sizes, the error's leading h² term taken
+    /// out (Richardson), to a part in 10⁹.
+    #[test]
+    fn elliptic_rims_areas_meet_their_meshes() {
+        let mut rng = Rng::new(7);
+        let mut seen = [0; 3];
+        for k in 0..36 {
+            let (base, f, _, exact) = if k % 2 == 0 {
+                elliptic_prism_rim(&mut rng)
+            } else {
+                elliptic_drum_chamfer_two(&mut rng)
+            };
+            let Primitive::Extrude {
+                profile, height, ..
+            } = &base
+            else {
+                panic!("an elliptic prism")
+            };
+            let Seg::Conic { a, apex, .. } = profile.loops[0][0] else {
+                panic!("a quarter conic")
+            };
+            let e = Ellipse {
+                a: a[0],
+                b: apex[1],
+            };
+            let h = *height;
+            let (top, side) = match f.act {
+                Act::ChamferTwo if f.points[1] == [0.0, 0.0, h] => (f.size, f.radii[0]),
+                Act::ChamferTwo => (f.radii[0], f.size),
+                _ => (f.size, f.size),
+            };
+            let fillet = f.act == Act::Fillet;
+            seen[if fillet {
+                0
+            } else if f.act == Act::Chamfer {
+                1
+            } else {
+                2
+            }] += 1;
+            let coarse = meshed_rim_area(e, h, fillet, top, side, 1024);
+            let fine = meshed_rim_area(e, h, fillet, top, side, 2048);
+            let mesh = (4.0 * fine - coarse) / 3.0;
+            let area = exact.result_area.unwrap();
+            assert!(
+                (area - mesh).abs() < 1e-9 * area,
+                "{k} {:?} {top} {side}: {area} against {mesh}",
+                f.act
+            );
+        }
+        assert!(seen.iter().all(|&c| c > 0), "{seen:?}");
+    }
+
     /// A round hole's rim rounded: the annulus and the wall lost, the quarter torus
     /// `2πs((R + s)π/2 − s)` gained; chamfered, the cone's band `π(2R + s)·√2·s` gained.
     #[test]

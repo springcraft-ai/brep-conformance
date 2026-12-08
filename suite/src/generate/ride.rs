@@ -161,7 +161,10 @@ pub(super) fn tangent_run_on(r: &mut Rng) -> Drawn {
 /// they are not one chain. Rounded 2, the ball is inside the material and cannot reach the waist's
 /// convex top edge, so it rides nothing: the round runs straight on and the waists cut it back. The
 /// result is the solid less the round's straight spandrel; before the round it holds
-/// 14500 − 125π.
+/// 14500 − 125π, its faces 5700 + 25π: the low plate's `2·(2050 − 12.5π) + 5·(200 + 5π)` and the
+/// bridge's `2·(850 − 12.5π) + 5·(120 + 5π)`, less the bridge's plan they share twice. As for the
+/// lug, the round takes a strip `r` high and 30 wide from the step's wall and [`run_on_strip`]
+/// from the top, adds its own area, and takes a cap from each waist.
 pub(super) fn rim_round_ending_at_a_cusp(r: &mut Rng) -> Drawn {
     let rad = 2.0;
     let base = Shape::bool(
@@ -176,9 +179,12 @@ pub(super) fn rim_round_ending_at_a_cusp(r: &mut Rng) -> Drawn {
     );
     let want = Shape::bool(Op::Difference, base.clone(), spandrel);
     let volume = 14500.0 - 125.0 * PI - cut_back_round(rad);
+    let area = 5700.0 + 25.0 * PI - 2.0 * HALF * rad - run_on_strip(rad) + run_on_round_area(rad)
+        - 2.0 * run_on_cap(rad);
     let y = r.range(-10.0, 10.0);
     let exact = Exact {
         result_volume: Some(volume),
+        result_area: Some(area),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
             vec![[0.0, y, 10.0]],
@@ -838,6 +844,74 @@ mod tests {
         }
         let on = cut_back_round(2.0);
         assert!((filled - on).abs() < 0.01 * on, "{filled} {on}");
+    }
+
+    /// The step's round's area against its shapes: the base's faces from the protocol's own
+    /// measures of its two plates, less the bridge's plan they share twice, and each change by a
+    /// count of cells on the face it is on, each cell's middle nudged into the material and kept
+    /// where the base holds it and the expected shape does not (the wall's strip, the top's, the
+    /// cap on the waist about (5, 15), the other its mirror) or where the base holds it (the
+    /// round's arc over the bridge's plan). They agree to 2·10⁻³, a part in 3·10⁶ of the area.
+    #[test]
+    fn the_steps_round_area_meets_its_shapes_and_a_count_of_cells() {
+        let (base, want, exact) = rim_round_ending_at_a_cusp(&mut Rng::new(3));
+        let r = 2.0;
+        let (low, bridge) = (
+            waisted_plate(0.0, 5.0, false),
+            waisted_plate(5.0, 5.0, true),
+        );
+        let base_area = low.area() + bridge.area() - 2.0 * bridge.volume() / 5.0;
+        let n = 1000;
+        let eps = 1e-9;
+        // Over a grid of `u` in [0, u1] and `v` in [v0, v1], the cells whose middle `at` maps to a
+        // point `keep` holds.
+        let count =
+            |at: &dyn Fn(f64, f64) -> Vec3, keep: &dyn Fn(Vec3) -> bool, u1: f64, v: [f64; 2]| {
+                let (du, dv) = (u1 / n as f64, (v[1] - v[0]) / n as f64);
+                let mut k = 0usize;
+                for i in 0..n {
+                    for j in 0..n {
+                        if keep(at((i as f64 + 0.5) * du, v[0] + (j as f64 + 0.5) * dv)) {
+                            k += 1;
+                        }
+                    }
+                }
+                k as f64 * du * dv
+            };
+        let taken =
+            |p: Vec3| crate::oracle::contains(&base, p) && !crate::oracle::contains(&want, p);
+        let held = |p: Vec3| crate::oracle::contains(&base, p);
+        let wall = count(&|z, y| [eps, y, 10.0 - z], &taken, r, [-HALF, HALF]);
+        let top = count(&|x, y| [x, y, 10.0 - eps], &taken, r, [-HALF, HALF]);
+        // The arc about (r, 10 − r) from the wall (θ = 0) to the top, by its length.
+        let round = count(
+            &|s, y| {
+                let (sn, cs) = (s / r).psin_cos();
+                let k = r - eps;
+                [r - k * cs, y, 10.0 - r + k * sn]
+            },
+            &held,
+            r * FRAC_PI_2,
+            [-HALF, HALF],
+        );
+        // The waist about (5, 15), by its length from where it leaves the wall, z down from the top.
+        let cap = count(
+            &|s, z| {
+                let (sn, cs) = (s / WAIST).psin_cos();
+                let k = WAIST + eps;
+                [WAIST - k * cs, HALF - k * sn, 10.0 - z]
+            },
+            &taken,
+            WAIST * (1.0 - r / WAIST).pacos() + 0.1,
+            [0.0, r],
+        );
+        let sum = base_area - wall - top + round - 2.0 * cap;
+        let area = exact.result_area.expect("the case states its area");
+        assert!(
+            (area - sum).abs() < 2e-3,
+            "{area} {sum}: {wall} {top} {round} {cap}"
+        );
+        assert!((5700.0 + 25.0 * PI - base_area).abs() < 1e-9, "{base_area}");
     }
 
     /// The waisted plate's volume, and the step's and lug's, from the profile's own area.
