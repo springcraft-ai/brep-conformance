@@ -95,6 +95,107 @@ impl SquareTurn {
     }
 }
 
+/// [`SquareTurn`] at any corner: a convex corner of a prism whose two walls meet at the angle
+/// `alpha`, its upright edge rounded `rho`, under a top loop rounded by a larger `r`. In the
+/// corner's own frame the turn of the trimmed path of centres is the origin, the corner's
+/// bisector runs along `+x` to the sharp corner `V = (r/sin(α/2), 0)`, the walls are `n·p = r`
+/// for the unit normals `n = (cos β, ±sin β)`, `β = π/2 − α/2`, the upright round's axis is at
+/// `((r − rho)/sin(α/2), 0)`, and the top is at `w = r`. The path's two branches leave the turn at
+/// the angle α, the wedge `W` of the core, `n·p ≤ 0`. The figures hold while the ball of radius
+/// [`Turn::reach`] about the turn meets nothing else of the prism, and the core is `W` within
+/// `r` of that ball.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Turn {
+    pub r: f64,
+    pub rho: f64,
+    pub alpha: f64,
+}
+
+impl Turn {
+    /// The radius `r(1 + 1/sin(α/2))` of the ball about the turn within which the result is open.
+    pub(super) fn reach(&self) -> f64 {
+        self.r * (1.0 + 1.0 / (self.alpha / 2.0).psin())
+    }
+
+    /// The area a round of `rho` takes from the sharp corner: `rho²(cot(α/2) − (π − α)/2)`.
+    fn spandrel(&self) -> f64 {
+        self.rho * self.rho * (1.0 / (self.alpha / 2.0).ptan() - (PI - self.alpha) / 2.0)
+    }
+
+    /// The volume inside the ball that the prism holds and the pivoting ball's result does not.
+    /// At height `w = r sin t` above the turn the pivoting result is `W` swelled by
+    /// `s = r cos t`, whose share of the ball's disc of radius `b = √(R² − w²)` is the sector
+    /// `αb²/2`, beside each branch the strip `∫ √(b² − u²) du` from 0 to `s`, and about the turn the
+    /// sector `(π − α)s²/2`. The prism's share is the same with `r` for `s`, the kite
+    /// `r²·cot(α/2)` for the sector, less the round's spandrel: the disc holds the corner whole, as
+    /// `b ≥ √(R² − r²) > r/sin(α/2)`.
+    pub(super) fn taken(&self) -> f64 {
+        let (r, big, alpha) = (self.r, self.reach(), self.alpha);
+        let kite = r * r / (alpha / 2.0).ptan() - self.spandrel();
+        // ∫ √(b² − u²) du from 0 to u.
+        let strip = |u: f64, b: f64| 0.5 * (u * (b * b - u * u).sqrt() + b * b * (u / b).pasin());
+        crate::swept::integrate(
+            |t| {
+                let (sin, cos) = t.psin_cos();
+                let (w, s) = (r * sin, r * cos);
+                let b = (big * big - w * w).sqrt();
+                let section = 2.0 * (strip(r, b) - strip(s, b)) + kite - (PI - alpha) * s * s / 2.0;
+                section * r * cos
+            },
+            0.0,
+            FRAC_PI_2,
+        )
+    }
+
+    /// The prism's volume inside the ball, in cylindrical coordinates about the upright through the
+    /// turn, as [`SquareTurn::held`]: along each bearing θ the prism reaches out to its wall or its
+    /// upright round, `d(θ)`, and the radial integral is closed. The prism is its own mirror in the
+    /// bisector, so the bearings run over a half turn, split where `d` changes from round to wall,
+    /// meets `R` or `√(R² − r²)`, or runs to infinity.
+    pub(super) fn held(&self) -> f64 {
+        let (r, rho, big, alpha) = (self.r, self.rho, self.reach(), self.alpha);
+        let knee = (big * big - r * r).sqrt();
+        let lift = |p: f64| -(big * big - p * p).max(0.0).ppowf(1.5) / 3.0;
+        let radial = |m: f64| {
+            if m <= knee {
+                0.5 * r * m * m + lift(m) - lift(0.0)
+            } else {
+                0.5 * r * knee * knee + 2.0 * lift(m) - lift(knee) - lift(0.0)
+            }
+        };
+        let beta = FRAC_PI_2 - alpha / 2.0;
+        let (sb, cb) = beta.psin_cos();
+        let c = (r - rho) / (alpha / 2.0).psin();
+        // Where the round meets the wall `n·p = r`, n = (cos β, sin β).
+        let tangent = (rho * sb).patan2(c + rho * cb);
+        let wall = |t: f64| {
+            if t <= tangent {
+                let along = c * t.pcos();
+                along + (along * along - c * c + rho * rho).sqrt()
+            } else {
+                let facing = (t - beta).pcos();
+                if facing > 1e-300 {
+                    r / facing
+                } else {
+                    f64::INFINITY
+                }
+            }
+        };
+        let mut cuts = vec![0.0, tangent, PI, (beta + FRAC_PI_2).min(PI)];
+        for x in [big, knee] {
+            let a = (r / x).pacos();
+            cuts.extend([beta - a, beta + a]);
+        }
+        cuts.retain(|t| (0.0..=PI).contains(t));
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
+        2.0 * cuts
+            .windows(2)
+            .map(|w| crate::swept::integrate(|t| radial(big.min(wall(t))), w[0], w[1]))
+            .sum::<f64>()
+    }
+}
+
 /// A box `a × b × h` whose upright edge at `(a, 0)` an earlier round has rounded `rho`, as a
 /// prism on the rounded outline.
 fn rounded_box(a: f64, b: f64, h: f64, rho: f64) -> Primitive {
@@ -688,6 +789,139 @@ pub(super) fn plate_past_half_thickness(rng: &mut Rng) -> FeatureDraw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A turn at any angle, at 90° the square turn's figures, and elsewhere what rays from the
+    /// turn find: `∫ L³/3 dΩ` over directions, each ray's length `L` to where it leaves the prism,
+    /// or the pivoting result, and the ball, found by bisection on whether a point lies inside
+    /// (the region is star-shaped about the turn). The same sum on 3200 × 3200 rays (scratchpad
+    /// `exact/turn_check.py`) meets `held` to 1e-7 and `taken` to 7e-7 at α = 1.2 to 2.4; here a
+    /// coarse grid meets them to a part in 10⁴ of the prism's share.
+    #[test]
+    fn a_turn_at_any_angle_meets_rays_from_the_turn() {
+        for (r, rho) in [(1.5, 0.5), (2.0, 0.7), (1.0, 0.2)] {
+            let sq = SquareTurn { r, rho };
+            let t = Turn {
+                r,
+                rho,
+                alpha: FRAC_PI_2,
+            };
+            for (a, b) in [(sq.held(), t.held()), (sq.taken(), t.taken())] {
+                assert!((a - b).abs() < 1e-12 * a, "{a} against {b}");
+            }
+        }
+        for (r, rho, alpha) in [
+            (1.5, 0.5, FRAC_PI_2),
+            (1.3, 0.4, 1.9),
+            (0.8, 0.6, 2.4),
+            (2.0, 0.3, 1.2),
+        ] {
+            let t = Turn { r, rho, alpha };
+            let (held, taken) = rays(&t, 96);
+            println!(
+                "{r} {rho} {alpha}: held {:.12} {held:.12}, taken {:.12} {taken:.12}",
+                t.held(),
+                t.taken()
+            );
+            assert!(
+                (held - t.held()).abs() < 1e-4 * held,
+                "{held} against {}",
+                t.held()
+            );
+            assert!(
+                (taken - t.taken()).abs() < 1e-4 * held,
+                "{taken} against {}",
+                t.taken()
+            );
+        }
+    }
+
+    /// The prism's and the pivoting result's volumes inside the ball about `t`'s turn, less
+    /// the second from the first, by rays from the turn on `n × n` panels of four-point Gauss.
+    fn rays(t: &Turn, n: usize) -> (f64, f64) {
+        let (r, rho, alpha) = (t.r, t.rho, t.alpha);
+        let big = t.reach();
+        let beta = FRAC_PI_2 - alpha / 2.0;
+        let (sb, cb) = beta.psin_cos();
+        let normals = [[cb, sb], [cb, -sb]];
+        // Along each wall from the apex into the wedge.
+        let dirs = [[-sb, cb], [-sb, -cb]];
+        // The distance from `p` to the wedge `n·p ≤ off`.
+        let wedge = |p: [f64; 2], off: f64| {
+            if normals.iter().all(|n| n[0] * p[0] + n[1] * p[1] <= off) {
+                return 0.0;
+            }
+            let ax = off / (alpha / 2.0).psin();
+            let q = [p[0] - ax, p[1]];
+            dirs.iter()
+                .map(|d| {
+                    let l = (q[0] * d[0] + q[1] * d[1]).max(0.0);
+                    (q[0] - l * d[0]).phypot(q[1] - l * d[1])
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        let prism = |p: Vec3| p[2] <= r && wedge([p[0], p[1]], r - rho) <= rho;
+        let upper = |p: Vec3| p[2] >= 0.0 && wedge([p[0], p[1]], 0.0).phypot(p[2]) <= r;
+        let length = |e: Vec3, inside: &dyn Fn(Vec3) -> bool| {
+            let at = |l: f64| [e[0] * l, e[1] * l, e[2] * l];
+            if inside(at(big)) {
+                return big;
+            }
+            let (mut lo, mut hi) = (0.0, big);
+            for _ in 0..50 {
+                let mid = 0.5 * (lo + hi);
+                if inside(at(mid)) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            lo
+        };
+        let mut held = 0.0;
+        let mut pivot = 0.0;
+        gauss_grid(n, [-1.0, 1.0], [0.0, PI], |u, f, wt| {
+            let sn = (1.0 - u * u).sqrt();
+            let e = [sn * f.pcos(), sn * f.psin(), u];
+            let lp = length(e, &prism);
+            let lu = if u > 0.0 { length(e, &upper) } else { lp };
+            held += 2.0 * wt * lp.ppowi(3) / 3.0;
+            pivot += 2.0 * wt * lu.ppowi(3) / 3.0;
+        });
+        (held, held - pivot)
+    }
+
+    /// Four-point Gauss on `n × n` panels of `[a] × [b]`, `g(x, y, weight)` taking each node.
+    fn gauss_grid(n: usize, a: [f64; 2], b: [f64; 2], mut g: impl FnMut(f64, f64, f64)) {
+        const X: [f64; 4] = [
+            -0.861_136_311_594_053,
+            -0.339_981_043_584_856,
+            0.339_981_043_584_856,
+            0.861_136_311_594_053,
+        ];
+        const W: [f64; 4] = [
+            0.347_854_845_137_454,
+            0.652_145_154_862_546,
+            0.652_145_154_862_546,
+            0.347_854_845_137_454,
+        ];
+        let nodes = |lo: f64, hi: f64| {
+            let h = (hi - lo) / n as f64;
+            (0..n)
+                .flat_map(move |k| {
+                    let mid = lo + (k as f64 + 0.5) * h;
+                    X.iter()
+                        .zip(W)
+                        .map(move |(x, w)| (mid + 0.5 * h * x, 0.5 * h * w))
+                })
+                .collect::<Vec<_>>()
+        };
+        let (us, fs) = (nodes(a[0], a[1]), nodes(b[0], b[1]));
+        for &(u, wu) in &us {
+            for &(f, wf) in &fs {
+                g(u, f, wu * wf);
+            }
+        }
+    }
 
     /// The ball's share of the corner against a direct sum over its plan: for each `u`, the
     /// length in `v` the prism and the ball's disc share, at each height `w`, by the midpoint rule

@@ -1650,13 +1650,13 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-chains-tight",
-        version: 1,
+        version: 2,
         count: 20,
         draw: robust::tight_chain,
     },
     FeatureFamily {
         name: "fillet-mixed-corners",
-        version: 1,
+        version: 2,
         count: 20,
         draw: robust::mixed_corner,
     },
@@ -9163,13 +9163,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "66e9f52ddcaa9b36" {
+        if got != "72dbbe1ccc7eb5d4" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "66e9f52ddcaa9b36");
+        assert_eq!(got, "72dbbe1ccc7eb5d4");
     }
 
     #[test]

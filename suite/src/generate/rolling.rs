@@ -1896,6 +1896,56 @@ fn after_a_concave_round(r: &mut Rng) -> (Primitive, Vec<Step>, Feature, Shape, 
     (base, steps, one, want, volume)
 }
 
+/// An L prism on `(0, 0), (a, 0), (a, t), (t, t), (t, b), (0, b)`, `h` tall, its concave upright
+/// edge at `(t, t)` rounded `rho`, and its top rim from `(a, t)` round that round's arc to
+/// `(t, b)`, one tangent chain, rounded `r`: the base, the result, its volume and its area. Along
+/// each straight run the ball touches the top and the wall; round the arc it touches the top and
+/// the earlier round's cylinder from outside, its centre on the circle of radius `rho + r` about
+/// the arc's axis at `h − r`, and sweeps the inner side of that torus of tube `r`. Each run is cut
+/// by the end face it runs to. With `Ls` the runs' length, `S = r²(1 − π/4)` and `x̄` the rim
+/// section's area and centroid (Pappus–Guldin round the arc), `V = h·A − S·(Ls + (π/2)(ρ + x̄))`,
+/// `A` the rounded outline's area. The area takes from the top a strip `r` wide along each run and
+/// the quarter annulus from ρ to ρ + r, from the walls a strip `r` high along each run and the
+/// round's top `r`, and from each end face a spandrel `S`; it adds `(π/2)·r` a unit of run and the
+/// torus piece `(π/2)·r·((ρ + r)π/2 − r)`.
+pub(super) fn l_rim_over_round(
+    a: f64,
+    b: f64,
+    t: f64,
+    h: f64,
+    rho: f64,
+    rad: f64,
+) -> (Primitive, Shape, f64, f64) {
+    let pts = [[0.0, 0.0], [a, 0.0], [a, t], [t, t], [t, b], [0.0, b]];
+    let lp = rounded(&pts, &[0.0, 0.0, 0.0, rho, 0.0, 0.0]);
+    let base = extruded(plane::sharp(&pts), h);
+    let chain: Vec<Seg> = lp
+        .iter()
+        .skip_while(|s| !matches!(s, Seg::Line { a: p, .. } if *p == [a, t]))
+        .take(3)
+        .cloned()
+        .collect();
+    let band = Band {
+        r: rad,
+        z0: h - rad,
+        zc: h - rad,
+        side: 1.0,
+    };
+    let want = Shape::bool(Op::Difference, extruded(lp, h), band.pieces(&chain, false));
+    let (q, bar) = spandrel(rad);
+    let runs = (a - t - rho) + (b - t - rho);
+    let outline = a * t + t * (b - t) + (1.0 - FRAC_PI_4) * rho * rho;
+    let rim = 2.0 * (a + b) - 2.0 * rho + FRAC_PI_2 * rho;
+    let volume = h * outline - q * (runs + FRAC_PI_2 * (rho + bar));
+    let area = 2.0 * outline + h * rim
+        - (2.0 - FRAC_PI_2) * rad * runs
+        - FRAC_PI_4 * ((rho + rad).ppowi(2) - rho * rho)
+        - FRAC_PI_2 * rho * rad
+        + FRAC_PI_2 * rad * ((rho + rad) * FRAC_PI_2 - rad)
+        - 2.0 * q;
+    (base, want, volume, area)
+}
+
 /// [`after_a_concave_round`] in two calls.
 pub(super) fn rim_after_a_concave_round(r: &mut Rng) -> Drawn {
     let (base, steps, _, want, volume) = after_a_concave_round(r);
