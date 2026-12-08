@@ -20,7 +20,7 @@ explains each line.
 - [ ] No expected value comes from a kernel. Each one is a closed form or the suite's own sample.
 - [ ] An algorithm taken from a paper or a book cites it where it is used.
 - [ ] It names no proprietary CAD kernel or program, nor its vendor or API, in code, tests, comments
-      or documents.
+      or documents, apart from a registered kernel in the registry and its results.
 - [ ] It adds no compiled binary, no vendor SDK file, and no CAD file outside a fixture folder.
 - [ ] Every new dependency is under a licence that
       [`deny.toml`](https://github.com/springcraft-ai/brep-conformance/blob/main/deny.toml) allows.
