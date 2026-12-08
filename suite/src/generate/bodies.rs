@@ -695,14 +695,15 @@ fn spandrel(from: [f64; 2], t: [f64; 2], n: [f64; 2], len: f64, r: f64) -> Shape
 /// spandrel `A = r²(1 − π/4)` along the flat and the ramp and turned about the round's axis
 /// through 30°, where Pappus gives `(π/6)(ρA ∓ M)`, `M = r³(5/6 − π/4)` its moment from the floor:
 /// added `A·L ∓ (π/6)·M`, L the foot's length. The ball fits the valley up to `r = ρ`, where its
-/// centre's path closes to a point; drawn at 0.5ρ, ρ(1 − 10⁻⁶) and ρ, and between. The draws at
-/// ρ(1 − 10⁻⁶) and ρ are at the limit, judged by the closed form if they build.
+/// centre's path closes to a point; drawn at 0.5ρ, ρ(1 − 10⁻⁵) and ρ, and between. The draw at ρ
+/// is at the limit, judged by the closed form if it builds; the one at ρ(1 − 10⁻⁵) lies 10⁻⁵
+/// from it, ten times the `10·ε` band, and must build.
 pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
     let ridge = r.next_u64().is_multiple_of(3);
     let rho = 1.0;
     let rad = match r.next_u64() % 4 {
         0 => 0.5 * rho,
-        1 if !ridge => rho * (1.0 - 1e-6),
+        1 if !ridge => rho * (1.0 - 1e-5),
         2 if !ridge => rho,
         _ => rho * r.range(0.2, if ridge { 2.0 } else { 0.95 }),
     };
@@ -798,7 +799,7 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         variant: Some("fillets/foot-through-a-valley-round"),
-        at_limit: (!ridge && rad >= rho * (1.0 - 1e-6)).then_some(AtLimit::Formed),
+        at_limit: (!ridge && rad == rho).then_some(AtLimit::Formed),
         ..Default::default()
     };
     (base, want, exact)
@@ -983,5 +984,24 @@ mod tests {
                 "{got} {fill} {r}"
             );
         }
+    }
+
+    /// The near draw lies clear of the band about the limit r = ρ, and only the draw on it is
+    /// marked at the limit.
+    #[test]
+    fn a_valleys_near_draw_lies_clear_of_the_band() {
+        let mut rng = Rng::new(11);
+        let mut near = 0;
+        for _ in 0..64 {
+            let (_, _, exact) = foot_through_a_valley_round(&mut rng);
+            let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
+                unreachable!()
+            };
+            let off = 1.0 - f.size;
+            assert!(!inside_the_band(off), "{off}");
+            assert_eq!(exact.at_limit.is_some(), off == 0.0, "{off}");
+            near += usize::from(off > 0.0 && off < 1e-4);
+        }
+        assert!(near > 0);
     }
 }

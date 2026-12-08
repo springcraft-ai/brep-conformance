@@ -2514,7 +2514,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-foot-through-a-valley-round",
-        version: 2,
+        version: 3,
         count: 8,
         draw: bodies::foot_through_a_valley_round,
     },
@@ -2580,7 +2580,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-leaning-cylinder-foot",
-        version: 2,
+        version: 3,
         count: 6,
         draw: slant::leaning_cylinder_foot,
     },
@@ -9163,13 +9163,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "7609442ec144b3ba" {
+        if got != "67c50420c9f485ee" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "7609442ec144b3ba");
+        assert_eq!(got, "67c50420c9f485ee");
     }
 
     #[test]

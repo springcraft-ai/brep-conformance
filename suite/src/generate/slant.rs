@@ -226,9 +226,24 @@ fn leaning(lean: f64) -> (Vec3, Vec3, Vec3) {
     ([s, 0.0, c], [c, 0.0, -s], [0.0, 1.0, 0.0])
 }
 
+/// The largest round on a cylinder of radius `big` leaning `lean` on a plate whose sections
+/// square to the ball's centre curve keep `1 − κN·(E − C) ≥ 1/2` at the edge `E`, the farthest
+/// point of each section from the centre `C`. That factor is the tube formula's Jacobian there
+/// (A. Gray, *Tubes*, 2nd ed., Birkhäuser, 2004, ch. 1); where it reaches zero the planes square
+/// to the centre curve cross inside the section and the round's sections overlap. It is least on
+/// the acute side, where the centre curve (an ellipse of semi-axes `ρ/cos λ` and `ρ`, `ρ = R + r`)
+/// bends with radius `ρ cos λ` toward the axis, and the edge lies `r cot(π/4 − λ/2)` toward the
+/// axis from the centre, in the wedge of angle `π/2 − λ`: so `r cot β ≤ ½ (R + r) cos λ`.
+fn largest_round(big: f64, lean: f64) -> f64 {
+    let cot = 1.0 / (FRAC_PI_4 - lean / 2.0).ptan();
+    let c = lean.pcos();
+    0.5 * big * c / (cot - 0.5 * c)
+}
+
 /// A cylinder leaning 5° to 60° on a plate, as a boss (its foot rounded, the ball outside it and
 /// over the plate, filling) or as a hole through the plate (its rim rounded, the ball in the plate
-/// outside the hole, taking). The cylinder's radius is 2 to 4 and the round 0.3 to 1. The boss
+/// outside the hole, taking). The cylinder's radius is 2 to 4 and the round 0.3 to 1, scaled down
+/// where the lean is steep so that its sections do not overlap ([`largest_round`]). The boss
 /// stands on the plate from its axis's crossing of the plate's top, `πR²h` above it for an axis
 /// `h` long, the slant cut through a point of the axis gaining on one side what it loses on the
 /// other; the hole takes `πR²T/cos α` from a plate `T` thick (Cavalieri). The area is the
@@ -236,7 +251,7 @@ fn leaning(lean: f64) -> (Vec3, Vec3, Vec3) {
 pub(super) fn leaning_cylinder_foot(r: &mut Rng) -> Drawn {
     let lean = r.range(5.0, 60.0).to_radians();
     let big = r.range(2.0, 4.0);
-    let rad = r.range(0.3, 1.0);
+    let rad = r.range(0.3, 1.0) * largest_round(big, lean).min(1.0);
     let hole = r.next_u64().is_multiple_of(2);
     let (axis, e1, e2) = leaning(lean);
     let (sl, cl) = lean.psin_cos();
@@ -468,6 +483,60 @@ mod tests {
             let mesh = super::super::curved::tests::arc_mesh(pc.r, |t| pc.spine(t), 0.0, TAU, 2048);
             let want = pc.round_area();
             assert!((mesh - want).abs() < 1e-3 * want, "{mesh} {want}");
+        }
+    }
+
+    /// [`largest_round`] against the tube formula's Jacobian found round the edge: at its round
+    /// the least, over 720 places, of `1 − κN·(E − C)` at the edge's foot in the plane square to
+    /// the centre curve is 1/2, on the boss and in the hole alike.
+    #[test]
+    fn a_leaning_rounds_sections_keep_clear_of_each_other() {
+        for (lean, big) in [(20.0f64, 2.0), (45.0, 3.0), (60.0, 2.0), (60.0, 4.0)] {
+            let lean = lean.to_radians();
+            let (axis, e1, e2) = leaning(lean);
+            for out_plane in [1.0, -1.0] {
+                let pc = PlaneCylinder {
+                    big,
+                    axis,
+                    e1,
+                    e2,
+                    at: [0.0; 3],
+                    normal: [0.0, 0.0, 1.0],
+                    r: largest_round(big, lean),
+                    out_cyl: 1.0,
+                    out_plane,
+                    fill: out_plane > 0.0,
+                };
+                let least = (0..720)
+                    .map(|i| {
+                        let t = i as f64 * TAU / 720.0;
+                        let (c, c1, c2, _) = pc.spine(t);
+                        let tan = unit(c1);
+                        let p = crate::swept::brent(
+                            |p| dot(sub(pc.edge_point(p), c), tan),
+                            t - 0.6,
+                            t + 0.6,
+                            1e-15,
+                        )
+                        .expect("a foot");
+                        let bend = mul(sub(c2, mul(tan, dot(c2, tan))), 1.0 / dot(c1, c1));
+                        1.0 - dot(bend, sub(pc.edge_point(p), c))
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                assert!((least - 0.5).abs() < 1e-9, "{lean} {big} {least}");
+            }
+        }
+    }
+
+    /// Steep leans once drew a round whose sections overlapped, and the plane square to the
+    /// centre curve missed the edge near its place: seeds 1 to 32 of the family now draw.
+    #[test]
+    fn leaning_cylinder_feet_draw_on_every_seed() {
+        for seed in 1..=32 {
+            let mut rng = Rng::new(seed ^ fnv("fillet-leaning-cylinder-foot"));
+            for _ in 0..6 {
+                leaning_cylinder_foot(&mut rng);
+            }
         }
     }
 }
