@@ -1332,9 +1332,11 @@ box's 6000 to within the shifts.
 `read_step(text: string) -> Solid`
 
 Reads the solids that a STEP file holds, together as one solid set. A file with an instance that
-names a part it does not hold may be refused, or read as the parts it holds. `text` is the contents
-of a STEP file, in AP203, AP214 or AP242. A file written by `write_step` reads back as the same
-solid, which means the same set of points within the tolerance.
+names a part it does not hold may be refused, or read as the parts it holds. A file whose shells
+bound no solid, such as one whose void shell lies outside its outer shell, must be refused, or read
+as a solid that `check` finds invalid. `text` is the contents of a STEP file, in AP203, AP214 or
+AP242. A file written by `write_step` reads back as the same solid, which means the same set of
+points within the tolerance.
 
 **Example.** The text is the file `write_step` returned for the box.
 
