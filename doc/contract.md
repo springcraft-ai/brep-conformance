@@ -26,16 +26,11 @@ area. A measured volume therefore meets its exact value within
 
     10 · ε · (area of both operands) + 1e-9 · (volume of both operands)
 
-A measured area meets its exact value within
-
-    10 · ε · A²/V + 1e-6 · A
-
-where A and V are the exact result's area and volume: geometry within ε of a convex body adds at
-most (2/3)·ε·A²/V to its area, by Minkowski's inequality. The factor of 10 allows for the kernel's
-own measuring error, so an adapter measures with the kernel's most accurate integration. A kernel's
-default integration can be looser than these bounds. For example, a fixed rule can be off by 4e-4 of
-the volume on the spline faces of crossing cylinders, where an adaptive rule on the same faces meets
-the bounds.
+A measured area meets its exact value within a relative error of 1e-6. The factor of 10 allows for
+the kernel's own measuring error, so an adapter measures with the kernel's most accurate
+integration. A kernel's default integration can be looser than these bounds. For example, a fixed
+rule can be off by 4e-4 of the volume on the spline faces of crossing cylinders, where an adaptive
+rule on the same faces meets the bounds.
 
 ## Tiers
 
