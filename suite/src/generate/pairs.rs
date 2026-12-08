@@ -916,6 +916,66 @@ impl Pair {
     }
 }
 
+impl Pair {
+    /// The area of the patch of ring face `k` (0 for A, 1 for B) that the blend's contact curve
+    /// on it encloses, on the side of the crossing. The ring's face in its own angles, θ round
+    /// its axis and φ round its tube, has `dA = m(R + m cos φ) dθ dφ`; by Green's theorem the
+    /// patch's area is `|∮ F(φ) dθ|` round the curve, with `F(φ) = m(R φ + m sin φ)`, φ taken
+    /// within a half-turn of the patch's middle so that it runs on smoothly. The curve goes once
+    /// round the line and not round the ring's axis or its tube. A mirror pair's other half is
+    /// the first's image across the plane of `e1` and `e3`, run backwards.
+    pub(super) fn ring_patch(&self, k: usize, blend: Blend) -> f64 {
+        let face = if k == 0 { &self.a } else { &self.b };
+        let &Surf::Torus { o, a, major, minor } = face else {
+            unreachable!("a ring's patch on a face that is not a ring")
+        };
+        let table = self.blend_table(blend);
+        let (end, _) = self.span();
+        let n = cross(self.e1, self.e3);
+        let image = |p: Vec3| sub(p, mul(n, 2.0 * dot(sub(p, self.o), n)));
+        let flip = |v: Vec3| sub(v, mul(n, 2.0 * dot(v, n)));
+        // A frame on the ring: x and y across its axis.
+        let x = unit(off_axis(sub(self.edge_point(0.0), o), a));
+        let y = cross(a, x);
+        let angles = |p: Vec3, v: Vec3| {
+            let d = sub(p, o);
+            let (px, py, pz) = (dot(d, x), dot(d, y), dot(d, a));
+            let rr = px * px + py * py;
+            let theta_dot = (px * dot(v, y) - py * dot(v, x)) / rr;
+            (rr.sqrt() - major, pz, theta_dot)
+        };
+        // The patch's middle in φ, from the mean of the curve's directions round the tube.
+        let mut mean = [0.0; 2];
+        for i in 0..16 {
+            let q = self.contacts_at(blend, end * (i as f64 + 0.5) / 16.0, &table)[k];
+            let (w, h, _) = angles(q, [0.0; 3]);
+            let l = w.hypot(h);
+            mean = [mean[0] + w / l, mean[1] + h / l];
+        }
+        let mid = mean[1].patan2(mean[0]);
+        let f = |w: f64, h: f64| {
+            let (sm, cm) = mid.psin_cos();
+            // φ − mid, in (−π, π].
+            let rel = (h * cm - w * sm).patan2(w * cm + h * sm);
+            let phi = mid + rel;
+            minor * (major * rel + minor * phi.psin())
+        };
+        let g = |t: f64| {
+            let (ps, vs) = self.contacts_moving(blend, t, &table);
+            let (p, v) = (ps[k], vs[k]);
+            let (w, h, td) = angles(p, v);
+            let mut sum = f(w, h) * td;
+            if self.mirror {
+                let (w, h, td) = angles(image(p), mul(flip(v), -1.0));
+                sum += f(w, h) * td;
+            }
+            sum
+        };
+        let size = 2.0 * PI * PI * major * minor;
+        doubling(&g, 0.0, end, 1e-12 * size / end).abs()
+    }
+}
+
 /// `d` as `a x + b y` in the plane of `x` and `y`, by least squares.
 fn coords(d: Vec3, x: Vec3, y: Vec3) -> (f64, f64) {
     let (xx, xy, yy) = (dot(x, x), dot(x, y), dot(y, y));
@@ -973,6 +1033,80 @@ mod tests {
     const Z: Vec3 = [0.0, 0.0, 1.0];
     const X: Vec3 = [1.0, 0.0, 0.0];
     const Y: Vec3 = [0.0, 1.0, 0.0];
+
+    /// The patch of each ring's face that the other holds, by Green's theorem round the sharp
+    /// edge, against the same patch by a direct double integral in the ring's angles: for each
+    /// θ the span of φ the other ring holds, by bisection, and `∫ m(R + m cos φ) dφ` over it in
+    /// closed form.
+    #[test]
+    fn a_ring_s_patch_meets_a_direct_quadrature() {
+        let pair = ring_pair(true);
+        let (major, minor) = (10.0, 3.0);
+        for k in 0..2 {
+            let (own, other) = if k == 0 {
+                (&pair.a, &pair.b)
+            } else {
+                (&pair.b, &pair.a)
+            };
+            let &Surf::Torus { o, a, .. } = own else {
+                unreachable!()
+            };
+            // The ring's angles measured from the direction of the crossing, near the x axis.
+            let x = unit(off_axis(sub([8.0, 0.0, 0.0], o), a));
+            let y = cross(a, x);
+            let point = |theta: f64, phi: f64| {
+                let (st, ct) = theta.psin_cos();
+                let (sp, cp) = phi.psin_cos();
+                let out = add(mul(x, ct), mul(y, st));
+                add(o, add(mul(out, major + minor * cp), mul(a, minor * sp)))
+            };
+            let held = |theta: f64, phi: f64| other.dist(point(theta, phi)) < 0.0;
+            let f = |phi: f64| minor * (major * phi + minor * phi.psin());
+            let span = |theta: f64| {
+                // The tube's inner side, φ = π, faces the crossing; the span is about it.
+                if !held(theta, PI) {
+                    return 0.0;
+                }
+                let edge = |dir: f64| {
+                    let (mut i, mut out) = (PI, PI + dir * PI * 0.999);
+                    for _ in 0..60 {
+                        let m = 0.5 * (i + out);
+                        if held(theta, m) {
+                            i = m;
+                        } else {
+                            out = m;
+                        }
+                    }
+                    0.5 * (i + out)
+                };
+                f(edge(1.0)) - f(edge(-1.0))
+            };
+            let direct = smoothed_over_support(&span, 1.0, 1e-11);
+            let green = pair.ring_patch(k, Blend::Round(0.0));
+            assert!(
+                (green - direct).abs() < 1e-8 * direct,
+                "{k}: {green} {direct}"
+            );
+        }
+    }
+
+    /// The contact on the united rings' faces lies outside the sharp edge's patch; cut, outside
+    /// it on the first ring and inside it on the second.
+    #[test]
+    fn the_rings_contacts_enclose_their_patches() {
+        for union in [true, false] {
+            let pair = ring_pair(union);
+            let sharp = pair.ring_patch(0, Blend::Round(0.0));
+            for blend in [Blend::Round(1.0), Blend::Chamfer(1.0, 0.5)] {
+                let (a, b) = (pair.ring_patch(0, blend), pair.ring_patch(1, blend));
+                assert!(a > sharp + 1.0, "{union} {blend:?}: {a} {sharp}");
+                assert!(
+                    (b > sharp + 1.0) == union && (b - sharp).abs() > 1.0,
+                    "{b} {sharp}"
+                );
+            }
+        }
+    }
 
     fn balls(join: Join, start: [f64; 2]) -> Pair {
         Pair {
@@ -1643,7 +1777,8 @@ pub(super) fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, den
 /// the first (convex); rounded 1, chamfered 1 or chamfered 1 along the first and 0.5 along the
 /// second. The tubes' shared volume is the suite's own integral, along lines parallel to x through
 /// the loop's shadow on the yz plane; the blend's by the tube formula round the line through
-/// (8, 0, 0) along x, which meets each half-plane about it once.
+/// (8, 0, 0) along x, which meets each half-plane about it once. The area: each ring's face, the
+/// patch within the blend's contact on it by [`Pair::ring_patch`], and the blend's face.
 pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
     use crate::generate::{Op, Primitive};
     use crate::model::Frame;
@@ -1655,18 +1790,6 @@ pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::g
     };
     let t = r.range(0.0, TAU);
     let (major, minor) = (10.0, 3.0);
-    let a = Surf::Torus {
-        o: [0.0; 3],
-        a: [0.0, 0.0, 1.0],
-        major,
-        minor,
-    };
-    let b = Surf::Torus {
-        o: [16.0, 0.0, 0.0],
-        a: [0.0, 1.0, 0.0],
-        major,
-        minor,
-    };
     let first = Primitive::Torus {
         frame: Frame::at([0.0; 3]),
         major,
@@ -1682,16 +1805,54 @@ pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::g
         major,
         minor,
     };
-    let shared = rings_shared(a, b);
+    let pair = ring_pair(union);
+    let shared = rings_shared(pair.a, pair.b);
     let ring = 2.0 * PI * PI * major * minor * minor;
     let (base, base_volume) = if union {
         (Shape::bool(Op::Union, first, second), 2.0 * ring - shared)
     } else {
         (Shape::bool(Op::Difference, first, second), ring - shared)
     };
-    let pair = Pair {
-        a,
-        b,
+    let mut drawn = case(
+        &pair,
+        base,
+        base_volume,
+        blend,
+        t,
+        [-13.0, 0.0, 0.0],
+        "fillets/analytic-pairs-off-axis",
+    );
+    // Each ring's face less the patch its contact encloses, the second's patch alone where the
+    // second ring is cut away, and the blend's face.
+    let face = 4.0 * PI * PI * major * minor;
+    let (a, b) = (pair.ring_patch(0, blend), pair.ring_patch(1, blend));
+    let area = if union {
+        2.0 * face - a - b
+    } else {
+        face - a + b
+    };
+    drawn.2.result_area = Some(area + pair.blend_area(blend));
+    drawn
+}
+
+/// The rings of `analytic-pairs-ring-ring`: the first of major radius 10 and minor 3 about z at
+/// the origin, the second the same about y at (16, 0, 0), linked, their tubes crossing about
+/// the x axis near x = 8.
+fn ring_pair(union: bool) -> Pair {
+    let (major, minor) = (10.0, 3.0);
+    Pair {
+        a: Surf::Torus {
+            o: [0.0; 3],
+            a: [0.0, 0.0, 1.0],
+            major,
+            minor,
+        },
+        b: Surf::Torus {
+            o: [16.0, 0.0, 0.0],
+            a: [0.0, 1.0, 0.0],
+            major,
+            minor,
+        },
         join: if union { Join::Union } else { Join::Difference },
         o: [8.0, 0.0, 0.0],
         e1: [0.0, 1.0, 0.0],
@@ -1700,16 +1861,7 @@ pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::g
         // Near the edge at angle 0, as if the tubes were straight there: Newton's method finds it.
         start: [8f64.sqrt(), -1.0],
         mirror: true,
-    };
-    case(
-        &pair,
-        base,
-        base_volume,
-        blend,
-        t,
-        [-13.0, 0.0, 0.0],
-        "fillets/analytic-pairs-off-axis",
-    )
+    }
 }
 
 /// The volume two solids bounded by `a` and `b` share near the origin side of x = 16: over the
