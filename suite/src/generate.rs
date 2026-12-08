@@ -1260,19 +1260,19 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "blend-elliptic-prism-rim",
-        version: 2,
+        version: 3,
         count: 12,
         draw: rims::elliptic_prism_rim,
     },
     FeatureFamily {
         name: "blend-spline-prism-rim",
-        version: 1,
+        version: 2,
         count: 8,
         draw: rims::spline_prism_rim,
     },
     FeatureFamily {
         name: "chamfer-two-elliptic-drum",
-        version: 1,
+        version: 2,
         count: 10,
         draw: rims::elliptic_drum_chamfer_two,
     },
@@ -2556,7 +2556,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "blend-square-hole-rim-in-a-ball",
-        version: 1,
+        version: 2,
         count: 12,
         draw: posts::hole_rim,
     },
@@ -2574,7 +2574,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "blend-elliptic-foot-and-hole",
-        version: 2,
+        version: 3,
         count: 8,
         draw: rims::elliptic_foot_and_hole,
     },
@@ -9163,13 +9163,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "7609442ec144b3ba" {
+        if got != "c04ea6048617e126" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "7609442ec144b3ba");
+        assert_eq!(got, "c04ea6048617e126");
     }
 
     #[test]

@@ -530,7 +530,8 @@ pub(super) fn elliptic_foot_and_hole(r: &mut Rng) -> Drawn {
     let t = r.range(0.0, TAU);
     let (p, ..) = e.at(t);
     let change = outside_change(fillet, size, len);
-    let plate_a = 8.0 * span * span + 16.0 * span * -low;
+    // Top and bottom (2·span)² each, and four sides 2·span by −low.
+    let plate_a = 8.0 * span * span + 8.0 * span * -low;
     let (base, volume, truth, at) = if hole {
         let well = elliptic_prism(e, low - 1.0, 1.0 - low + 1.0);
         let base = Shape::bool(Op::Difference, plate, well);
@@ -1085,6 +1086,50 @@ mod tests {
                 "{changed} {bound}"
             );
         }
+    }
+
+    /// The elliptic foot and hole's stated area, less the blend's change, is the base's: the
+    /// protocol's own areas of the plate box and of the elliptic prism (its perimeter from the
+    /// conic segments, not the suite's quadrature), with the faces the two share taken off.
+    #[test]
+    fn the_elliptic_foot_and_hole_start_from_the_bases_area() {
+        let mut rng = Rng::new(3);
+        let mut seen = [false; 2];
+        for _ in 0..16 {
+            let (base, _, exact) = elliptic_foot_and_hole(&mut rng);
+            let Shape::Bool(op, plate, other) = &base else {
+                panic!("a boolean base")
+            };
+            let (Shape::Prim(plate), Shape::Prim(prism)) = (&**plate, &**other) else {
+                panic!("two primitives")
+            };
+            let Primitive::Extrude { profile, .. } = prism else {
+                panic!("an elliptic prism")
+            };
+            let Step::Act(f) = &exact.chain.as_ref().unwrap()[0] else {
+                panic!("one act")
+            };
+            let Seg::Conic { a, apex, .. } = profile.loops[0][0] else {
+                panic!("a quarter conic")
+            };
+            let e = Ellipse {
+                a: a[0],
+                b: apex[1],
+            };
+            let ab = PI * e.a * e.b;
+            let (fillet, hole) = (f.act == Act::Fillet, *op == Op::Difference);
+            seen[hole as usize] = true;
+            // The plate is 4 deep; the well runs 1 past it each way, the boss stands 6 on it.
+            let wall = |h: f64| elliptic_prism(e, 0.0, h).area() - 2.0 * ab;
+            let want = if hole {
+                plate.area() - 2.0 * ab + wall(4.0)
+            } else {
+                plate.area() + wall(6.0)
+            };
+            let got = exact.result_area.unwrap() - outside_change(fillet, f.size, e.length());
+            assert!((got - want).abs() < 1e-9 * want, "{hole} {got} {want}");
+        }
+        assert_eq!(seen, [true, true]);
     }
 
     /// A round hole's rim rounded: the annulus and the wall lost, the quarter torus
