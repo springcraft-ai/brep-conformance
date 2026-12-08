@@ -552,27 +552,6 @@ mod tests {
         assert!((tube - want).abs() < 1e-8 * want, "{tube} {want}");
     }
 
-    /// The area of the surface `x(t, λ)` over `[a, b] × [0, 1]` by a mesh of `n × m` quads, each
-    /// two flat triangles.
-    fn mesh(x: &impl Fn(f64, f64) -> V, a: f64, b: f64, n: usize, m: usize) -> f64 {
-        let at = |i: usize, j: usize| x(a + (b - a) * i as f64 / n as f64, j as f64 / m as f64);
-        let tri = |p: V, q: V, w: V| norm(cross(sub(q, p), sub(w, p))) / 2.0;
-        let mut sum = 0.0;
-        for i in 0..n {
-            for j in 0..m {
-                let (p, q, w, z) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
-                sum += tri(p, q, w) + tri(p, w, z);
-            }
-        }
-        sum
-    }
-
-    /// [`mesh`] at `n × m` and twice as fine, extrapolated (Richardson): the flat triangles'
-    /// error falls with the square of the step.
-    fn fine(x: &impl Fn(f64, f64) -> V, a: f64, b: f64, n: usize, m: usize) -> f64 {
-        (4.0 * mesh(x, a, b, 2 * n, 2 * m) - mesh(x, a, b, n, m)) / 3.0
-    }
-
     /// The round's and the chamfer's areas against meshes: the ball's arc between its contacts,
     /// the chord between the chamfer's contacts, the crown's band from the edge to the contacts
     /// lifted onto the crown, and the wall above the contact by its polyline. The crown inside
@@ -599,12 +578,12 @@ mod tests {
                 let (sn, co) = (l * kk.pacos()).psin_cos();
                 add(c, scale(add(scale(d1, co), scale(e2, sn)), r))
             };
-            arcs += fine(&ball, ends[k], ends[k + 1], 400, 16);
+            arcs += crate::swept::mesh_area(&ball, ends[k], ends[k + 1], 400, 16);
             let up = |t: f64, l: f64| {
                 let p = ball(t, 0.0);
                 [p[0], p[1], p[2] + l * (TOP - p[2])]
             };
-            wall += fine(&up, ends[k], ends[k + 1], 400, 1);
+            wall += crate::swept::mesh_area(&up, ends[k], ends[k + 1], 400, 1);
         }
         assert!(rel(arcs, got.blend) < 1e-7, "{arcs} {}", got.blend);
         assert!(
@@ -643,18 +622,18 @@ mod tests {
                     let (_, _, _, a, _, q, _) = chamfer_at(d, k, t);
                     add(a, scale(sub(q, a), l))
                 };
-                chords += fine(&chord, w[0], w[1], n, 4);
+                chords += crate::swept::mesh_area(&chord, w[0], w[1], n, 4);
                 let on_crown = |t: f64, l: f64| {
                     let (e, _, _, _, _, q, _) = chamfer_at(d, k, t);
                     let (x, y) = (e[0] + l * (q[0] - e[0]), e[1] + l * (q[1] - e[1]));
                     [x, y, height(x, y)]
                 };
-                band_ += fine(&on_crown, w[0], w[1], n, 4);
+                band_ += crate::swept::mesh_area(&on_crown, w[0], w[1], n, 4);
                 let up = |t: f64, l: f64| {
                     let (_, _, _, a, ..) = chamfer_at(d, k, t);
                     [a[0], a[1], a[2] + l * (TOP - a[2])]
                 };
-                wall += fine(&up, w[0], w[1], n, 1);
+                wall += crate::swept::mesh_area(&up, w[0], w[1], n, 1);
             }
         }
         assert!(rel(chords, got.blend) < 1e-8, "{chords} {}", got.blend);
