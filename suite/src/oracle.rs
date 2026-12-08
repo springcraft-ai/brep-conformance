@@ -328,7 +328,7 @@ fn prim_contains(prim: &Primitive, p: Vec3) -> bool {
     }
 }
 
-pub(crate) fn radical_inverse(mut i: u64, base: u64) -> f64 {
+fn radical_inverse(mut i: u64, base: u64) -> f64 {
     let (mut f, mut r) = (1.0, 0.0);
     while i > 0 {
         f /= base as f64;
