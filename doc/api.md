@@ -664,16 +664,21 @@ An adapter passes on the edge the point names and no other edge.
 Rounds edges. Each named edge is replaced by the surface that a ball of `radius` sweeps as the ball
 rolls along the edge, touching both faces that meet there. Faces that meet smoothly are one face to
 the ball as it rolls along the edge: it rolls across the edge between them, and along earlier
-fillets, which are faces like any other. Where a contact reaches, from the side, a smooth edge with
-an earlier fillet beyond it, the convexities decide. Where the earlier fillet curves the other way
-from this one, a convex fillet onto a concave one or the reverse, the ball rolls over onto it and
-the two join with no crease. Where it curves the same way, the fillet keeps its radius, as if the
-face it touches ran on past the smooth edge, and is trimmed against the earlier fillet, which meets
-it along a crease, as two fillets of one convexity are trimmed at a vertex.
+fillets, which are faces like any other. Where the named chain itself runs on across an earlier
+fillet, the ball rolls along it there. Where instead a contact reaches, from the side, a smooth edge
+that the chain does not cross, the face beyond decides, by how it curves across that edge within the
+ball's reach. Whether that face is an earlier fillet or was made some other way makes no difference.
+Where it curves the other way from this fillet, concave beyond a convex fillet or convex beyond a
+concave one, or does not curve across the edge at all, the ball rolls over onto it and the two join
+with no crease. Where it curves the same way, the fillet keeps its radius, as if the face it touches
+ran on past the smooth edge, and is trimmed against the face beyond, which meets it along a crease,
+as two fillets of one convexity are trimmed at a vertex. Where the face beyond curves both ways
+within the ball's reach, either is a result.
 
 `edges` must name one edge or more, `radius` must be positive, and the ball must fit. The ball fits
 when its contact with each face stays on that face, except where the fillet runs on past a smooth
-edge as above, or swallows a face as described below. At a convex edge, the result is `s` less the
+edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
+described below. At a convex edge, the result is `s` less the
 material between the ball's sweep and the edge. At a concave edge, the result is `s` with the space
 between the ball's sweep and the edge filled. Where the two faces are planes, or surfaces of
 revolution meeting round a circle, the section across the edge is the circle of `radius` tangent to
@@ -719,8 +724,9 @@ narrowing face, the ball does not ride: the fillet runs straight on along its ed
 end, and is cut there by the faces it meets, as at a vertex with one named edge. Where a chain turns
 from convex to concave, the fillet narrows to nothing where the faces meet flush and carries on as
 the other kind. Where the convexity changes at a vertex instead, the chain stops there, and each
-fillet ends as at a vertex with one named edge. That rule decides only where a fillet ends: along
-its run, wherever a face the ball touches ends within the ball's reach, the ball rides the edge
+fillet ends as at a vertex with one named edge. That rule decides only where a fillet ends: at the
+vertex where its chain ends, the table above sets the corner, and the ball rides no edge that meets
+there. Along its run, wherever a face the ball touches ends within the ball's reach, the ball rides the edge
 where it ends, as at a rim, if it can touch that edge, and otherwise runs straight on. Where a chain
 turns more tightly than the ball can follow, the fillet is the envelope of the balls whose centres
 follow the path of centres with its self-crossing cut away. Where that path turns sharply, the
@@ -729,7 +735,8 @@ where α is the angle between the path's two branches there, the result lies, po
 between `s` and what `s` becomes when the ball pivots there, leaving part of a sphere. Outside that
 ball the fillet is as specified. The corner joins the fillets and faces it meets with no crease.
 
-A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets. Where
+A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets, where
+it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away from those creases, where
 the boundary of the result is not the boundary of `s`, the boundary of the result has a tangent
 plane, and shares that tangent plane with each face it meets. A fillet changes nothing farther from
 the named edges than the ball's contacts with their faces. Where a motion leaves `s` and the named
@@ -821,7 +828,10 @@ thumbweight that gives the middle of the section the center radius. The blend sh
 tangent plane and the face's curvature too, so the blend starts as straight as the face. A circular
 fillet bends at once by `1/offset`, and so fails to share the face's curvature. The section at the
 equal-area thumbweight takes off what the ball's round takes off. At a square edge, the center
-radius of that section is about 1.389 times the offset.
+radius of that section is about 1.389 times the offset. Where a face is not a plane, the blend is
+open within limits: it meets each face where the ball of `offset` touches that face, shares that
+face's tangent plane and curvature there, and in each plane square to the edge its section lies
+between the faces' traces and the straight line between the ball's two contacts.
 
 Both lengths must be positive, a ball of `offset` must fit as `fillet` requires, and `center` must
 be a radius that the section takes at some thumbweight between 0 and 1.
@@ -868,12 +878,13 @@ fillets and the patch curvature-continuous throughout. Each fillet is the `fille
 tangent offset `radius` at the equal-area thumbweight, so the fillet meets its faces with their
 curvature and takes off what the round of `radius` does. Each fillet holds that section until
 `setback` from the corner. The patch meets the three fillets and the three faces with their
-curvature as well as their tangent planes. Where fillet i ends, on its section square to its edge
-`setback` from the corner, the boundary bends by the section's center radius round the edge and not
-along it, on both sides of the seam. Across the whole corner, which is its faces, fillets and patch,
-the boundary's curvature changes without a jump. Circular fillets cannot be closed this way. They
-meet their faces with a jump in curvature, and no patch matches both the fillet and the face where a
-fillet's end section meets a face.
+curvature as well as their tangent planes. The patch is open within limits, as `fillet_setback`'s
+is. Where fillet i ends, on its section square to its edge `setback` from the corner, the boundary
+bends by the section's center radius round the edge and not along it, on both sides of the seam.
+Across the whole corner, which is its faces, fillets and patch, the boundary's curvature changes
+without a jump. Circular fillets cannot be closed this way. They meet their faces with a jump in
+curvature, and no patch matches both the fillet and the face where a fillet's end section meets a
+face.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
