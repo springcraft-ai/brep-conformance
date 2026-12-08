@@ -2763,7 +2763,11 @@ fn boundary_gap(p: &Primitive, q: Vec3) -> f64 {
         Primitive::Sphere { radius, .. } => {
             ((l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt() - radius).abs()
         }
-        Primitive::Cylinder { radius, .. } => (l[0].hypot(l[1]) - radius).abs(),
+        // The side and both caps: a plane through the axis cuts the caps along a diameter.
+        Primitive::Cylinder { radius, height, .. } => {
+            let (dr, dz) = (l[0].hypot(l[1]) - radius, (-l[2]).max(l[2] - height));
+            (dr.max(dz).min(0.0) + dr.max(0.0).hypot(dz.max(0.0))).abs()
+        }
         Primitive::Torus { major, minor, .. } => {
             ((l[0].hypot(l[1]) - major).hypot(l[2]) - minor).abs()
         }
@@ -6550,6 +6554,33 @@ mod tests {
                 "B18"
             };
             assert_eq!(v["checks"][0]["clause"], clause);
+        }
+    }
+
+    /// A cylinder's boundary is its side and both caps: the section through its axis runs along
+    /// each cap's diameter, so a point there lies on the boundary. Against the distances by hand:
+    /// the centre is min(r, h/2) from it, a point past the rim's corner is the hypotenuse to it.
+    #[test]
+    fn a_cylinder_s_boundary_holds_its_caps() {
+        let p = Primitive::Cylinder {
+            frame: crate::model::Frame::at([1.0, 2.0, 3.0]),
+            radius: 5.0,
+            height: 10.0,
+        };
+        let at = |l: Vec3| [l[0] + 1.0, l[1] + 2.0, l[2] + 3.0];
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        for (l, want) in [
+            ([0.0, 0.0, 0.0], 0.0),
+            ([2.5, 0.0, 10.0], 0.0),
+            ([0.0, -5.0, 4.0], 0.0),
+            ([0.0, 0.0, 5.0], 5.0),
+            ([0.0, 4.0, 5.0], 1.0),
+            ([0.0, 0.0, 0.5], 0.5),
+            ([8.0, 0.0, 14.0], 5.0),
+            ([0.0, 7.0, 5.0], 2.0),
+        ] {
+            let got = boundary_gap(&p, at(l));
+            assert!(near(got, want), "{l:?}: {got} against {want}");
         }
     }
 }

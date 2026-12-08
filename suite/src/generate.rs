@@ -1788,7 +1788,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "thicken-bores",
-        version: 1,
+        version: 2,
         count: 12,
         draw: faces::thicken_bores,
     },
@@ -3233,7 +3233,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "sections-in-a-face",
-        version: 1,
+        version: 2,
         count: 9,
         draw: asked::section_in_face,
     },
@@ -9163,13 +9163,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "7609442ec144b3ba" {
+        if got != "78b42b8d72192a09" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "7609442ec144b3ba");
+        assert_eq!(got, "78b42b8d72192a09");
     }
 
     #[test]

@@ -377,7 +377,9 @@ pub(super) fn thicken_bores(r: &mut Rng) -> FeatureDraw {
                     .collect(),
                 5.0,
             );
-            let (area, perimeter) = (if t > 0.0 { 10.0 } else { 12.0 }, 26.0);
+            // Outward the L of 6 + 4 by 1 runs 6, 1, 5, 4, 1, 5 round; inward the L of 7 + 5,
+            // 7, 1, 6, 5, 1, 6.
+            let (area, perimeter) = if t > 0.0 { (10.0, 22.0) } else { (12.0, 26.0) };
             let exact = Exact {
                 result_volume: Some(area * 5.0),
                 result_area: Some(2.0 * area + perimeter * 5.0),
@@ -944,6 +946,24 @@ fn every_face_moved(f: Frame, k: usize) -> FeatureDraw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each drawn thickening states the volume and area of the solid it must give, as that
+    /// solid's own measure finds them from its outline: the L's slabs outward have perimeter 22,
+    /// inward 26.
+    #[test]
+    fn thicken_states_the_figures_of_the_solid_it_must_give() {
+        let mut r = Rng::new(3);
+        let mut seen = 0;
+        for _ in 0..64 {
+            let (_, _, want, exact) = thicken_bores(&mut r);
+            let Shape::Prim(p) = want else { continue };
+            let (v, a) = (exact.result_volume.unwrap(), exact.result_area.unwrap());
+            assert!((p.volume() - v).abs() < 1e-9 * v, "{} {v}", p.volume());
+            assert!((p.area() - a).abs() < 1e-9 * a, "{} {a}", p.area());
+            seen += 1;
+        }
+        assert!(seen > 8, "{seen}");
+    }
 
     #[test]
     fn every_face_moved_gives_the_drafts_figures() {
