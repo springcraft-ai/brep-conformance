@@ -1554,6 +1554,85 @@ fn either_shape(
     out
 }
 
+/// Sample points about a blend: of a dense draw over `bx`, the points `sharp`, the solid before
+/// its blends, and the blended solid place differently, each moved by up to `r`, the blends'
+/// largest size, along each axis; at most [`SAMPLES`] of them.
+fn blend_points(
+    sharp: &Shape,
+    r: f64,
+    bx: oracle::Bounds,
+    holds: &impl Fn(Vec3) -> bool,
+) -> Vec<Vec3> {
+    if r <= 0.0 || !r.is_finite() {
+        return Vec::new();
+    }
+    let changed: Vec<Vec3> = oracle::samples(bx, 16 * SAMPLES)
+        .into_iter()
+        .filter(|&p| oracle::contains(sharp, p) != holds(p))
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    oracle::samples(([-r; 3], [r; 3]), SAMPLES)
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let p = changed[(i * 7919) % changed.len()];
+            [p[0] + d[0], p[1] + d[1], p[2] + d[2]]
+        })
+        .collect()
+}
+
+/// The largest size of a blend's act.
+fn act_size(f: &Feature) -> f64 {
+    f.radii.iter().fold(f.size.abs(), |m, x| m.max(x.abs()))
+}
+
+/// A chain's solid with its cuts and joins and none of its blends, and its blends' largest size;
+/// `None` for a chain that moves or mirrors the solid, or has no blend.
+fn chain_sharp(c: &Case, steps: &[crate::generate::Step]) -> Option<(Shape, f64)> {
+    let mut sharp = c.a.clone();
+    let mut r = 0.0_f64;
+    for st in steps {
+        match st {
+            crate::generate::Step::Act(f) => r = r.max(act_size(f)),
+            crate::generate::Step::Cut(t) => sharp = Shape::bool(Op::Difference, sharp, t.clone()),
+            crate::generate::Step::Join(t) => sharp = Shape::bool(Op::Union, sharp, t.clone()),
+            crate::generate::Step::StepRoundTrip => {}
+            _ => return None,
+        }
+    }
+    (r > 0.0).then_some((sharp, r))
+}
+
+/// B15 near the blend: the solid `s` places sample points drawn about the blend as the exact
+/// solid holds them.
+fn b15_near<K: Kernel>(
+    k: &mut K,
+    s: &K::Solid,
+    near: &[Vec3],
+    holds: &impl Fn(Vec3) -> bool,
+) -> Option<(bool, String)> {
+    if near.is_empty() {
+        return None;
+    }
+    let truth: Vec<bool> = near.iter().map(|&p| holds(p)).collect();
+    match placed(k, s, near)? {
+        Ok(gotten) => {
+            let (off, excused) = misplaced(near, &gotten, &truth, holds);
+            Some((
+                tally("sample points placed wrongly", off, 1),
+                format!(
+                    "near the blend: {off} of {} sample points placed differently{}",
+                    near.len(),
+                    excused_words(excused)
+                ),
+            ))
+        }
+        Err(why) => Some((false, why)),
+    }
+}
+
 /// B14, B15, and B41 where the shape's membership is exact: the act's result `g` against `w`.
 fn against_shape<K: Kernel<Solid: Clone + 'static>>(
     k: &mut K,
@@ -1611,6 +1690,12 @@ fn against_shape<K: Kernel<Solid: Clone + 'static>>(
         }
         Some(Err(why)) => check("B15", false, why),
         None => {}
+    }
+    // B15 near the blend: the same, at points drawn where the base and the blended solid differ,
+    // each moved by up to the feature's size, so that the points fall about the blend's faces.
+    let near = blend_points(&c.a, act_size(f), (lo, hi), &holds);
+    if let Some((ok, note)) = blended.as_ref().and_then(|s| b15_near(k, s, &near, &holds)) {
+        check("B15", ok, note);
     }
     // B41 over the result: points of its exact boundary are "on" it, or at a tier `t` the points
     // `t` to either side of each, across the boundary, are in and out as the exact solid holds
@@ -3260,6 +3345,13 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
             }
             Some(Err(why)) => checks.push(record("B15", false, why)),
             None => {}
+        }
+        if let Some((sharp, r)) = chain_sharp(c, steps) {
+            let holds = |q: Vec3| want_holds(c, q);
+            let near = blend_points(&sharp, r, bx, &holds);
+            if let Some((ok, note)) = b15_near(k, &s, &near, &holds) {
+                checks.push(record("B15", ok, note));
+            }
         }
     }
     // B31: at the case's points of the result the normal is the exact one, or none at a crease,
@@ -6456,6 +6548,69 @@ mod tests {
         let want = vec![([0.0; 3], Some([0.0, 0.0, 1.0]))];
         let (ok, _) = normals_judged(&[None], &want);
         assert_eq!(Check::taken("B30", ok, "").tier, "fail");
+    }
+
+    #[test]
+    fn b15_draws_its_second_points_about_the_blend() {
+        // Over the whole part few sample points fall where a round changes the solid; drawn about
+        // the blend, many do, and every point lies within the round's size of one that does.
+        let all = cases(1);
+        let mut seen = 0;
+        for c in all.iter().filter(|c| {
+            c.exact.truth.is_none()
+                && c.feature.as_ref().is_some_and(|f| f.act == Act::Fillet)
+                && matches!(c.b, Shape::Prim(_))
+        }) {
+            let f = c.feature.as_ref().unwrap();
+            let Some(bx) = want_bounds(c) else { continue };
+            let holds = |p: Vec3| want_holds(c, p);
+            let differ = |p: &Vec3| oracle::contains(&c.a, *p) != holds(*p);
+            let near = blend_points(&c.a, act_size(f), bx, &holds);
+            if near.is_empty() {
+                continue;
+            }
+            let spread = oracle::samples(bx, SAMPLES);
+            let share =
+                |ps: &[Vec3]| ps.iter().filter(|p| differ(p)).count() as f64 / ps.len() as f64;
+            assert!(near.len() <= SAMPLES);
+            assert!(
+                share(&near) > 5.0 * share(&spread),
+                "{}: {} about the blend against {} over the part",
+                c.id,
+                share(&near),
+                share(&spread)
+            );
+            seen += 1;
+            if seen == 8 {
+                break;
+            }
+        }
+        assert!(seen > 0, "no plain fillet case");
+    }
+
+    #[test]
+    fn a_chain_that_moves_its_solid_draws_no_points_about_its_blends() {
+        use crate::generate::Step;
+        let c = cases(1).into_iter().next().unwrap();
+        let f = Feature {
+            act: Act::Fillet,
+            points: vec![[0.0; 3]],
+            size: 1.5,
+            pull: None,
+            radii: vec![],
+            matrix: None,
+        };
+        let id = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let cut = Step::Cut(c.b.clone());
+        let (sharp, r) = chain_sharp(&c, &[cut.clone(), Step::Act(f.clone())]).unwrap();
+        assert_eq!(r, 1.5);
+        assert_eq!(sharp, Shape::bool(Op::Difference, c.a.clone(), c.b.clone()));
+        assert!(chain_sharp(&c, &[Step::Move(id), Step::Act(f)]).is_none());
+        assert!(chain_sharp(&c, &[cut]).is_none());
     }
 
     #[test]

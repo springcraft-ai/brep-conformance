@@ -243,6 +243,14 @@ size, two points' share of the box, and the volume bound. B9 allows one point pl
 catches a wrong volume, whether the geometry is wrong or the measurement of it is. B9 catches wrong
 geometry alone.
 
+B15 samples the result's box in the same way, and then asks again at 4096 points about the blend,
+where a blend's faces lie and a uniform sample rarely falls. From a draw of 65536 points of the box
+it keeps those that the solid before its blends and the exact result place differently, and adds to
+one of them each point of a Halton sequence over a cube centred on the origin, twice the blend's
+largest size across. In a chain, the solid before its blends is the base with the chain's cuts and
+joins; a chain that moves or mirrors the solid is not asked again. Each of the two sets allows one
+point placed differently.
+
 Every clause that asks the kernel where sample points lie treats the kernel's classifier the same
 way. If a kernel offers no `classify`, or refuses the call as `unsupported`, the suite does not ask,
 and the check is left out. If a kernel offers `classify` but gives no answer for a solid, it fails
