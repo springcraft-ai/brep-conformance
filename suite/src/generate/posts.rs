@@ -288,8 +288,10 @@ impl Foot {
     }
 
     /// What closes the blend past each side face, `m` its size: at a post's foot, the air past
-    /// the face is cut away; at a hole's rim, the ball past the face is joined back. The cut or
-    /// the joined part, as `(cut, join)`.
+    /// the face is cut away; at a hole's rim, the ball past the face is joined back, on both
+    /// sides of the wall's plane, since a cut's section reaches past that plane over the hole
+    /// and past the side face the ball is solid there too. The cut or the joined part, as
+    /// `(cut, join)`.
     fn ends(&self, m: f64) -> (Vec<Shape>, Vec<Shape>) {
         let (big, x0) = (self.big, self.x0);
         let [y0, y1] = self.ys;
@@ -298,10 +300,11 @@ impl Foot {
             radius: big,
         }
         .into();
+        let over = if self.hole { 3.0 * m } else { 0.0 };
         let past = |lo: f64, hi: f64| {
             let b = self
                 .wall
-                .place_box([x0 - 3.0 * m, lo, 0.0], [x0, hi, big + 2.0 * m]);
+                .place_box([x0 - 3.0 * m, lo, 0.0], [x0 + over, hi, big + 2.0 * m]);
             if self.hole {
                 Shape::bool(Op::Intersection, b, ball.clone())
             } else {
@@ -1708,5 +1711,39 @@ mod tests {
                 chamfers += 1;
             }
         }
+    }
+
+    /// Past a square hole's side faces the rim's blend takes nothing, so there the truth holds a
+    /// point just when the base does: on the suite's own sample of the truth's box, on both sides
+    /// of the blended wall's plane, for each kind of blend.
+    #[test]
+    fn a_hole_rims_truth_takes_nothing_past_the_side_faces() {
+        let mut rng = Rng::new(1 ^ crate::generate::fnv("blend-square-hole-rim-in-a-ball"));
+        let mut acts = std::collections::BTreeSet::new();
+        for _ in 0..24 {
+            let (base, _, exact) = hole_rim(&mut rng);
+            let Step::Act(f) = &exact.chain.as_ref().unwrap()[0] else {
+                panic!("one act")
+            };
+            acts.insert(f.act.word());
+            let Shape::Bool(_, _, hole) = &base else {
+                panic!("a ball less a box")
+            };
+            let Shape::Prim(Primitive::Box { frame, size }) = &**hole else {
+                panic!("a box")
+            };
+            let ys = [frame.origin[1], frame.origin[1] + size[1]];
+            let truth = exact.truth.as_ref().unwrap();
+            let pts = crate::oracle::samples(truth.bounds().unwrap(), 4096);
+            for p in pts.into_iter().filter(|p| p[1] < ys[0] || p[1] > ys[1]) {
+                assert_eq!(
+                    truth.contains(p),
+                    crate::oracle::contains(&base, p),
+                    "{:?} at {p:?}",
+                    f.act
+                );
+            }
+        }
+        assert_eq!(acts.len(), 3, "{acts:?}");
     }
 }

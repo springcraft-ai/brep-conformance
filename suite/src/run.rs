@@ -1351,9 +1351,11 @@ struct Wanted<'c> {
 
 impl<'c> Wanted<'c> {
     fn of(c: &'c Case, base: &Primitive) -> Wanted<'c> {
+        // Where the case has a swept truth, that and the stated figures are the shape, whatever
+        // `b` is.
         let prim = match &c.b {
-            Shape::Prim(p) => Some(p),
-            Shape::Bool(..) => None,
+            Shape::Prim(p) if c.exact.truth.is_none() => Some(p),
+            _ => None,
         };
         let volume = prim.map_or(c.exact.result_volume.unwrap_or(f64::NAN), |p| p.volume());
         let area = prim.map(|p| p.area()).or(c.exact.result_area);
