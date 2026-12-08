@@ -2112,7 +2112,11 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
             let ops =
                 vec![json!({"op": call, "outcome": if r.is_ok() { "done" } else { "refused" }})];
             let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
-            return finish(c, outcome, ops, checks);
+            // The outcome stands as found, as in `refusal`: a refusal as `unsupported` is no
+            // judgement, though its B18 is not met.
+            let mut v = finish(c, outcome, ops, checks);
+            v["outcome"] = json!(outcome.word());
+            return v;
         }
         ReadAs::HeldOrRefused => {
             // A refusal, or a read the kernel's checker finds invalid, is a right answer; a read
@@ -3011,7 +3015,11 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
                             "ms": ms}),
             );
             let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
-            return finish(c, outcome, ops, checks);
+            // The outcome stands as found, as in `refusal`: a refusal as `unsupported` is no
+            // judgement, though its B18 is not met.
+            let mut v = finish(c, outcome, ops, checks);
+            v["outcome"] = json!(outcome.word());
+            return v;
         }
         let r = attempt(|| match (i, st, &c.a) {
             // The base itself joined to its mirror image: the image may be a stand-in.
@@ -5795,6 +5803,52 @@ mod tests {
         }
     }
 
+    /// [`RefusesBlends`], refusing every fillet as the kind given.
+    struct RefusesBlendsAs(Kind);
+
+    impl Kernel for RefusesBlendsAs {
+        type Solid = ();
+        fn supports(&self) -> Vec<String> {
+            RefusesBlends.supports()
+        }
+        fn name(&self) -> String {
+            "refuses-blends-as".into()
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn tolerance(&self) -> f64 {
+            TOLERANCE
+        }
+        fn make(&mut self, _p: &Primitive) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn union(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn intersection(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn difference(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn volume(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(0.0)
+        }
+        fn area(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(0.0)
+        }
+        fn check(&mut self, _s: &()) -> Result<Vec<String>, Refusal> {
+            Ok(Vec::new())
+        }
+        fn transform(&mut self, _s: &(), _m: [[f64; 4]; 3]) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn fillet(&mut self, _s: &(), _edges: &[Vec3], _radius: f64) -> Result<(), Refusal> {
+            Err(Refusal::new(self.0, "not this fillet"))
+        }
+    }
+
     /// A kernel whose solids are the suite's own shapes: a blend gives the shape it was set to
     /// give, with the volume and area stated for it, and points are placed by the suite's own
     /// membership, those within a hair of the boundary on it.
@@ -6083,6 +6137,11 @@ mod tests {
         // The test kernel builds every fillet.
         let v = run_chain(&mut Declines(Kind::Unsupported), c, steps);
         assert_eq!(v["outcome"], "fail", "{v}");
+        // A refusal as unsupported is no judgement either way (api.md, Refusals).
+        let v = run_chain(&mut RefusesBlendsAs(Kind::Unsupported), c, steps);
+        assert_eq!(v["outcome"], "unsupported", "{v}");
+        let v = run_chain(&mut RefusesBlendsAs(Kind::Invalid), c, steps);
+        assert_eq!(v["outcome"], "pass", "{v}");
     }
 
     #[test]
