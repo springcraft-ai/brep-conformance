@@ -587,12 +587,12 @@ pub(super) fn groove_mouth(r: &mut Rng) -> FeatureDraw {
 /// long ending square to itself, with an upright wall along y ≤ 0. Each is drawn as a profile in
 /// xz extruded along y. The floor's top's points: the round's end `p1` and the ramp's end `p2`,
 /// the ramp's direction `t` and the floor's upward normal along it `n`.
-struct Valley {
-    rho: f64,
-    ridge: bool,
+pub(super) struct Valley {
+    pub(super) rho: f64,
+    pub(super) ridge: bool,
 }
 
-const RAMP: f64 = 8.0;
+pub(super) const RAMP: f64 = 8.0;
 
 impl Valley {
     fn sign(&self) -> f64 {
@@ -600,7 +600,7 @@ impl Valley {
     }
 
     /// The ramp's start, its direction and its upward normal, in xz.
-    fn ramp(&self) -> ([f64; 2], [f64; 2], [f64; 2]) {
+    pub(super) fn ramp(&self) -> ([f64; 2], [f64; 2], [f64; 2]) {
         let k = self.sign();
         let (s, c) = (0.5, 0.75f64.sqrt());
         (
@@ -717,6 +717,13 @@ fn valley_area(floor: &Primitive, wall: &Primitive, rho: f64, r: f64, ridge: boo
 /// is at the limit, judged by the closed form if it builds; the one at ρ(1 − 10⁻⁵) lies 10⁻⁵
 /// from it, ten times the `10·ε` band, and must build.
 pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
+    let (ridge, rad) = valley_radius(r);
+    let at = r.range(-9.0, -1.0);
+    valley_foot(ridge, rad, at)
+}
+
+/// Whether the round is a ridge, and the foot's radius, for a valley or ridge of radius 1.
+pub(super) fn valley_radius(r: &mut Rng) -> (bool, f64) {
     let ridge = r.next_u64().is_multiple_of(3);
     let rho = 1.0;
     let rad = match r.next_u64() % 4 {
@@ -725,6 +732,12 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
         2 if !ridge => rho,
         _ => rho * r.range(0.2, if ridge { 2.0 } else { 0.95 }),
     };
+    (ridge, rad)
+}
+
+/// The foot through a valley (or a ridge) of radius 1 rounded `rad`, named at `x = at` on the flat.
+pub(super) fn valley_foot(ridge: bool, rad: f64, at: f64) -> Drawn {
+    let rho = 1.0;
     let v = Valley { rho, ridge };
     let floor = along_y(v.profile(None), 0.0, 6.0);
     let wall = along_y(v.profile(Some(12.0)), 0.0, -5.0);
@@ -813,7 +826,7 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
         result_area: Some(valley_area(&floor, &wall, rho, rad, ridge)),
         chain: Some(vec![Step::Act(blend(
             Act::Fillet,
-            vec![[r.range(-9.0, -1.0), 0.0, 0.0]],
+            vec![[at, 0.0, 0.0]],
             rad,
             vec![],
         ))]),

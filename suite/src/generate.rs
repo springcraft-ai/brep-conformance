@@ -39,6 +39,11 @@ mod slant;
 mod splines;
 mod tight;
 mod vane;
+// Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
+mod drafted_l;
+mod pivot;
+mod two_calls;
+mod valley_walls;
 
 pub use paths::{DIRS, test_path};
 
@@ -927,6 +932,13 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: posts::hole_rims_past_their_limit,
+    },
+    // Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
+    Family {
+        name: "fillet-second-round-wider-than-the-first",
+        version: 1,
+        count: 4,
+        draw: two_calls::second_round_wider_than_the_first,
     },
 ];
 
@@ -3296,6 +3308,49 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: tight::pocket_floor_loop_tight,
+    },
+    // Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
+    Family {
+        name: "fillet-two-calls-at-a-sharp-corner",
+        version: 1,
+        count: 8,
+        draw: two_calls::two_calls_at_a_sharp_corner,
+    },
+    Family {
+        name: "chamfer-beside-a-fillet-at-a-sharp-corner",
+        version: 1,
+        count: 6,
+        draw: two_calls::fillet_and_chamfer_at_a_sharp_corner,
+    },
+    Family {
+        name: "fillet-corners-rounded-by-a-call-then-the-top-loop",
+        version: 1,
+        count: 6,
+        draw: pivot::corners_rounded_by_a_call_then_the_top_loop,
+    },
+    Family {
+        name: "fillet-drafted-box-rims-at-the-corner-radius",
+        version: 1,
+        count: 6,
+        draw: pivot::drafted_box_rims_at_the_corner_radius,
+    },
+    Family {
+        name: "fillet-tilted-floor-rim-at-the-corner-radius",
+        version: 1,
+        count: 4,
+        draw: pivot::tilted_floor_rim_at_the_corner_radius,
+    },
+    Family {
+        name: "fillet-foot-into-end-walls-through-a-valley-round",
+        version: 1,
+        count: 6,
+        draw: valley_walls::foot_into_end_walls,
+    },
+    Family {
+        name: "fillet-drafted-l-rounded-all-over",
+        version: 1,
+        count: 6,
+        draw: drafted_l::drafted_l_rounded_all_over,
     },
 ];
 
@@ -9375,13 +9430,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5918c7a46f5f6f12" {
+        if got != "b1b23cb13c2bc001" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5918c7a46f5f6f12");
+        assert_eq!(got, "b1b23cb13c2bc001");
     }
 
     #[test]
