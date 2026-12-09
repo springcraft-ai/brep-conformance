@@ -3383,7 +3383,7 @@ pub const FAMILIES: &[Family] = &[
         draw: drafted_l::drafted_l_rounded_all_over,
     },
     // Pocket floor loops, a rim over eaves round a house, slight kinks.
-    // Pocket floor loops, a rim over eaves round a house, slight kinks (cover-b).
+    // Pocket floor loops, a rim over eaves round a house, slight kinks.
     Family {
         name: "fillet-pocket-floor-loop-sharp",
         version: 1,
@@ -3483,12 +3483,14 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: crease_lean::down_the_crease_leaning,
-    // The chamfer twin of the eave askew over a rounded rim (cover-b).
+    },
+    // The chamfer twin of the eave askew over a rounded rim.
     Family {
         name: "chamfer-eave-askew-over-a-rounded-rim",
         version: 1,
         count: 6,
         draw: skew_eaves::eave_askew_chamfered,
+    },
     // The post's hole twin: the rod cut from a block whose inside wall leans.
     Family {
         name: "fillet-post-hole-in-a-leaning-wall",
@@ -9581,13 +9583,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "b2ef9d10a383101f" {
+        if got != "d0246fcfdf2cc5fd" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "b2ef9d10a383101f");
+        assert_eq!(got, "d0246fcfdf2cc5fd");
     }
 
     #[test]
