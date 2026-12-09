@@ -1984,6 +1984,26 @@ pub struct Family {
     pub draw: fn(&mut Rng) -> Drawn,
 }
 
+/// A family that enumerates some of its choices by the draw's index, `0..count`, so that each is
+/// drawn whatever the seed; the rest it draws at random as a [`Family`] does.
+pub struct NumberedFamily {
+    pub name: &'static str,
+    pub version: u32,
+    pub count: usize,
+    pub draw: fn(&mut Rng, usize) -> Drawn,
+}
+
+/// The families drawn by index, after [`FAMILIES`].
+pub const NUMBERED_FAMILIES: &[NumberedFamily] = &[
+    // Slight kinks and a real corner between arcs: every kink, each way.
+    NumberedFamily {
+        name: "fillet-slight-kinks-between-arcs",
+        version: 5,
+        count: 28,
+        draw: kinks::kinked_arcs,
+    },
+];
+
 /// A family's two operands and what it knows of their booleans.
 pub type Drawn = (Shape, Shape, Exact);
 
@@ -3411,12 +3431,6 @@ pub const FAMILIES: &[Family] = &[
         draw: eaves::eaves_under_a_rolled_rim,
     },
     Family {
-        name: "fillet-slight-kinks-between-arcs",
-        version: 4,
-        count: 24,
-        draw: kinks::kinked_arcs,
-    },
-    Family {
         name: "fillet-slight-corners-of-a-top-loop",
         version: 1,
         count: 8,
@@ -3534,10 +3548,24 @@ const TOUCHING: [&str; 3] = ["boxes-touching", "spheres-touching", "cones-touchi
 /// Every family's cases for `seed`, in a fixed order.
 pub fn cases(seed: u64) -> Vec<Case> {
     let mut out = Vec::new();
-    for f in FAMILIES {
-        let mut rng = Rng::new(seed ^ fnv(f.name));
-        for _ in 0..f.count {
-            let (a, b, mut exact) = (f.draw)(&mut rng);
+    // A family drawn at random, or one that enumerates some of its choices by the draw's index.
+    enum Draw {
+        Plain(fn(&mut Rng) -> Drawn),
+        Numbered(fn(&mut Rng, usize) -> Drawn),
+    }
+    let plain = FAMILIES
+        .iter()
+        .map(|f| (f.name, f.version, f.count, Draw::Plain(f.draw)));
+    let numbered = NUMBERED_FAMILIES
+        .iter()
+        .map(|f| (f.name, f.version, f.count, Draw::Numbered(f.draw)));
+    for (name, version, count, draw) in plain.chain(numbered) {
+        let mut rng = Rng::new(seed ^ fnv(name));
+        for i in 0..count {
+            let (a, b, mut exact) = match draw {
+                Draw::Plain(d) => d(&mut rng),
+                Draw::Numbered(d) => d(&mut rng, i),
+            };
             for (s, slot) in [(&a, &mut exact.betti_a), (&b, &mut exact.betti_b)] {
                 if let (Shape::Prim(p), None) = (s, *slot) {
                     *slot = prim_betti(p);
@@ -3545,11 +3573,11 @@ pub fn cases(seed: u64) -> Vec<Case> {
             }
             // Operands that share volume, or whose family has them touch, are no distance apart.
             let overlap = exact.intersection_volume.is_some_and(|v| v > 0.0);
-            if exact.distance.is_none() && (overlap || TOUCHING.contains(&f.name)) {
+            if exact.distance.is_none() && (overlap || TOUCHING.contains(&name)) {
                 exact.distance = Some(0.0);
             }
             let motion = rng.motion();
-            let mut key = format!("{}@{}|{}|{}", f.name, f.version, a.key(), b.key());
+            let mut key = format!("{}@{}|{}|{}", name, version, a.key(), b.key());
             // Cases whose operands are stand-ins are told apart by what they hold instead.
             let held = [
                 exact.assembly.as_ref().map(|x| format!("{x:?}")),
@@ -3565,8 +3593,8 @@ pub fn cases(seed: u64) -> Vec<Case> {
                 key = format!("{key}|{:016x}", fnv(&rounded_floats(&h)));
             }
             out.push(Case {
-                id: format!("{}-{:016x}", f.name, fnv(&rounded_floats(&key))),
-                family: f.name,
+                id: format!("{}-{:016x}", name, fnv(&rounded_floats(&key))),
+                family: name,
                 test: "",
                 a,
                 b,
@@ -9604,13 +9632,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "83fd6b9ce29b9b1d" {
+        if got != "2fda4683f85404d0" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "83fd6b9ce29b9b1d");
+        assert_eq!(got, "2fda4683f85404d0");
     }
 
     #[test]
@@ -9722,6 +9750,7 @@ mod tests {
     fn a_seed_draws_the_same_cases_with_unique_ids() {
         let (x, y) = (cases(1), cases(1));
         let all = FAMILIES.iter().map(|f| f.count).sum::<usize>()
+            + NUMBERED_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + FEATURE_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + REFUSAL_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + FEATURE_REFUSALS.iter().map(|f| f.count).sum::<usize>()

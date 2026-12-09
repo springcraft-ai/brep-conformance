@@ -563,6 +563,9 @@ fn bent(rng: &mut Rng, kink: f64, inward: bool) -> Bent {
 const SLIGHT: f64 = PI / 180.0;
 const CORNER: f64 = 15.0 * PI / 180.0;
 
+/// The kinks the plate is drawn at, rad: slight ones the chain runs through, and a real corner.
+const KINKS: [f64; 7] = [1e-8, 1e-7, 1e-6, 1e-5, 5e-4, SLIGHT, CORNER];
+
 impl Bent {
     /// A point on the big arc's rim, and one on the small arc's.
     fn points(&self) -> [Vec3; 2] {
@@ -594,11 +597,12 @@ impl Bent {
 /// named or both, and the corner is the table's for both named: the crossing or the swing at a
 /// turn of the kink, each arc's run Pappus's. At a real corner, 15°, the chain stops at the kink:
 /// the big arc's rim alone, named, is cut by the small arc's cylinder continued, past the kink bent
-/// inward ([`Bent::run_on`]) and short of it bent outward ([`Bent::capped`]).
-pub(super) fn kinked_arcs(rng: &mut Rng) -> Drawn {
-    let kinks = [1e-8, 1e-7, 1e-6, 1e-5, 5e-4, SLIGHT, CORNER];
-    let kink = kinks[(rng.next_u64() % kinks.len() as u64) as usize];
-    let inward = rng.next_u64().is_multiple_of(2);
+/// inward ([`Bent::run_on`]) and short of it bent outward ([`Bent::capped`]). The kink and the
+/// side are enumerated by the draw's index, inward and outward at each kink in turn, so every
+/// kink is drawn each way; the plate and which rims are named are drawn at random.
+pub(super) fn kinked_arcs(rng: &mut Rng, index: usize) -> Drawn {
+    let kink = KINKS[index / 2 % KINKS.len()];
+    let inward = index.is_multiple_of(2);
     let b = bent(rng, kink, inward);
     let through = kink <= SLIGHT;
     let named_both = through && !rng.next_u64().is_multiple_of(3);
@@ -1608,5 +1612,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The default seed draws every kink each way, as the draw's index enumerates them: the
+    /// family's cases, read back from their shapes, hold each kink inward and outward.
+    #[test]
+    fn every_kink_is_drawn_each_way() {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut n = 0;
+        for c in crate::generate::cases(1) {
+            if c.family != "fillet-slight-kinks-between-arcs" {
+                continue;
+            }
+            n += 1;
+            // The plate's outline: the big arc ends at the kink, where the small arc leaves.
+            let Shape::Prim(Primitive::Extrude { profile, .. }) = &c.a else {
+                panic!("{}", c.id)
+            };
+            let lp = &profile.loops[0];
+            let (
+                Seg::Arc {
+                    start: s1,
+                    sweep: w1,
+                    ..
+                },
+                Seg::Arc {
+                    center, start: s2, ..
+                },
+            ) = (&lp[1], &lp[2])
+            else {
+                panic!("{}", c.id)
+            };
+            // The big arc's tangent at its end and the small arc's at its start, both
+            // counter-clockwise: the turn between them, positive inward.
+            let (e1, e2) = (s1 + w1, *s2);
+            let turn = e2 - e1;
+            let inward = turn > 0.0;
+            let kink = turn.abs();
+            let k = KINKS
+                .iter()
+                .position(|&x| (x - kink).abs() < 1e-9 * x.max(1e-6))
+                .unwrap_or_else(|| panic!("{} {kink}", c.id));
+            let _ = center;
+            seen.insert((k, inward));
+        }
+        assert_eq!(n, 28);
+        assert_eq!(seen.len(), 2 * KINKS.len(), "{seen:?}");
     }
 }
