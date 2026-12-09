@@ -302,13 +302,18 @@ fn kernel(run: &Value) -> String {
     run["kernel"]["name"].as_str().unwrap_or("?").to_string()
 }
 
+/// A case's time as the contract defines it: its `time_ms`, which leaves out the B17 round trip
+/// through STEP. A results file written before that was recorded has only its steps' times.
 fn case_ms(c: &Value) -> f64 {
-    c["ops"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|o| o["ms"].as_f64())
-        .sum()
+    c["time_ms"].as_f64().unwrap_or_else(|| {
+        // Summed from 0.0: an empty sum of floats is -0.0, which reads as "-0.0 ms".
+        c["ops"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|o| o["ms"].as_f64())
+            .fold(0.0, |t, ms| t + ms)
+    })
 }
 
 /// A readable name for a test: what it builds and does.
@@ -423,8 +428,11 @@ fn ms_text(ms: f64) -> String {
         format!("{:.1} s", ms / 1000.0)
     } else if ms >= 10.0 {
         format!("{ms:.0} ms")
-    } else {
+    } else if ms >= 1.0 {
         format!("{ms:.1} ms")
+    } else {
+        // Below a millisecond, two decimals, so a fast kernel's time does not read as 0.
+        format!("{ms:.2} ms")
     }
 }
 
@@ -516,9 +524,17 @@ fn stats_of(run: &Value) -> Stats {
 
 fn card(run: &Value, s: &Stats) -> String {
     let k = &run["kernel"];
+    // The kernel's time: the geometric mean of its cases passed at 1e-7, as the results site gives.
+    let time = match crate::report::kernel_times(cases(run)).0.as_f64() {
+        Some(ms) => format!(
+            "<p class=\"readout\">{}</p><p class=\"meta\">geometric mean per passed case</p>",
+            ms_text(ms)
+        ),
+        None => String::new(),
+    };
     format!(
         "<article class=\"card\"><h2>{}</h2><p class=\"meta\">{} · declares {} mm</p>\
-         <p class=\"readout\">{}</p><p class=\"meta\">cases passed</p></article>\n",
+         <p class=\"readout\">{}</p><p class=\"meta\">cases passed</p>{time}</article>\n",
         esc(&kernel(run)),
         esc(k["version"].as_str().unwrap_or("?")),
         k["tolerance"],
@@ -526,14 +542,38 @@ fn card(run: &Value, s: &Stats) -> String {
     )
 }
 
+/// Runs in the results site's order: by the share of cases passed at 1e-7, highest first; then by
+/// the geometric mean time of those cases, fastest first, a run with none last; then by name.
+fn rank(runs: &mut [&Value]) {
+    let key = |r: &Value| {
+        let cases = r["cases"].as_array().map_or(&[][..], |v| v.as_slice());
+        let passed = cases.iter().filter(|c| c["result"] == "1e-7").count();
+        let rate = if cases.is_empty() {
+            0.0
+        } else {
+            passed as f64 / cases.len() as f64
+        };
+        let time = crate::report::kernel_times(cases)
+            .0
+            .as_f64()
+            .unwrap_or(f64::INFINITY);
+        (rate, time, kernel(r).to_lowercase())
+    };
+    runs.sort_by(|a, b| {
+        let (ka, kb) = (key(a), key(b));
+        kb.0.total_cmp(&ka.0)
+            .then(ka.1.total_cmp(&kb.1))
+            .then(ka.2.cmp(&kb.2))
+    });
+}
+
 /// The report page. With `viewer`, the suite's shapes meshed in WebAssembly, every test opens to
 /// show the shape it should produce. Runs are grouped by suite version: the tests compare the runs
 /// on the newest, and runs on earlier versions are listed apart with their scores.
 pub fn page(runs: &[Value], viewer: Option<&[u8]>) -> String {
-    let by_name = |r: &&Value| kernel(r).to_lowercase();
     let mut groups = crate::report::by_suite(runs).into_iter();
     let (_, mut runs) = groups.next().unwrap_or_default();
-    runs.sort_by_key(by_name);
+    rank(&mut runs);
     let earlier: Vec<(&str, Vec<&Value>)> = groups.collect();
     let tol = runs
         .first()
@@ -603,7 +643,8 @@ pub fn page(runs: &[Value], viewer: Option<&[u8]>) -> String {
          is scored on the same cases: its passes over all of them. A case it fails, refuses, does \
          not offer or runs out of time on is not a pass; the tags below say which, for finding \
          the cause. Each test is one situation, named by its path, run as many generated cases. \
-         Times are the median and slowest of the cases a kernel answered.</p>\n"
+         A kernel's time on its card is the geometric mean of the cases it passed; a row's times \
+         are the median and slowest of the cases a kernel answered.</p>\n"
     );
     h += &legend();
     if let Some(r) = runs.first() {
@@ -639,7 +680,7 @@ pub fn page(runs: &[Value], viewer: Option<&[u8]>) -> String {
               scoring. Their scores do not compare with those above, and the tests below leave \
               them out.</p>\n";
         for (version, mut group) in earlier {
-            group.sort_by_key(by_name);
+            rank(&mut group);
             let _ = writeln!(
                 h,
                 "<p class=\"meta\">Suite {}</p>\n<div class=\"cards\">",
@@ -1338,7 +1379,7 @@ const SCRIPT: &str = r#"<script>
   const cls = { p: "pass", s: "short", w: "wrong", n: "none", c: "crash", r: "read", u: "unsup" };
   const time = (ms) => ms >= 10000 ? (ms / 1000).toFixed(0) + " s"
     : ms >= 1000 ? (ms / 1000).toFixed(1) + " s"
-    : ms >= 10 ? ms.toFixed(0) + " ms" : ms.toFixed(1) + " ms";
+    : ms >= 10 ? ms.toFixed(0) + " ms" : ms >= 1 ? ms.toFixed(1) + " ms" : ms.toFixed(2) + " ms";
   const el = (tag, cl, text) => {
     const e = document.createElement(tag);
     if (cl) e.className = cl;
@@ -1546,6 +1587,44 @@ mod tests {
         assert_eq!(judge(&case("timeout")).0, Mark::NoAnswer);
         assert_ne!(Mark::Crash.code(), Mark::Wrong.code());
         assert!(legend().contains("crash"));
+    }
+
+    #[test]
+    fn kernels_are_ranked_by_pass_rate_then_geometric_mean_then_name() {
+        let case = |result: &str, ms: f64| json!({"result": result, "time_ms": ms});
+        let run = |kernel: &str, cases: Vec<Value>| json!({"suite": "1.0.0", "kernel": {"name": kernel}, "cases": cases});
+        let runs = [
+            run("alpha", vec![case("1e-7", 1.0), case("fail", 1.0)]),
+            // Median 1, but geometric mean about 4.6: slower than beta's 2.
+            run(
+                "gamma",
+                vec![case("1e-7", 1.0), case("1e-7", 1.0), case("1e-7", 100.0)],
+            ),
+            run(
+                "beta",
+                vec![case("1e-7", 2.0), case("1e-7", 2.0), case("1e-7", 2.0)],
+            ),
+            run(
+                "delta",
+                vec![case("1e-7", 2.0), case("1e-7", 2.0), case("1e-7", 2.0)],
+            ),
+        ];
+        let page = page(&runs, None);
+        assert!(page.contains(r#""k":["beta","delta","gamma","alpha"]"#));
+        // Each card gives the kernel's geometric mean: beta's cases all took 2 ms.
+        assert!(page.contains("<h2>beta</h2>"));
+        assert!(page.contains("2.0 ms</p><p class=\"meta\">geometric mean per passed case"));
+    }
+
+    #[test]
+    fn a_case_s_time_leaves_out_the_step_round_trip_and_is_never_negative_zero() {
+        let with = json!({"time_ms": 3.0, "ops": [{"ms": 3.0}, {"ms": 40.0}]});
+        assert_eq!(case_ms(&with), 3.0);
+        let old = json!({"ops": [{"ms": 1.0}, {"ms": 2.0}]});
+        assert_eq!(case_ms(&old), 3.0);
+        let none = json!({"ops": []});
+        assert!(case_ms(&none).is_sign_positive());
+        assert_eq!(ms_text(case_ms(&none)), "0.00 ms");
     }
 
     #[test]

@@ -219,7 +219,7 @@ pub const TIME_FLOOR_MS: f64 = 1e-3;
 /// A kernel's time over its passed (1e-7) cases with a time, so no other kernel's results move it:
 /// the geometric mean, each time held to at least [`TIME_FLOOR_MS`], and the median. Null when it
 /// passed no timed case.
-fn kernel_times(cases: &[Value]) -> (Value, Value) {
+pub(crate) fn kernel_times(cases: &[Value]) -> (Value, Value) {
     let mut ms: Vec<f64> = cases
         .iter()
         .filter(|c| c["result"] == "1e-7")
