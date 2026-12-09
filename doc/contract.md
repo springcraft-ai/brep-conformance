@@ -49,10 +49,16 @@ belongs to. A case is one piece of geometry, so it is wrong if any check on it f
 run only count their cases.
 
 **A check** that compares an error with a bound is judged at four tolerances: 1e-7, 1e-6, 1e-5 and
-1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. Its tier is
-the tightest of the four tolerances at which it holds. Some checks do not depend on a tolerance,
-such as a result's validity, its Betti numbers, a point placed on the wrong side, or a refusal that
-was due. Such a check holds at every tier or at none.
+1e-3 mm. Its bound grows with the tolerance in the same way as the volume bound above. A normal's
+bound is an angle of 10 rad per mm of the tolerance: 1e-6 rad at 1e-7 mm, 1e-5 at 1e-6, 1e-4 at 1e-5
+and 1e-2 at 1e-3. A principal curvature's bound is 10 per mm of the tolerance, relative to the
+larger of the curvature and the reciprocal of the solid's size. A point of the exact boundary holds
+at a tier when the kernel places it on the boundary, or places the points that tolerance to either
+side of it, across the boundary, in and out as the exact solid holds them. Its tier is the tightest
+of the four tolerances at which it holds. Some checks do not depend on a tolerance, such as a
+result's validity, its Betti numbers, a point placed on the wrong side, a normal where there is a
+crease or none where there is not, or a refusal that was due. Such a check holds at every tier or at
+none.
 
 **A case** takes the loosest of its checks' tiers. One check that holds only at 1e-3 mm makes the
 case 1e-3, however many of its other checks hold at 1e-7. A case fails if any of its checks holds at
@@ -299,8 +305,9 @@ as its row in the table above says:
 
 - **B18, refusals.** The kernel is given an input that [api.md](api.md#refusals) rules out, and it
   passes only when it refuses the input. The fault is in the shape itself (such as a profile that
-  crosses itself), in one number (such as a radius of zero), or in a point that names no edge or
-  face.
+  crosses itself), in one number (such as a radius below zero), or in a point that names no edge or
+  face. Every such input lies clear of its limit: an input within `10·ε` of a limit is scored as
+  [api.md](api.md#refusals) says, and either answer passes.
 - **B19, Betti numbers.** The suite asks for the Betti numbers where the case knows them. It knows
   them from a primitive's kind, a drilled plate's holes, a solid inside a box, two solids apart, the
   union of two solids that touch (one piece), and a bore flush to a face (a tunnel).
@@ -356,8 +363,10 @@ as its row in the table above says:
   hole's wall straight out from the axis, and the answer must be that point.
 - **B41, points on the boundary** (`boundary-points`). The cases call [`classify`](api.md#classify)
   on a turned primitive, at points of its faces, edges and rims, and at points a hundredth of a
-  millimetre to either side of a face. The points of the first kind are `"on"`. The points to either
-  side are `"in"` and `"out"`.
+  millimetre to either side of a face. The points to either side must be `"in"` and `"out"`. A point
+  of the boundary holds at a tier when it is `"on"`, or when the points that tolerance to either
+  side of it are `"in"` and `"out"` as the exact solid holds them. Those points lie along the face's
+  outward normal or, at a crease, along the sum of the normals of the faces that meet there.
 - **B42, displays** (`displays`). The cases call [`display`](api.md#display) on a box, a cylinder, a
   ball, a cone, a drilled box, a box whose four upright edges are rounded, or a box drawn as a
   prism with one side in two faces, within 0.01 mm. The faces, once joined, must close, with every
@@ -462,7 +471,10 @@ recipe: a kernel without the function is `unsupported` there, and only there.
 
 In a kernel's `hello`, `configuration` states every setting the adapter gives the kernel that is not
 the kernel's default, such as a tolerance, a mode of integration or a mesh's angular deflection. An
-adapter that sets nothing states nothing.
+adapter that sets nothing states nothing. These are the kernel's own settings. The settings api.md
+names, such as `chain_angle`, are part of the functions' definitions: every case is scored at the
+defaults api.md gives them, until the protocol carries the settings
+([#169](https://github.com/springcraft-ai/brep-conformance/issues/169)).
 
 A kernel's `hello` leaves out the functions the kernel does not offer, and the suite does not ask
 for them. A case that needs such a function is `unsupported`. In the other cases, the checks that

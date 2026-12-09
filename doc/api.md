@@ -187,7 +187,10 @@ of `M` and then that row's part of `t`:
 
 A **solid set** is a bounded set of points that is equal to the closure of its interior. It may be
 empty, or it may be several separate pieces. Pieces may touch at points or along curves, but they
-never share an area of boundary, because sharing an area would make them one.
+never share an area of boundary, because sharing an area would make them one. A piece may touch
+itself in the same way. Every function takes a solid that touches itself and must build its result,
+except a blend on an edge where the solid touches itself. There four faces meet, and either pair may
+be the edge's two faces, so a kernel may refuse that blend, or build either piece's blend.
 
 A frame's **local coordinates** `(u, v, w)` name the point `o + u·x + v·y + w·z`. Every constructor
 below defines its solid in local coordinates, and the constructor's frame places the solid.
@@ -211,8 +214,9 @@ Hartmann, "Parametric Gⁿ blending of curves and surfaces", The Visual Computer
 
 A profile's **region** `Ω` is the set of points about which the winding numbers of the profile's
 loops sum to a nonzero value, together with the boundary of that set. No loop may cross another loop
-or itself. `A` is the area of `Ω`, `M` is the first moment `∫∫ u dA` of `Ω`, and `L` is the length
-of the boundary of `Ω`.
+or itself. Loops may touch at isolated points without crossing, as a hole that touches the outline
+does; the solid made from such a profile touches itself there. `A` is the area of `Ω`, `M` is the
+first moment `∫∫ u dA` of `Ω`, and `L` is the length of the boundary of `Ω`.
 
 Every function may **refuse**. To refuse is to decline with a reason instead of returning a result,
 for input that the function does not support or cannot build correctly. A function never returns a
@@ -294,8 +298,8 @@ Makes a ball centred on the frame's origin.
 Makes a ring lying round the frame's z axis: a tube of radius `minor` whose centre runs round a
 circle of radius `major` in the xy plane.
 
-`major > minor > 0` must hold. The result is the set of points where
-`(√(u² + v²) − major)² + w² ≤ minor²`.
+`major > minor > 0` must hold; at `major = minor`, a horn torus, a kernel may build or refuse. The
+result is the set of points where `(√(u² + v²) − major)² + w² ≤ minor²`.
 
 **Example.**
 
@@ -428,7 +432,11 @@ passes smoothly from one section to the next. How the side runs between sections
 interpolate differently, and no tool's interpolation is the answer.
 
 There must be two or more profiles and one height for each profile, and every height must be above
-the one before. Each profile is one loop; sections with holes are not yet specified.
+the one before. A profile may have holes. Every section must have as many holes. Where each hole
+overlaps one hole of the next section, one to one, the two join, so the solid's section at each
+height is that profile, holes included; where they do not pair so, which holes join is open. Holes
+pair by where they are, not by the order the profile lists its loops. How a hole's side runs between
+sections is open, as the outside is.
 
 A section means the profile's region, not the way the profile's loop is written. The result does not
 depend on which segment a loop starts with, nor on how a curve is cut into segments, so the side has
@@ -484,10 +492,10 @@ Carries a profile along a smooth space curve, like a bent pipe or a twisted rib.
 `path` is a clamped B-spline in the frame's coordinates, given by its `degree`, `knots` and control
 points. The path starts at the origin heading along z, with the profile in the xy plane square to
 it. `twist` may be any angle, either way round. The profile's plane stays square to the path. The
-profile's axes follow the path's rotation-minimizing frame, which never turns about the tangent. The
-axes also turn by `twist` more by the end of the path, evenly in arc length. Every profile point
-must be closer to the path than the path's least radius of curvature, and the sweep must never meet
-itself.
+profile's axes follow the path's rotation-minimizing frame, which never turns about the tangent
+(`path_frame`, default `minimal`). The axes also turn by `twist` more by the end of the path, evenly
+in arc length. Every profile point must be closer to the path than the path's least radius of
+curvature, and the sweep must never meet itself.
 
 Let `T` be the tangent, and let `K₁`, `K₂` be the curvature along the profile's turned axes. A
 profile point `(X, Y)` then sweeps a volume element `(1 − K₁X − K₂Y) dA ds`. The volume and moments
@@ -526,8 +534,8 @@ polynomials in `f`, and its area is the integral of `√(1 + (f_u/size[0])² + (
 
 ```text
 > {"cmd": "slab", "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]},
-   "size": [10, 10], "knots_u": [0, 0, 0, 1, 1, 1], "knots_v": [0, 0, 0, 1, 1, 1],
-   "heights": [[5, 5, 5], [5, 7, 5], [5, 5, 5]]}
+   "size": [10, 10], "knots_u": [0, 0, 0, 0, 1, 1, 1, 1], "knots_v": [0, 0, 0, 0, 1, 1, 1, 1],
+   "heights": [[5, 5, 5, 5], [5, 7, 7, 5], [5, 7, 7, 5], [5, 5, 5, 5]]}
 < {"ok": 1}
 ```
 
@@ -628,11 +636,28 @@ point, where ε is the suite's tolerance of 1e-7 mm. A call with a point that na
 Naming an edge by a point does not depend on how any kernel numbers or labels its topology, and a
 test can compute such a point from the solid's definition.
 
-A blend runs along the whole tangent chain of its edge. The chain is the named edge and every edge
-reached from it through vertices where the next edge leaves in the direction in which the last edge
-arrived. The top loop of a prism on a rounded rectangle is one chain, so a point on any edge of that
-loop blends the whole loop. Following the chain is the work of the function, and so of the kernel.
-An adapter passes on the edge the point names and no other edge.
+A blend runs along the whole chain of its edge. The chain is the named edge and every edge reached
+from it through vertices where the next edge leaves within `chain_angle` of the direction in which
+the last edge arrived, and is of the same convexity. Where more than one edge leaves within that
+angle, the chain takes the one nearest in direction; where two are equally near, either is a result.
+The default `chain_angle` is 5° (π/36). It sets only which edges the chain holds: how the blend
+meets faces and edges along the chain is as each function says. Where two edges of the chain meet at
+a kink, a fillet's corner is what `fillet`'s corner table gives with both edges named, and a
+chamfer's cuts run on and are trimmed against each other. `chain_angle` holds for `fillet`,
+`fillet_radii`, `fillet_variable`, `fillet_setback` and the chamfer functions. `fillet_conic`,
+`fillet_g2` and `fillet_setback_g2` follow a chain only through vertices where the next edge leaves
+in the direction in which the last arrived, until this text says what they do at a kink.
+`fillet_faces` and `full_round` name faces, not edges, and have no chain. A kink within 10 rad per
+mm of the tolerance of `chain_angle` (1e-6 rad at 1e-7 mm) is at the limit: the chain may stop there
+or run on, and either is a result. The top loop of a prism on a rounded rectangle is one chain, so a
+point on any edge of that loop blends the whole loop. Following the chain is the work of the
+function, and so of the kernel. An adapter passes on the edge the point names and no other edge.
+
+Some functions have **settings**: conventions on which kernels differ, each named in code where this
+text states its default, as `chain_angle` is above. Besides the blends' settings, `shell` and
+`thicken` have `join` and `sweep_path` has `path_frame`. A kernel is scored at the defaults. The
+protocol does not yet carry the settings; the other values each one takes are listed in issue
+[#169](https://github.com/springcraft-ai/brep-conformance/issues/169).
 
 | Function                                  | Fields                                | Returns |
 | ----------------------------------------- | ------------------------------------- | ------- |
@@ -654,37 +679,103 @@ An adapter passes on the edge the point names and no other edge.
 `fillet(s: Solid, edges: list<Point3>, radius: Length) -> Solid`
 
 Rounds edges. Each named edge is replaced by the surface that a ball of `radius` sweeps as the ball
-rolls along the edge, touching both faces that meet there.
+rolls along the edge, touching both faces that meet there. Faces that meet smoothly are one face to
+the ball as it rolls along the edge: it rolls across the edge between them, and along earlier
+fillets, which are faces like any other. Where the named chain itself runs on across an earlier
+fillet, the ball rolls along it there. Where instead a contact reaches, from the side, a smooth edge
+that the chain does not cross, the face beyond decides, by how it curves across that edge within the
+ball's reach. Whether that face is an earlier fillet or was made some other way makes no difference.
+Where it curves the other way from this fillet, concave beyond a convex fillet or convex beyond a
+concave one, or does not curve across the edge at all, the ball rolls over onto it and the two join
+with no crease (`onto_other`, default `roll`). Where it curves the same way (`onto_same`, default
+`trim`), the fillet keeps its radius, as if the face it touches ran on past the smooth edge, and is
+trimmed against the face beyond, which meets it along a crease, as two fillets of one convexity are
+trimmed at a vertex. Where the face beyond curves both ways within the ball's reach, either is a
+result.
 
 `edges` must name one edge or more, `radius` must be positive, and the ball must fit. The ball fits
-when its contact with each face stays on that face, except where the fillet swallows a face as
-described below. At a convex edge, the result is `s` less the material between the ball's sweep and
-the edge. At a concave edge, the result is `s` with the space between the ball's sweep and the edge
-filled. Where the two faces are planes, or surfaces of revolution meeting round a circle, the
-section across the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it
-was.
+when its contact with each face stays on that face, except where the fillet runs on past a smooth
+edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
+described below. Those exceptions hold where a face ends partway along the run, as at a hole's rim.
+Where a contact lies off its face all along the named edge, and the ball cannot ride the edge where
+that face ends, as on a box's edge filleted wider than one of its faces, the ball does not fit.
+Where the edge curves so tightly that a contact would lie farther from the edge, toward the edge's
+centre of curvature, than the edge's radius of curvature, the ball still fits: the fillet would
+cross itself there, and is as described below for a chain that turns more tightly than the ball can
+follow. At a convex edge, the result is `s` less the material between the ball's sweep and the edge.
+At a concave edge, the result is `s` with the space between the ball's sweep and the edge filled.
+Where the two faces are planes, or surfaces of revolution meeting round a circle, the section across
+the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it was.
 
 A fillet swallows a face too narrow for its ball. Take a narrow face `N` between two faces `A` and
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
 A small enough ball rolls along each edge in turn, touching `A` and `N` along the first edge and `N`
-and `B` along the second, and leaves a strip of `N` between two fillets. A ball too big for that
-cannot touch `N` at all. Resting against `A` and `B` at once, the ball bridges over `N`. The ball
-then rolls touching `A` and `B` alone, and makes one fillet from `A` to `B`. For this, `A` and `B`
-are each continued past the edge shared with `N`, as if `N` were not there. `N` lies wholly in the
-material the ball's sweep removes, so none of `N` is left. The result is the same as the result of
-`fillet` on the solid in which `A` and `B` run on to meet in a single edge, with that edge named.
-For example, a corner chamfered by a hair, with both edges of the chamfer filleted, gives the same
-result as the sharp corner filleted.
+and `B` along the second, and leaves a strip of `N` between two fillets. Where the two contacts on
+`N` would cross, no strip is left. Where `A` and `B`, continued past `N`, meet in an edge of the
+fillet's convexity and the ball fits that edge, the ball bridges over `N`, resting against `A` and
+`B` at once. Otherwise the ball does not fit, as where `A` and `B` are parallel and closer than
+twice `radius`, or open away from each other past `N`. The ball then rolls touching `A` and `B`
+alone, and makes one fillet from `A` to `B`. For this, `A` and `B` are each continued past the edge
+shared with `N`, as if `N` were not there. `N` lies wholly in the material the ball's sweep removes,
+so none of `N` is left. The result is the same as the result of `fillet` on the solid in which `A`
+and `B` run on to meet in a single edge, with that edge named. For example, a corner chamfered by a
+hair, with both edges of the chamfer filleted, gives the same result as the sharp corner filleted.
 
-Where named convex edges meet at a corner, the corner is what the balls touching the edges' faces
-leave. Filleting every edge of a convex solid, or every convex edge of a prism whose concave edges
-all run along its axis, gives the union of the balls of `radius` inside `s`. A box with all twelve
-edges filleted by `r` is the box made `r` smaller on every side and then swelled by `r`. Other
-corners are not yet specified. Whatever closes such a corner, a fillet leaves no crease. Where the
-boundary of the result is not the boundary of `s`, the boundary of the result has a tangent plane,
-and shares that tangent plane with each face it meets. A fillet changes nothing farther than twice
-the radius from the named edges. Where a motion leaves `s` and the named edges as they were round a
-blend, the motion also leaves the result as it was there, within a thousandth of the radius.
+Where a fillet reaches a vertex, the edges that meet there set the corner:
+
+| At the vertex                                                        | The corner                                                                                                                                           |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One named edge                                                       | The fillet runs on and is cut by the face at its end, that face's surface continued (`end`, default `cap`)                                           |
+| Two named edges of one convexity, the third edge sharp, of the other | The ball rolls round the sharp edge, touching it, and the corner is what it leaves there: part of a horn torus where the face it rolls on is a plane |
+| Two named edges of one convexity, the third edge sharp, of the same  | Each fillet runs to its edge's end, and the two are trimmed against each other; the sharp edge carries on between them                               |
+| Every edge named, all convex                                         | What the balls inside `s` leave                                                                                                                      |
+| Every edge named, all concave                                        | What the balls outside `s` leave                                                                                                                     |
+| Named edges of both convexities, one edge the odd one out            | The odd edge's fillet is made first (`order`, default `odd_first`); the other edges, now one smooth chain across it, then roll over it               |
+
+Each row holds with the solid and the space round it exchanged, so a fillet of the concave edges of
+`B − C` gives the same surface as the convex fillet of `C`. Filleting every edge of a convex solid,
+or every convex edge of a prism whose concave edges all run along its axis, gives the union of the
+balls of `radius` inside `s`. A box with all twelve edges filleted by `r` is the box made `r`
+smaller on every side and then swelled by `r`. At a vertex where four or more named edges of both
+convexities meet, with no odd edge out, the corner is open within limits: the result holds every
+point of `s` less a box of `2·radius` about each convex edge near the vertex, and lies within `s`
+and a box of `2·radius` about each concave one.
+
+Where a face the ball touches ends within the ball's reach, as at the rim of a hole through a wall,
+the ball rides the edge where the face ends, touching that edge, on either side of the solid,
+provided it can touch the edge from that side: a ball outside `s` rides a convex edge, and a ball
+inside `s` a concave one (`rim_other`, default `ride`). Where it cannot (`rim_same`, default `cut`),
+as where a convex rim meets the convex edge of a narrowing face, the ball does not ride: the fillet
+runs straight on along its edge to the edge's end, and is cut there by the faces it meets, as at a
+vertex with one named edge. Where riding is impossible, because the edge turns more tightly than the
+ball or other material is in the way, the fillet also runs straight on and is cut (`fallback`,
+default `cut`). Where a chain turns from convex to concave, the fillet narrows to nothing where the
+faces meet flush and carries on as the other kind. Where the convexity changes at a vertex instead,
+the chain stops there, and each fillet ends as at a vertex with one named edge. That rule decides
+only where a fillet ends: at the vertex where its chain ends, the table above sets the corner, and
+the ball rides no edge that meets there, anywhere along its run. Elsewhere along its run, wherever a
+face the ball touches ends within the ball's reach, the ball rides the edge where it ends, as at a
+rim, if it can touch that edge, and otherwise runs straight on. Where a chain turns more tightly
+than the ball can follow, the fillet is the envelope of the balls whose centres follow the path of
+centres with its self-crossing cut away. Where that path turns sharply, the corner is open within
+limits: within a ball centred on the turn, of radius `radius·(1 + 1/sin(α/2))` where α is the angle
+between the path's two branches there, the result lies, point for point, between `s` and what the
+balls leave there. Those are the balls of `radius` on the fillet's side of `s` that touch every face
+the ball touches on both branches of the path there: a pocket's floor or a boss's top, or both
+earlier fillets along a crease. What they leave is `s` with every point within `radius` of those
+faces that none of them reaches filled, at a concave chain, or with every such point that none of
+them covers removed, at a convex one. Where the other faces stand square to a single such face, this
+is the ball pivoting at the turn, leaving part of a sphere. Outside that ball the fillet is as
+specified. The corner joins the fillets and faces it meets with no crease.
+
+A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets, where
+it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away
+from those creases, where the boundary of the result is not the boundary of `s`, the boundary of the
+result has a tangent plane, and shares that tangent plane with each face it meets. A fillet changes
+nothing farther from the named edges than the ball's contacts with their faces, except where the
+corner table above runs it on past the end of a named edge to the face at its end. Where a motion
+leaves `s` and the named edges as they were round a blend, the motion also leaves the result as it
+was there, within a thousandth of the radius.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin. The point names its
 vertical edge at the origin.
@@ -703,9 +794,12 @@ fillets of unequal radii meet at shared corners. `radii` must give one radius fo
 each radius must be as `fillet` requires. Away from those corners, each edge is as `fillet` makes it
 at that edge's radius. The corner itself is open within limits. The result lies, point for point,
 between the solid filleted at the largest of the corner's radii and the solid filleted at the
-smallest: the result holds every point of the first solid and no point outside the second. The
-surface of the result is closed and has no crease: the corner joins every fillet and face it meets
-with their tangent planes. The pieces, tunnels and voids of the result are those of `s`.
+smallest: the result holds every point of the first solid and no point outside the second. At a
+corner of concave edges the solid and the space around it change places: the result holds every
+point of the solid filleted at the smallest radius and no point outside the solid filleted at the
+largest. The surface of the result is closed and has no crease: the corner joins every fillet and
+face it meets with their tangent planes. The pieces, tunnels and voids of the result are those of
+`s`.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -718,15 +812,17 @@ with their tangent planes. The pieces, tunnels and voids of the result are those
 
 `fillet_variable(s: Solid, edge: Point3, from: Point3, r_from: Length, r_to: Length) -> Solid`
 
-Rounds one edge as `fillet` does, but by a ball whose radius changes evenly with length along the
-edge, from `r_from` at the end nearest `from` to `r_to` at the other end. Both radii must be
-positive, the ball must fit all along the edge, and `from` must be nearer one end of the edge than
-the other. The ball touches each face along the line where the foot of the ball's centre falls, and
-the blend meets each face there tangentially. The surface of the blend between those two lines is
-open within limits. The blend has no crease. A ball reaches no farther along the edge than its
-radius. So at each point along the edge, the result lies between the edge filleted at the least
-radius and the edge filleted at the greatest radius that the ball has within a distance of the
-larger of `r_from` and `r_to` from that point.
+Rounds one edge's chain as `fillet` does, but by a ball whose radius changes evenly with length
+along the chain (`law`, default `linear`), from `r_from` at the chain's end nearest `from` to `r_to`
+at the other end. Where the chain is the one edge, as it most often is, its ends are the edge's.
+Both radii must be positive, the ball must fit all along the chain, and `from` must be nearer one
+end of the chain than the other. A closed chain has no end, so there the radii must be equal, and
+the blend is `fillet`'s round at that radius. The ball touches each face along the line where the
+foot of the ball's centre falls, and the blend meets each face there tangentially. The surface of
+the blend between those two lines is open within limits. The blend has no crease. A ball reaches no
+farther along the edge than its radius. So at each point along the edge, the result lies between the
+edge filleted at the least radius and the edge filleted at the greatest radius that the ball has
+within a distance of the larger of `r_from` and `r_to` from that point.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -740,10 +836,12 @@ larger of `r_from` and `r_to` from that point.
 `fillet_conic(s: Solid, edges: list<Point3>, setback: Length, rho: Number) -> Solid`
 
 Rounds edges by a conic instead of a circle. Each named edge is replaced by a blend that meets both
-faces `setback` back from the edge and is tangent to them there. Between planes, the section of the
-blend across the edge is the conic arc from one contact to the other, with its corner on the edge
-and shoulder `rho`. `rho = 0.5` gives a parabola. At a square edge, `rho = √2 − 1` gives a quarter
-circle.
+faces `setback` back from the edge and is tangent to them there. `setback` is the straight distance
+from the edge to the contact, in the plane square to the edge, on curved faces as on flat ones. The
+section of the blend across the edge is the conic arc from one contact to the other with shoulder
+`rho`, and its corner where the faces' tangents at the two contacts cross; between planes that is on
+the edge. On a convex curved face, a conic may stand proud of the face it continues; it is built so.
+`rho = 0.5` gives a parabola. At a square edge, `rho = √2 − 1` gives a quarter circle.
 
 `setback` must be positive, both contacts must be on their faces, and `rho` must satisfy
 `0 < rho < 1`.
@@ -768,7 +866,10 @@ thumbweight that gives the middle of the section the center radius. The blend sh
 tangent plane and the face's curvature too, so the blend starts as straight as the face. A circular
 fillet bends at once by `1/offset`, and so fails to share the face's curvature. The section at the
 equal-area thumbweight takes off what the ball's round takes off. At a square edge, the center
-radius of that section is about 1.389 times the offset.
+radius of that section is about 1.389 times the offset. Where a face is not a plane, the blend is
+open within limits: it meets each face where the ball of `offset` touches that face, shares that
+face's tangent plane and curvature there, and in each plane square to the edge its section lies
+between the faces' traces and the straight line between the ball's two contacts.
 
 Both lengths must be positive, a ball of `offset` must fit as `fillet` requires, and `center` must
 be a radius that the section takes at some thumbweight between 0 and 1.
@@ -815,12 +916,13 @@ fillets and the patch curvature-continuous throughout. Each fillet is the `fille
 tangent offset `radius` at the equal-area thumbweight, so the fillet meets its faces with their
 curvature and takes off what the round of `radius` does. Each fillet holds that section until
 `setback` from the corner. The patch meets the three fillets and the three faces with their
-curvature as well as their tangent planes. Where fillet i ends, on its section square to its edge
-`setback` from the corner, the boundary bends by the section's center radius round the edge and not
-along it, on both sides of the seam. Across the whole corner, which is its faces, fillets and patch,
-the boundary's curvature changes without a jump. Circular fillets cannot be closed this way. They
-meet their faces with a jump in curvature, and no patch matches both the fillet and the face where a
-fillet's end section meets a face.
+curvature as well as their tangent planes. The patch is open within limits, as `fillet_setback`'s
+is. Where fillet i ends, on its section square to its edge `setback` from the corner, the boundary
+bends by the section's center radius round the edge and not along it, on both sides of the seam.
+Across the whole corner, which is its faces, fillets and patch, the boundary's curvature changes
+without a jump. Circular fillets cannot be closed this way. They meet their faces with a jump in
+curvature, and no patch matches both the fillet and the face where a fillet's end section meets a
+face.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -871,12 +973,25 @@ edge with each of the other two.
 `chamfer(s: Solid, edges: list<Point3>, distance: Length) -> Solid`
 
 Bevels edges. Each named edge is cut by the surface through the two lines that lie `distance` back
-from the edge, one along each face.
+from the edge, one along each face. The distance is the straight distance from the edge, in the
+plane square to the edge, not the length along a curved face (`measure`, default `straight`; the
+same setting holds for every chamfer function and for `fillet_conic`'s `setback`).
 
-`edges` must name one edge or more, `distance` must be positive, and each cut must stay on its
-faces. Where the faces are planes, the cut is the plane through those two lines. About a circular
-edge of a solid of revolution, the cut is the cone through the two circles. Corners where chamfered
-edges meet are not yet specified. `s` is left as it was.
+`edges` must name one edge or more, `distance` must be positive, and each cut should stay on its
+faces. A cut that runs off its faces may be refused, or cut as if the faces ran on. Where the faces
+are planes, the cut is the plane through those two lines. About a circular edge of a solid of
+revolution, the cut is the cone through the two circles. Elsewhere the cut is ruled: in each plane
+square to the edge, it is the straight line between the two points where that plane meets the two
+lines. Where the edge ends, the cut runs on and is cut by the face at its end, as a fillet is at one
+named edge. So that the cut does not fold back on itself, each contact's component along the edge's
+principal normal, toward its centre of curvature, must be no greater than the edge's radius of
+curvature. Where a contact lies at exactly that distance, the cut's lines meet there in the centre
+of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full radius.
+Where three or more chamfers meet at a corner in one call, their planes run on to the point where
+they meet or are cut flat across the corner short of it; either is a result (`corner`, default
+`either`). Where three meet, all convex or all concave, the flat is the plane through the three
+points where the chamfers' contact lines cross, one on each of the corner's three faces. Chamfered
+one call after another, they run to the point. `s` is left as it was.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -891,11 +1006,15 @@ edges meet are not yet specified. `s` is left as it was.
 
 Bevels one edge unevenly. The cut runs through two lines: the line `d1` back from the edge along the
 face that `face` names, and the line `d2` back from the edge along the other face that meets there.
-Between planes, the section the cut takes off is the triangle on those two lines. A chamfer given by
+Each distance is the straight distance from the edge, as for `chamfer`. Between planes, the section
+the cut takes off is the triangle on those two lines. Along a chain, `d1` stays on the side of the
+face that `face` names, across each kink. The cut is ruled and ends as `chamfer`'s does, and each of
+its two contacts is held to `chamfer`'s limit at the edge's centre of curvature. A chamfer given by
 a distance and an angle from the named face is a `chamfer_two` with `d2 = d1·tan(angle)`.
 
-Both distances must be positive, each cut must be on its face, and `face` must name one of the two
-faces that meet at the edge.
+Both distances must be positive, each cut should be on its face (a cut that runs off it may be
+refused, or cut as if the face ran on), and `face` must name one of the two faces that meet at the
+edge.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -966,9 +1085,13 @@ onto its offset surface: a plane is moved, and a cylinder's radius is changed. T
 named face are extended or trimmed to meet it. A negative distance pulls the face in.
 
 Where a moved face comes to lie on another face's plane, the two faces merge into one face, and a
-face between them that shrinks to nothing is removed. A step pushed level becomes one top, and a
-slot's wall pushed across to the other wall closes the slot. `faces` must name one face or more,
-`distance` must not be zero, and no face may pass beyond the face it meets.
+face between them that shrinks to nothing is removed. Any other face the move leaves with no area is
+removed too: a ball cut flat, its spherical face pulled in until it no longer reaches the flat,
+loses the flat. A step pushed level becomes one top, and a slot's wall pushed across to the other
+wall closes the slot. A fillet that the move takes to or past its radius drops out, and the faces
+beside it meet in the sharp edge again, as in `shell`. `faces` must name one face or more,
+`distance` must not be zero, and no face may pass beyond the face it meets. A face the move leaves
+with no area is removed, and is not one passed.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin. The point names its top
 face.
@@ -1023,11 +1146,13 @@ Makes the solid that each face the points lie on sweeps as the face moves from w
 distance of `thickness` along its outward normal. The face moves inward where `thickness` is
 negative. The walls of the swept solid are swept along the normals from the face's edges. The input
 solid is not part of the result. A box's face gives a slab. A cylinder's side gives a tube. A ball's
-face gives a spherical shell, and a ring's face gives a hollow ring.
+face gives a spherical shell, and a ring's face gives a hollow ring. Named faces that share an edge
+are thickened together: their moved faces are extended or trimmed to meet, as in `offset_faces`, so
+the slabs join with no notch or overlap between them (`join`, default `extend`).
 
-`faces` must name one face or more, and `thickness` must not be zero. When the face moves inward,
-the thickness must be less than the face's least radius of curvature on that side, so that the swept
-face does not fold.
+`faces` must name one face or more, and `thickness` must not be zero. Where the face moves toward
+its centre of curvature, whichever side that is, `|thickness|` must be less than the face's least
+radius of curvature on that side, so that the swept face does not fold.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1044,11 +1169,15 @@ Hollows the solid to walls of one thickness, open through the named faces.
 
 The result is `s` less a cavity. Every face of `s` but the named ones moves inward along its normal
 by `thickness`, and the moved faces are extended or trimmed to meet each other and the surfaces of
-the named faces, which stay where they are. The cavity is the solid they bound. A face that shrinks
-to nothing as it moves drops out, and the faces round it meet, so a convex round no larger than
-`thickness` leaves a sharp corner. A wall ends flush with an opening, in the surface of the open
-face, and the cavity has a sharp corner inside each concave edge of `s`. With no faces named, the
-walls close round a void. `thickness` must be positive, and the walls must not meet.
+the named faces, which stay where they are (`join`, default `extend`). The cavity is the solid they
+bound. A face that shrinks to nothing as it moves drops out, and the faces round it meet, so a
+convex round no larger than `thickness` leaves a sharp corner. A wall ends flush with an opening, in
+the surface of the open face, and the cavity has a sharp corner inside each concave edge of `s`.
+Where a wall reaches the opening only through a convex round, the moved wall runs straight on to the
+surface of the open face, past the round's moved face, and the cavity ends where it passes outside
+`s`, so the opening widens there. With no faces named, the walls close round a void. `thickness`
+must be positive, and the walls must not cross: a shell so thick that its cavity would have no
+interior is refused.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1114,6 +1243,7 @@ How a refusal is scored, under clause B18 of [contract.md](contract.md):
 | --------------- | -------------------------------- | --------------------------------- |
 | Must be refused | Refuses as `invalid` or `failed` | Pass                              |
 | Must be refused | Returns a solid                  | Fail, however plausible the solid |
+| Is at a limit   | Refuses, or returns a solid      | Pass, the solid judged as built   |
 | Is allowed      | Refuses as `invalid` or `failed` | Refused                           |
 | Either          | Refuses as `unsupported`         | Unsupported: no judgement         |
 | Either          | Crashes or hangs                 | Crash or timeout                  |
@@ -1125,24 +1255,50 @@ marked down for saying plainly what it cannot do, and is not given a pass for an
 judged. An input that has no answer, such as a fillet too big for its faces, is `invalid`, not
 `unsupported`.
 
+**Inputs at a limit.** A limit is a bound on a length, an angle or a ratio that separates the inputs
+a function must build from the inputs it must refuse. Each limit holds with a margin of `10·ε`,
+measured in the geometry: the largest distance any point of the solid, or of the result, would move
+if the input were put exactly onto the limit. For an angle, that is the angle times the distance
+from its pivot; for a ratio, it is the length the ratio sets. An input within that margin of a
+limit, on either side, may be built or refused. A refusal there is not marked down, and a build is
+judged against what the definition gives for the input as sent or at the limit, and passes if it
+meets either: the two differ by no more than the margin. Where the result pinches to a point there,
+as a horn torus does at its centre, its Betti numbers may be those of the closed set or of its
+interior. The input is the number as sent: a float a little below π/2 is below π/2. Outside the
+margin, this table and the definitions decide.
+
+A row of the table holds where the function's construction breaks: where a surface it makes would
+fold, cross itself or turn inside out, where no ball or cut can sit on its faces, or where the
+result would have no interior. Where parts of the result only touch, the result is a solid and the
+function builds it.
+
 The inputs every kernel must refuse:
 
-| Input                                                                             | Functions                                              | Tested |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------ | ------ |
-| A profile whose loops cross themselves or each other                              | Every constructor that takes a profile                 | Yes    |
-| A profile whose hole lies outside it                                              | Every constructor that takes a profile                 | Yes    |
-| A profile that crosses the axis                                                   | `revolve`, `screw`                                     | Yes    |
-| Turns that meet                                                                   | `screw`                                                | Yes    |
-| A tube wider than its ring                                                        | `torus`                                                | Yes    |
-| Heights that do not rise                                                          | `loft_through`                                         | Yes    |
-| A radius or distance too large for the faces it must fit on                       | Every fillet and chamfer                               | Yes    |
-| One radius or distance of several, or a variable fillet's ball, that is too large | `fillet_radii`, `chamfer_distances`, `fillet_variable` | Yes    |
-| A shell as thick as the part                                                      | `shell`                                                | Yes    |
-| A face pushed through the part, or past the face it meets                         | `offset_faces`                                         | Yes    |
-| A side, radius or height of zero, or a side or radius below it                    | `box`, `cylinder`, `sphere`, `extrude`                 | Yes    |
-| A radius or distance of zero or less                                              | `fillet`, `chamfer`                                    | Yes    |
-| A cone with no radius at either end                                               | `cone`                                                 | Yes    |
-| A point that names no edge or face                                                | `fillet`, `chamfer`, `offset_faces`                    | Yes    |
+| Input                                                                 | Functions                                     | Tested |
+| --------------------------------------------------------------------- | --------------------------------------------- | ------ |
+| A profile whose loops cross, or run along, themselves or each other   | Every constructor that takes a profile        | Yes    |
+| A profile whose hole lies outside it                                  | Every constructor that takes a profile        | Yes    |
+| A profile that crosses the axis                                       | `revolve`, `screw`                            | Yes    |
+| Turns that overlap                                                    | `screw`                                       | Yes    |
+| A tube wider than its ring                                            | `torus`                                       | Yes    |
+| Heights that do not rise                                              | `loft_through`                                | Yes    |
+| Sections with different numbers of holes                              | `loft_through`                                | No     |
+| Faces moved through the part                                          | `move_faces`                                  | No     |
+| A profile swept so that the solid overlaps itself                     | `sweep`, `sweep_path`                         | No     |
+| A tolerance below zero                                                | `display`, `mesh`, `project`                  | No     |
+| A draft angle above π/2                                               | `draft`                                       | No     |
+| A height below zero                                                   | `slab`                                        | No     |
+| A variable fillet on a closed chain, with `r_from` and `r_to` unequal | `fillet_variable`                             | No     |
+| Faces that leave a gap wider than `tolerance`                         | `sew`                                         | No     |
+| A radius too large for the faces its ball must fit on                 | Every fillet                                  | Yes    |
+| A chamfer contact lying past its curved edge's centre of curvature    | `chamfer`, `chamfer_two`, `chamfer_distances` | No     |
+| One radius of several, or a variable fillet's ball, that is too large | `fillet_radii`, `fillet_variable`             | Yes    |
+| A shell so thick that its cavity has no interior                      | `shell`                                       | Yes    |
+| A face pushed through the part, or past the face it meets             | `offset_faces`                                | Yes    |
+| A side, radius or height of zero, or a side or radius below it        | `box`, `cylinder`, `sphere`, `extrude`        | Yes    |
+| A radius or distance below zero                                       | `fillet`, `chamfer`                           | Yes    |
+| A cone with no radius at either end                                   | `cone`                                        | Yes    |
+| A point that names no edge or face                                    | `fillet`, `chamfer`, `offset_faces`           | Yes    |
 
 A point names nothing when no edge, or no face, of the solid passes within `10·ε` of the point.
 Where a kernel takes its edges and faces by its own handles, the kernel's adapter finds the handle
@@ -1215,9 +1371,12 @@ box's 6000 to within the shifts.
 
 `read_step(text: string) -> Solid`
 
-Reads the solids that a STEP file holds, together as one solid set. `text` is the contents of a STEP
-file, in AP203, AP214 or AP242. A file written by `write_step` reads back as the same solid, which
-means the same set of points within the tolerance.
+Reads the solids that a STEP file holds, together as one solid set. A file with an instance that
+names a part it does not hold may be refused, or read as the parts it holds. A file whose shells
+bound no solid, such as one whose void shell lies outside its outer shell, must be refused, or read
+as a solid that `check` finds invalid. `text` is the contents of a STEP file, in AP203, AP214 or
+AP242. A file written by `write_step` reads back as the same solid, which means the same set of
+points within the tolerance.
 
 **Example.** The text is the file `write_step` returned for the box.
 
@@ -1333,8 +1492,9 @@ inside it.
 Gives the outward unit normal at each point of the solid's boundary. Where faces meet smoothly, as a
 fillet meets the faces it rounds, the boundary still has a tangent plane, and the normal there is
 the normal of both faces. At a crease, where faces meet at an angle, the boundary has no tangent
-plane, and the answer is null. The answer is also null for a point that is off the boundary by more
-than `10·ε`.
+plane, and the answer is null. A ball's pole has a tangent plane and a normal. A cone's apex, and
+the point where a horn torus closes on itself, have none: null. The answer is also null for a point
+that is off the boundary by more than `10·ε`.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin. The second point lies
 on an edge, a crease.
@@ -1478,7 +1638,9 @@ Pieces that only touch count as one piece here, because the point set is connect
 `section_area(s: Solid, origin: Point3, normal: Vector3) -> Area`
 
 Measures the area, in mm², of the cut that the plane through `origin` square to `normal` makes
-through the solid. The area is zero where the plane misses the solid.
+through the solid. The area is zero where the plane misses the solid. Where the plane lies in a
+face, the cut is all of the plane that the solid holds, the face included: a box cut at its top has
+the top's area, and a step cut at its ledge has the area of the wider part below.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1495,7 +1657,8 @@ Gives the curves that the plane through `origin` square to `normal` cuts from th
 The curves come in pieces, in any order. Each piece is a stretch of one curve, given as two or more
 points along the curve from one end of the stretch to the other. Every point lies on the plane and
 on the boundary, and every chord between consecutive points lies within `tolerance` of the curve.
-`tolerance` must be positive.
+`tolerance` must be positive. Where the plane lies in a face, the curves bound all of the plane that
+the solid holds, as for `section_area`.
 
 The pieces join end to end into closed curves. Each end of a piece lies within `10·ε` of an end of
 another piece, and a piece that is a whole closed curve ends on its first point. A kernel returns
@@ -1658,7 +1821,8 @@ of each are shown.
 
 Finds where a ray meets the solid's faces. It returns the distance from `origin` to each meeting, in
 mm, in any order. `direction` need not be a unit vector. A ray through an edge or a vertex meets
-every face there, and a kernel may list that point once for each face. A client reads meetings
+every face there, and a kernel may list that point once for each face. A ray that touches a face
+without crossing it may be listed there or not; every crossing is listed. A client reads meetings
 within `10·ε` of each other as one crossing. A request may carry many rays at once by giving `rays`,
 a list of `[origin, direction]` pairs, in place of `origin` and `direction`. The reply is then one
 list of distances for each ray, in the rays' order. An adapter that reads only one ray per request
@@ -1685,10 +1849,12 @@ refuses the many-ray form, and the client falls back to one request per ray.
 Moves the solid by `p ↦ M·p + t`, where the rows of `matrix` are `[M | t]`.
 
 `M` must be a similarity: an orthogonal matrix (a rotation or a mirror) times a nonzero scale `c`.
-The result's volume is `|c|³` times the solid's volume, and its area is `c²` times the solid's area.
-A mirror keeps the result a valid solid, with its faces still facing outward. A part is joined to
-its own mirror image by a `transform` and a [`union`](#booleans). Where the part has a face on the
-mirror plane, the part and its image meet face to face.
+`M` counts as one when `‖MᵀM − c²I‖ ≤ 1e-8·c²`; the kernel may use `M` as given or the nearest
+similarity. A matrix further off is no similarity: a kernel may refuse it, or map the solid by it as
+`affine` does. The result's volume is `|c|³` times the solid's volume, and its area is `c²` times
+the solid's area. A mirror keeps the result a valid solid, with its faces still facing outward. A
+part is joined to its own mirror image by a `transform` and a [`union`](#booleans). Where the part
+has a face on the mirror plane, the part and its image meet face to face.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
