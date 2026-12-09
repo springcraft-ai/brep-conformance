@@ -3363,7 +3363,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-drafted-l-rounded-all-over",
-        version: 1,
+        version: 2,
         count: 6,
         draw: drafted_l::drafted_l_rounded_all_over,
     },
