@@ -9,12 +9,15 @@ use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod asked;
+mod ballpath;
 mod bends;
 mod blends;
 mod bodies;
+mod bored;
 mod bowed;
 mod chains;
 mod conics;
+mod crease_run;
 mod crossed;
 mod curved;
 mod cuts;
@@ -39,8 +42,10 @@ mod ride;
 mod rims;
 mod robust;
 mod rolling;
+mod skew_eaves;
 mod slant;
 mod splines;
+mod sunk_post;
 mod tight;
 mod vane;
 
@@ -931,6 +936,13 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: posts::hole_rims_past_their_limit,
+    },
+    // A round run down a crease whose ball cannot touch the earlier rounds from inside.
+    Family {
+        name: "fillet-down-the-crease-too-big",
+        version: 1,
+        count: 4,
+        draw: crease_run::down_the_crease_too_big,
     },
 ];
 
@@ -3332,6 +3344,31 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: knot_cut::cut_across_a_knot_then_blended,
+    },
+    // Rounds whose contacts cross tangent edges, run down creases and meet trimmed: exact.
+    Family {
+        name: "fillet-rim-of-a-bore-across-a-tangent-edge",
+        version: 1,
+        count: 4,
+        draw: bored::rim_across_a_tangent_edge,
+    },
+    Family {
+        name: "fillet-down-the-crease-of-two-earlier-rounds",
+        version: 1,
+        count: 8,
+        draw: crease_run::down_the_crease,
+    },
+    Family {
+        name: "fillet-eave-askew-over-a-rounded-rim",
+        version: 1,
+        count: 4,
+        draw: skew_eaves::eave_askew_over_a_rounded_rim,
+    },
+    Family {
+        name: "fillet-post-sunk-into-a-leaning-wall",
+        version: 1,
+        count: 3,
+        draw: sunk_post::post_sunk_into_a_leaning_wall,
     },
 ];
 
@@ -9411,13 +9448,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "7e3245d68a3ba017" {
+        if got != "9572427d7e4bd52f" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "7e3245d68a3ba017");
+        assert_eq!(got, "9572427d7e4bd52f");
     }
 
     #[test]
