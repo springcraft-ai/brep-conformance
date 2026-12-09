@@ -400,19 +400,31 @@ fn l_case(l: &DraftedL, one: bool) -> Drawn {
         .iter()
         .map(|p| [p[0], p[1], l.h / 2.0])
         .collect();
-    let top = inset(&pts, s)[0];
-    let top = [(top[0] + inset(&pts, s)[1][0]) / 2.0, top[1], l.h];
-    let floor = [l.a / 2.0, 0.0, 0.0];
+    // A point in the middle of each top and each floor edge. The loops turn sharply at every
+    // corner, so no edge's tangent chain runs on to the next: each is named. After the concave
+    // upright alone is rounded, the two edges beside it and the fill's arc between are one chain,
+    // named once, by the first.
+    let mid = |ring: &[[f64; 2]], i: usize, z: f64| {
+        let (p, q) = (ring[i], ring[(i + 1) % 6]);
+        [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, z]
+    };
+    let top_ring = inset(&pts, s);
+    let rims = |skip: Option<usize>| -> Vec<Vec3> {
+        (0..6)
+            .filter(|&i| Some(i) != skip)
+            .flat_map(|i| [mid(&top_ring, i, l.h), mid(&pts, i, 0.0)])
+            .collect()
+    };
     let steps = if one {
         let mut points = uprights;
-        points.extend([top, floor]);
+        points.extend(rims(None));
         vec![Step::Act(blend(Act::Fillet, points, l.r, vec![]))]
     } else {
         let mut rest: Vec<Vec3> = (0..6)
             .filter(|&k| k != CONCAVE)
             .map(|k| uprights[k])
             .collect();
-        rest.extend([top, floor]);
+        rest.extend(rims(Some(CONCAVE)));
         vec![
             Step::Act(blend(Act::Fillet, vec![uprights[CONCAVE]], l.rho, vec![])),
             Step::Act(blend(Act::Fillet, rest, l.r, vec![])),
@@ -515,6 +527,26 @@ mod tests {
             }
             let v = l.figures().0;
             assert!((got - v).abs() < 0.25, "{got} {v}");
+        }
+    }
+
+    /// The loops turn sharply at every corner, so each top and floor edge is named: one call
+    /// names all six uprights and all twelve rim edges; two calls name the concave upright, then
+    /// the rest, the two rim edges beside the fill once for each loop, as one chain with its arc.
+    #[test]
+    fn every_edge_is_named() {
+        for one in [true, false] {
+            let (_, _, e) = l_case(&worked(3.0, 1.5), one);
+            let counts: Vec<usize> = e
+                .chain
+                .unwrap()
+                .iter()
+                .map(|s| match s {
+                    Step::Act(f) => f.points.len(),
+                    _ => 0,
+                })
+                .collect();
+            assert_eq!(counts, if one { vec![18] } else { vec![1, 15] });
         }
     }
 }
