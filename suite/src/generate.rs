@@ -45,6 +45,7 @@ mod rolling;
 mod skew_eaves;
 mod slant;
 mod splines;
+mod sunk_hole;
 mod sunk_post;
 mod tight;
 mod vane;
@@ -3369,6 +3370,13 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 3,
         draw: sunk_post::post_sunk_into_a_leaning_wall,
+    },
+    // The post's hole twin: the rod cut from a block whose inside wall leans.
+    Family {
+        name: "fillet-post-hole-in-a-leaning-wall",
+        version: 1,
+        count: 3,
+        draw: sunk_hole::post_hole_in_a_leaning_wall,
     },
 ];
 
@@ -9448,13 +9456,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "9572427d7e4bd52f" {
+        if got != "9beccbad96c4b6ff" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "9572427d7e4bd52f");
+        assert_eq!(got, "9beccbad96c4b6ff");
     }
 
     #[test]

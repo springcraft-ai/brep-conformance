@@ -367,7 +367,7 @@ impl SunkPost {
     }
 
     /// The area of the wall round's section: the kite less the sector.
-    fn wall_section(&self) -> f64 {
+    pub(super) fn wall_section(&self) -> f64 {
         let f = [0.0, -1.0, 0.0];
         let half = 0.5 * dot(f, self.up()).pacos();
         self.r * self.r * (1.0 / half.ptan() - (PI - 2.0 * half) / 2.0)
@@ -589,7 +589,7 @@ fn spans(kept: Ends, face: u32) -> Spans {
 /// the plane in the tests (volume to 5e-8, area to 3e-5); every lean's fills agree with the
 /// divergence theorem over the faces they add to 3e-8, a check that takes an hour
 /// (`print_post_figures`).
-const POST_FIGURES: [[f64; 2]; 3] = [
+pub(super) const POST_FIGURES: [[f64; 2]; 3] = [
     [1644.2453009180135, 1346.926059549395],
     [1650.6483879216942, 1355.0430978413212],
     [1651.4848070998137, 1347.7767869212662],
