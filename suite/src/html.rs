@@ -524,17 +524,23 @@ fn stats_of(run: &Value) -> Stats {
 
 fn card(run: &Value, s: &Stats) -> String {
     let k = &run["kernel"];
-    // The kernel's time: the geometric mean of its cases passed at 1e-7, as the results site gives.
-    let time = match crate::report::kernel_times(cases(run)).0.as_f64() {
-        Some(ms) => format!(
-            "<p class=\"readout\">{}</p><p class=\"meta\">geometric mean per passed case</p>",
-            ms_text(ms)
+    // The kernel's speed beside its score: the geometric mean of its cases passed at 1e-7, as the
+    // results site gives, said on hover.
+    let (speed, label) = match crate::report::kernel_times(cases(run)).0.as_f64() {
+        Some(ms) => (
+            format!(
+                "<span class=\"speed\" title=\"Geometric mean of the times of the cases passed at \
+                 1e-7\">{}</span>",
+                ms_text(ms)
+            ),
+            "<span>speed</span>",
         ),
-        None => String::new(),
+        None => (String::new(), ""),
     };
     format!(
         "<article class=\"card\"><h2>{}</h2><p class=\"meta\">{} · declares {} mm</p>\
-         <p class=\"readout\">{}</p><p class=\"meta\">cases passed</p>{time}</article>\n",
+         <p class=\"readout split\"><span>{}</span>{speed}</p>\
+         <p class=\"meta split\"><span>cases passed</span>{label}</p></article>\n",
         esc(&kernel(run)),
         esc(k["version"].as_str().unwrap_or("?")),
         k["tolerance"],
@@ -643,7 +649,7 @@ pub fn page(runs: &[Value], viewer: Option<&[u8]>) -> String {
          is scored on the same cases: its passes over all of them. A case it fails, refuses, does \
          not offer or runs out of time on is not a pass; the tags below say which, for finding \
          the cause. Each test is one situation, named by its path, run as many generated cases. \
-         A kernel's time on its card is the geometric mean of the cases it passed; a row's times \
+         A kernel's speed on its card is the geometric mean of the cases it passed; a row's times \
          are the median and slowest of the cases a kernel answered.</p>\n"
     );
     h += &legend();
@@ -1485,6 +1491,8 @@ i.pass { background: var(--pass); }
 .meta { font: 600 9px/1.25 var(--display); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); overflow-wrap: anywhere; }
 .readout { font-size: 22px; line-height: 1.2; white-space: nowrap; }
 .readout .pct { font-size: 11px; }
+.split { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.readout .speed { cursor: help; }
 .scroll { overflow-x: auto; }
 .tree { display: grid; min-width: calc(14rem + var(--cols) * 17rem); }
 .row { display: grid; grid-template-columns: 24rem repeat(var(--cols), minmax(17rem, 1fr)); gap: 16px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -1613,7 +1621,7 @@ mod tests {
         assert!(page.contains(r#""k":["beta","delta","gamma","alpha"]"#));
         // Each card gives the kernel's geometric mean: beta's cases all took 2 ms.
         assert!(page.contains("<h2>beta</h2>"));
-        assert!(page.contains("2.0 ms</p><p class=\"meta\">geometric mean per passed case"));
+        assert!(page.contains("1e-7\">2.0 ms</span>"));
     }
 
     #[test]
