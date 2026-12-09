@@ -9,9 +9,11 @@ use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod asked;
+mod ballpath;
 mod bends;
 mod blends;
 mod bodies;
+mod bored;
 mod chains;
 mod conics;
 mod curved;
@@ -3296,6 +3298,13 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: tight::pocket_floor_loop_tight,
+    },
+    // Rounds whose contacts cross tangent edges, run down creases and meet trimmed: exact.
+    Family {
+        name: "fillet-rim-of-a-bore-across-a-tangent-edge",
+        version: 1,
+        count: 4,
+        draw: bored::rim_across_a_tangent_edge,
     },
 ];
 
@@ -9375,13 +9384,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5918c7a46f5f6f12" {
+        if got != "c187cb72cf60098b" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5918c7a46f5f6f12");
+        assert_eq!(got, "c187cb72cf60098b");
     }
 
     #[test]
