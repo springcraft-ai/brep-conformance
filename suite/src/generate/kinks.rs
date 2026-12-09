@@ -1,11 +1,11 @@
 //! Rims that all but run on: a plate whose plan runs from one arc into a tighter one at a slight
 //! kink, and a box whose top loop turns slight corners, each rim rounded with every edge named.
-//! The contract's chain rule has no angular tolerance: an edge carries a chain on only where it
-//! leaves in the direction the last one arrived, so any kink ends the chain and the corner table
-//! sets the corner. Bent inward the two runs cross and are trimmed against each other; bent outward
-//! the ball rolls round the concave upright. A kernel that takes a kink below its own tolerance for
-//! tangent and runs on through it differs from that by about the swing's own volume, θ·S·x̄, which
-//! is far below the volume bound at the kinks drawn there.
+//! The contract's chain holds the next edge where it leaves within `chain_angle` (5° by default) of
+//! the direction the last one arrived, of the same convexity; where two edges of the chain meet at
+//! a kink, the corner is the table's with both named. Bent inward the two runs cross and are
+//! trimmed against each other; bent outward the ball rolls round the concave upright. Past the
+//! angle the chain stops at the kink, and a rim named alone runs on and is cut there. Within 1e-6
+//! rad of the angle either is a result.
 
 use super::*;
 use crate::portable::Portable;
@@ -211,20 +211,129 @@ impl Bent {
         )
     }
 
-    /// Both rims named: the result's volume and area. Between the arcs the crossing is the
-    /// overlap of the two runs' zones in the wedge of angle θ between their meridians at the
-    /// kink; with walls that curve the overlap differs from the plane corner's by under 1e-9 of
-    /// that term, below 1e-13 mm³ at every kink drawn (the test integrates it), so the plane's
-    /// closed form stands for it.
+    /// Both rims named: the result's volume and area. Bent inward, the two runs, each measured to
+    /// its meridian at the kink, overlap in the wedge of angle θ between those meridians, and the
+    /// crossing takes that overlap back ([`Bent::crossing`]); at the slight kinks, under 1e-3 rad,
+    /// the overlap is the plane corner's closed form to below 1e-13 mm³ (the test integrates it),
+    /// which stands for it there. Bent outward, the ball swings round the concave upright, the
+    /// section turned about it by θ, exact for arcs as for planes.
     pub(super) fn both(&self) -> (f64, f64) {
         let (v0, a0) = self.bare();
         let (v1, a1) = self.run(self.big, self.turn - self.start);
         let (v2, a2) = self.run(self.small, self.sweep);
-        let (vc, ac) = corner(self.r, self.kink, self.inward);
+        let (vc, ac) = if self.inward && self.kink > 1e-3 {
+            self.crossing()
+        } else {
+            corner(self.r, self.kink, self.inward)
+        };
         // Each rim's far end meets an unnamed edge alone, runs on and is cut flush by the radial
         // wall there, which loses the section.
         let (s, _) = section(self.r);
         (v0 - v1 - v2 - vc, a0 + a1 + a2 + ac - 2.0 * s)
+    }
+
+    /// The crossing between the arcs, bent inward, as [`corner`] gives it between planes: what it
+    /// takes back from the runs' sum and what it adds to the area. In the wedge between the two
+    /// meridians at the kink both runs remove material, to the depths `w(y₁)` and `w(y₂)`, `y` a
+    /// point's depth into each circle and `w(y) = r − √(2ry − y²)`; together they remove the
+    /// deeper, so the sum counts `w(max(y₁, y₂))` twice. The top there is lost to both where both
+    /// reach it, and of the two rounds only the deeper removal's is left: the area gains the top
+    /// where `max(y₁, y₂) < r` and `∫ g(min(y)) − g(y₁) − g(y₂)`, `g(y) = r/√(2ry − y²)` the round's
+    /// area over its plan. In polar coordinates about the kink, along rays turned φ from the big
+    /// arc's inward normal toward the small arc's, `ρ = t²` taking out the square roots at the
+    /// kink; each ray split where the deeper circle changes.
+    pub(super) fn crossing(&self) -> (f64, f64) {
+        let r = self.r;
+        let (v, c2, _) = self.joint();
+        let w = |y: f64| r - (2.0 * r * y - y * y).max(0.0).sqrt();
+        let g = |y: f64| r / (2.0 * r * y - y * y).max(1e-300).sqrt();
+        let (s, c) = self.turn.psin_cos();
+        let ray = |phi: f64| {
+            let (sp, cp) = phi.psin_cos();
+            let n = [-(c * cp - s * sp), -(s * cp + c * sp)];
+            move |rho: f64| {
+                let p = [v[0] + rho * n[0], v[1] + rho * n[1]];
+                (
+                    self.big - p[0].phypot(p[1]),
+                    self.small - (p[0] - c2[0]).phypot(p[1] - c2[1]),
+                )
+            }
+        };
+        // For one ray: the overlap, the top both lose, and the rounds' change, each ∫ … ρ dρ.
+        let along = |phi: f64| -> [f64; 3] {
+            let depths = ray(phi);
+            let deeper = |rho: f64| {
+                let (a, b) = depths(rho);
+                a.max(b)
+            };
+            let shallower = |rho: f64| {
+                let (a, b) = depths(rho);
+                a.min(b)
+            };
+            // Where the shallower depth reaches r: past it neither run takes the top, past where
+            // the deeper does no round is left over the ray.
+            let reach = |f: &dyn Fn(f64) -> f64| {
+                let (mut lo, mut hi) = (0.0, 4.0 * r);
+                for _ in 0..80 {
+                    let m = 0.5 * (lo + hi);
+                    if f(m) < r { lo = m } else { hi = m }
+                }
+                0.5 * (lo + hi)
+            };
+            let (near, far) = (reach(&deeper), reach(&shallower));
+            let flip = |rho: f64| {
+                let (a, b) = depths(rho);
+                a > b
+            };
+            let mut knots = vec![0.0, near, far];
+            for k in 1..=256 {
+                let (x0, x1) = (far * (k - 1) as f64 / 256.0, far * k as f64 / 256.0);
+                if flip(x0) != flip(x1) {
+                    let (mut lo, mut hi) = (x0, x1);
+                    for _ in 0..80 {
+                        let m = 0.5 * (lo + hi);
+                        if flip(m) == flip(lo) { lo = m } else { hi = m }
+                    }
+                    knots.push(0.5 * (lo + hi));
+                }
+            }
+            knots.sort_by(f64::total_cmp);
+            let piece = |f: &dyn Fn(f64) -> f64| -> f64 {
+                knots
+                    .windows(2)
+                    .map(|k| integrate(|t| f(t * t) * t * t * 2.0 * t, k[0].sqrt(), k[1].sqrt()))
+                    .sum()
+            };
+            let overlap = piece(&|rho| {
+                if rho < near {
+                    w(deeper(rho).max(0.0))
+                } else {
+                    0.0
+                }
+            });
+            let top = piece(&|rho| if rho < near { 1.0 } else { 0.0 });
+            let rounds = piece(&|rho| {
+                let (a, b) = depths(rho);
+                let one = |y: f64| if y > 0.0 && y < r { g(y) } else { 0.0 };
+                one(a.min(b)) - one(a) - one(b)
+            });
+            [overlap, top, rounds]
+        };
+        // The three integrals meet the same angles: each ray is integrated once, kept for this
+        // call only.
+        let rays = std::cell::RefCell::new(std::collections::HashMap::new());
+        let once = |phi: f64| {
+            *rays
+                .borrow_mut()
+                .entry(phi.to_bits())
+                .or_insert_with(|| along(phi))
+        };
+        let half = self.kink / 2.0;
+        let sum = |k: usize| {
+            integrate(|phi| once(phi)[k], 0.0, half)
+                + integrate(|phi| once(phi)[k], half, self.kink)
+        };
+        (-sum(0), sum(1) + sum(2))
     }
 
     /// The big arc's rim alone named: it runs on past the kink, a torus about the origin, and is
@@ -340,52 +449,113 @@ impl Bent {
     }
 }
 
-/// `fillets/slight-chain-kinks` on arcs: a plate whose rim runs along an arc R₁ about the origin
-/// into an arc R₂ at a kink of 1e-8, 1e-7, 1e-6, 1e-5 or 5e-4 rad, inward or outward, both rim
-/// edges named in one call. Each arc's run is Pappus's; the corner is the crossing or the swing at
-/// a turn of the kink. At 5e-4, also the big arc's rim alone, run on past the kink and cut by the
-/// small arc's cylinder continued; not drawn at smaller kinks, where a kernel's own tangency
-/// tolerance and the contract's exact chain rule part by a whole round, and the suite cannot tell
-/// the kink from tangent at its tightest normal bound.
-pub(super) fn kinked_arcs(rng: &mut Rng) -> Drawn {
-    let kinks = [1e-8, 1e-7, 1e-6, 1e-5, 5e-4];
-    let kink = kinks[(rng.next_u64() % 5) as usize];
-    let bent = Bent {
+/// A plate whose rim runs along an arc about the origin into a tighter one at `kink`, drawn
+/// between the sizes the family uses.
+fn bent(rng: &mut Rng, kink: f64, inward: bool) -> Bent {
+    Bent {
         big: rng.range(25.0, 35.0),
         small: rng.range(5.0, 8.0),
         start: -rng.range(15.0, 25.0).to_radians(),
         turn: rng.range(15.0, 25.0).to_radians(),
         sweep: rng.range(40.0, 60.0).to_radians(),
         kink,
-        inward: rng.next_u64().is_multiple_of(2),
+        inward,
         h: 10.0,
         r: rng.range(0.8, 1.5),
-    };
-    let both = kink < 1e-4 || !rng.next_u64().is_multiple_of(3);
-    let (volume, area) = if both { bent.both() } else { bent.big_alone() };
-    let (_, c2, a2) = bent.joint();
-    let mid = (bent.start + bent.turn) / 2.0;
-    let (sm, cm) = mid.psin_cos();
-    let mut points = vec![[bent.big * cm, bent.big * sm, bent.h]];
-    if both {
-        let (s, c) = (a2 + bent.sweep / 2.0).psin_cos();
-        points.push([c2[0] + bent.small * c, c2[1] + bent.small * s, bent.h]);
     }
-    let base = bent.plate();
-    let want = Shape::bool(Op::Difference, base.clone(), bent.removal(both));
+}
+
+/// The default `chain_angle`, 5°: a chain holds the next edge where it leaves within this of the
+/// direction the last one arrived.
+pub(super) const CHAIN_ANGLE: f64 = 5.0 * PI / 180.0;
+
+impl Bent {
+    /// A point on the big arc's rim, and one on the small arc's.
+    fn points(&self) -> [Vec3; 2] {
+        let (_, c2, a2) = self.joint();
+        let (sm, cm) = ((self.start + self.turn) / 2.0).psin_cos();
+        let (s, c) = (a2 + self.sweep / 2.0).psin_cos();
+        [
+            [self.big * cm, self.big * sm, self.h],
+            [c2[0] + self.small * c, c2[1] + self.small * s, self.h],
+        ]
+    }
+
+    /// The result where the chain holds both rims (`true`) or stops at the kink: its shape, volume
+    /// and area.
+    fn result(&self, through: bool) -> (Shape, f64, f64) {
+        let (volume, area) = if through {
+            self.both()
+        } else {
+            self.big_alone()
+        };
+        let want = Shape::bool(Op::Difference, self.plate(), self.removal(through));
+        (want, volume, area)
+    }
+}
+
+/// `fillets/slight-chain-kinks` on arcs: a plate whose rim runs along an arc R₁ about the origin
+/// into an arc R₂ at a kink, inward or outward, rounded in one call. With `chain_angle` at its
+/// default of 5°, a kink of 1e-8, 1e-7, 1e-6, 1e-5 or 5e-4 rad is within it, so the chain holds
+/// both rims whether one is named or both, and the corner is the table's for both named: the
+/// crossing or the swing at a turn of the kink, each arc's run Pappus's. At 8° the chain stops at
+/// the kink: the big arc's rim alone, named, runs on past it and is cut by the small arc's
+/// cylinder continued.
+pub(super) fn kinked_arcs(rng: &mut Rng) -> Drawn {
+    let kinks = [1e-8, 1e-7, 1e-6, 1e-5, 5e-4, 8f64.to_radians()];
+    let kink = kinks[(rng.next_u64() % kinks.len() as u64) as usize];
+    let inward = rng.next_u64().is_multiple_of(2);
+    let b = bent(rng, kink, inward);
+    let through = kink < CHAIN_ANGLE;
+    let named_both = through && !rng.next_u64().is_multiple_of(3);
+    let (want, volume, area) = b.result(through);
+    let [p, q] = b.points();
+    let points = if named_both { vec![p, q] } else { vec![p] };
     let exact = Exact {
         result_volume: Some(volume),
         result_area: Some(area),
         chain: Some(vec![Step::Act(super::rolling::blend(
             Act::Fillet,
             points,
-            bent.r,
+            b.r,
             vec![],
         ))]),
         variant: Some("fillets/slight-chain-kinks"),
         ..Default::default()
     };
-    (base.into(), want, exact)
+    (b.plate().into(), want, exact)
+}
+
+/// `fillets/slight-chain-kinks` at the chain angle: the plate's big arc's rim alone named, the
+/// kink 1e-6 rad either side of 5°, inward or outward. A kink within 10 rad per mm of the
+/// tolerance of `chain_angle` is at the limit, where the chain may stop or run on and either is a
+/// result: the case states the one its side of the angle gives and, as the shape at the limit, the
+/// other. Neither is a refusal.
+pub(super) fn kink_at_the_chain_angle(rng: &mut Rng) -> FeatureDraw {
+    let below = rng.next_u64().is_multiple_of(2);
+    let kink = CHAIN_ANGLE + if below { -1e-6 } else { 1e-6 };
+    let inward = rng.next_u64().is_multiple_of(2);
+    let b = bent(rng, kink, inward);
+    let (want, volume, area) = b.result(below);
+    let (other, ov, oa) = b.result(!below);
+    let [p, _] = b.points();
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant: Some("fillets/slight-chain-kinks"),
+        limit_shape: Some(LimitShape {
+            b: other,
+            result_volume: Some(ov),
+            result_area: Some(oa),
+        }),
+        ..Default::default()
+    };
+    (
+        b.plate(),
+        super::rolling::blend(Act::Fillet, vec![p], b.r, vec![]),
+        want,
+        exact,
+    )
 }
 
 /// `fillets/slight-chain-kinks` on planes: a box `w × d × h` whose far side is bent at its middle
@@ -894,6 +1064,212 @@ mod tests {
                 }
             }
             assert!(checked > 100, "{checked}");
+        }
+    }
+
+    /// The crossing between the arcs by quadrature: at the slight kinks it is the plane corner's
+    /// closed form, volume and area; at 5° and 8° it parts from it by under 1e-6, the arcs' own
+    /// curvature, and agrees there with the independent script's wedge integrals.
+    #[test]
+    fn the_crossing_by_quadrature_is_the_plane_corner_s_where_slight() {
+        for kink in [1e-5, 5e-4] {
+            let b = worked(kink, true);
+            let (dv, da) = b.crossing();
+            let (pv, pa) = corner(b.r, kink, true);
+            assert!(
+                (dv - pv).abs() < 1e-13 + 1e-9 * pv.abs(),
+                "{kink}: {dv} {pv}"
+            );
+            assert!(
+                (da - pa).abs() < 1e-12 + 1e-8 * pa.abs(),
+                "{kink}: {da} {pa}"
+            );
+        }
+        // The scripts' wedge at 5°, from scipy's quadrature: the overlap (kinks.py) and the area
+        // change (wedge5.py, each ray split where the depths swap and reach r).
+        let b = worked(5f64.to_radians(), true);
+        let (dv, da) = b.crossing();
+        assert!((-dv - 0.004185953344758749).abs() < 1e-11, "{dv}");
+        assert!((da + 0.006182272922146962).abs() < 1e-12, "{da}");
+        let (pv, _) = corner(b.r, b.kink, true);
+        assert!((dv - pv).abs() < 1e-6 && (dv - pv).abs() > 1e-8);
+    }
+
+    /// Where the chain stops at a kink, the big arc's run on past it taken another way: the volume
+    /// by slices at each depth ζ below the top, the plan area the run takes there, `ρ ≥ R − y(ζ)`
+    /// past the kink's meridian and inside the small arc's disc, by Green's theorem round its
+    /// boundary; the top by the same at `ζ = r`; the round by its level circles, `ρ(φ − turn)` times
+    /// the section's arc length per depth; the small wall by depths, the arc of it shallower than
+    /// `y(ζ)`. Against [`Bent::big_alone`] at 8° and 5e-4, each way bent.
+    #[test]
+    fn a_stopped_run_meets_its_slices() {
+        for (kink, inward) in [
+            (8f64.to_radians(), true),
+            (8f64.to_radians(), false),
+            (5e-4, true),
+            (5e-4, false),
+            (5f64.to_radians() + 1e-6, true),
+            (5f64.to_radians() + 1e-6, false),
+        ] {
+            let b = worked(kink, inward);
+            let (r, big, small) = (b.r, b.big, b.small);
+            let (_, c2, _) = b.joint();
+            let y = |z: f64| r - (r * r - (r - z) * (r - z)).max(0.0).sqrt();
+            // Where the circle of radius ρ about the origin meets the small circle, the meeting
+            // at the larger angle within half a radian past the kink.
+            let meet = |rho: f64| -> [f64; 2] {
+                let d = c2[0].hypot(c2[1]);
+                let a = (rho * rho - small * small + d * d) / (2.0 * d);
+                let hh = (rho * rho - a * a).max(0.0).sqrt();
+                let u = [c2[0] / d, c2[1] / d];
+                let pts = [
+                    [a * u[0] - hh * u[1], a * u[1] + hh * u[0]],
+                    [a * u[0] + hh * u[1], a * u[1] - hh * u[0]],
+                ];
+                let ang = |p: [f64; 2]| p[1].atan2(p[0]);
+                *pts.iter()
+                    .filter(|p| ang(**p) > b.turn - 1e-9 && ang(**p) < b.turn + 0.5)
+                    .max_by(|p, q| ang(**p).total_cmp(&ang(**q)))
+                    .unwrap_or(&[big * b.turn.cos(), big * b.turn.sin()])
+            };
+            let plan = |inner: f64| {
+                let (po, pi) = (meet(big), meet(inner));
+                let (fo, fi) = (po[1].atan2(po[0]), pi[1].atan2(pi[0]));
+                let (ao, ai) = (
+                    (po[1] - c2[1]).atan2(po[0] - c2[0]),
+                    (pi[1] - c2[1]).atan2(pi[0] - c2[0]),
+                );
+                let mut da = ai - ao;
+                if da > PI {
+                    da -= 2.0 * PI;
+                } else if da < -PI {
+                    da += 2.0 * PI;
+                }
+                let arc = 0.5
+                    * (small * small * da
+                        + small * (c2[0] * (ai.sin() - ao.sin()) - c2[1] * (ai.cos() - ao.cos())));
+                0.5 * big * big * (fo - b.turn) - 0.5 * inner * inner * (fi - b.turn) + arc
+            };
+            let more = integrate(|t| plan(big - y(t * t)) * 2.0 * t, 0.0, r.sqrt());
+            let top = plan(big - r);
+            // The section's arc length per depth, r/√(2rζ − ζ²), in ζ = t².
+            let round = integrate(
+                |t| {
+                    let z = t * t;
+                    let rho = big - y(z);
+                    let p = meet(rho);
+                    let span = p[1].atan2(p[0]) - b.turn;
+                    rho * span * r / (2.0 * r - z).sqrt() * 2.0
+                },
+                0.0,
+                r.sqrt(),
+            );
+            // The small wall: at depth ζ, the arc from where it enters the big circle to where its
+            // depth into it reaches y(ζ).
+            let depth = |a: f64| big - (c2[0] + small * a.cos()).hypot(c2[1] + small * a.sin());
+            let a2 = b.joint().2;
+            let enters = if inward {
+                a2
+            } else {
+                let (mut lo, mut hi) = (a2 + 1e-9, a2 + 1.0);
+                // Past the kink the wall runs outside the big circle, then back in.
+                let mut probe = a2 + 1e-9;
+                while depth(probe) <= 0.0 && probe < a2 + 1.0 {
+                    lo = probe;
+                    probe = a2 + (probe - a2) * 1.5;
+                }
+                hi = hi.min(probe);
+                for _ in 0..200 {
+                    let m = 0.5 * (lo + hi);
+                    if depth(m) <= 0.0 { lo = m } else { hi = m }
+                }
+                0.5 * (lo + hi)
+            };
+            let reach = |target: f64| {
+                let (mut lo, mut hi) = (enters, enters + 1.0);
+                for _ in 0..200 {
+                    let m = 0.5 * (lo + hi);
+                    if depth(m) < target { lo = m } else { hi = m }
+                }
+                0.5 * (lo + hi)
+            };
+            let wall = integrate(
+                |t| small * (reach(y(t * t)) - enters) * 2.0 * t,
+                0.0,
+                r.sqrt(),
+            );
+            let (v0, a0) = b.bare();
+            let (v1, a1) = b.run(big, b.turn - b.start);
+            let (s, _) = section(r);
+            let (gv, ga) = (v0 - v1 - more, a0 + a1 - top + round - wall - s);
+            let (v, a) = b.big_alone();
+            assert!((gv - v).abs() < 1e-9, "{kink} {inward}: {gv} {v}");
+            assert!((ga - a).abs() < 1e-8, "{kink} {inward}: {ga} {a}");
+        }
+    }
+
+    /// The bent plate's shape at 5° and 8°, both rims and the big one stopped: a point under the
+    /// top is taken where it is in a run's band, past the kink in the big arc's band and in the
+    /// small arc's disc where the chain stops, or within the swing's reach of the upright.
+    #[test]
+    fn a_bent_plate_s_shape_at_wide_kinks() {
+        for kink in [5f64.to_radians(), 8f64.to_radians()] {
+            for inward in [true, false] {
+                for through in [true, false] {
+                    let b = worked(kink, inward);
+                    let (want, _, _) = b.result(through);
+                    let (v, c2, a2) = b.joint();
+                    let w = |hh: f64| b.r - (b.r * b.r - (b.r - hh) * (b.r - hh)).max(0.0).sqrt();
+                    let plan = Profile {
+                        loops: vec![b.outline()],
+                    };
+                    let mut sampler = Rng::new(8);
+                    let mut checked = 0;
+                    for _ in 0..1500 {
+                        let q = [
+                            v[0] + sampler.range(-3.0, 1.0),
+                            v[1] + sampler.range(-2.0, 2.5),
+                            sampler.range(b.h - b.r, b.h),
+                        ];
+                        let p = [q[0], q[1]];
+                        if !plan.contains(p) {
+                            continue;
+                        }
+                        let reach = w(b.h - q[2]);
+                        let a1 = p[1].atan2(p[0]);
+                        let y1 = b.big - p[0].hypot(p[1]);
+                        let al = (p[1] - c2[1]).atan2(p[0] - c2[0]);
+                        let y2 = b.small - (p[0] - c2[0]).hypot(p[1] - c2[1]);
+                        let band1 = (0.0..=reach).contains(&y1);
+                        let mut margin = (y1 - reach).abs().min(y1.abs());
+                        let taken = if through {
+                            let mut t = (a1 <= b.turn && band1) || (al >= a2 && y2 <= reach);
+                            margin = margin.min((y2 - reach).abs());
+                            if !inward && a1 > b.turn && al < a2 {
+                                let d = (p[0] - v[0]).hypot(p[1] - v[1]);
+                                t = d <= reach;
+                                margin = margin.min((d - reach).abs());
+                            }
+                            t
+                        } else {
+                            margin = margin.min(y2.abs());
+                            band1 && (a1 <= b.turn || y2 >= 0.0)
+                        };
+                        margin = margin
+                            .min((a1 - b.turn).abs() * 20.0)
+                            .min((al - a2).abs() * 5.0);
+                        if margin > 1e-6 {
+                            assert_eq!(
+                                oracle::contains(&want, q),
+                                !taken,
+                                "{q:?} {kink} {inward} {through}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                    assert!(checked > 100, "{checked}");
+                }
+            }
         }
     }
 }

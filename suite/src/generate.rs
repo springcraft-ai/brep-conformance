@@ -147,7 +147,8 @@ pub struct Exact {
     /// For a case judged by its closed forms at a limit, whose input lies within `10·ε` of the
     /// limit but not on it: what the definition gives at the limit. A build passes a check that
     /// compares it with the expected shape if it meets either `b` or this. It is no part of the
-    /// case's id.
+    /// case's id. Without `at_limit` a refusal fails: there the definition gives two results and
+    /// no refusal, as at a kink within the band of the chain angle.
     pub limit_shape: Option<LimitShape>,
     /// `a` pinches to a point or touches itself along a line: the Betti numbers of its interior,
     /// which B19 accepts as well as `betti_a`, those of the closed set.
@@ -1872,6 +1873,13 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         count: 8,
         draw: lens_tips::tip_edges_alone,
     },
+    // A kink at the default chain angle, either side of it (cover-b).
+    FeatureFamily {
+        name: "fillet-slight-kink-at-the-chain-angle",
+        version: 1,
+        count: 4,
+        draw: kinks::kink_at_the_chain_angle,
+    },
 ];
 
 /// SplitMix64 (G. L. Steele, D. Lea and C. H. Flood, "Fast splittable pseudorandom number
@@ -3412,8 +3420,8 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-slight-kinks-between-arcs",
-        version: 1,
-        count: 15,
+        version: 2,
+        count: 18,
         draw: kinks::kinked_arcs,
     },
     Family {
@@ -9604,13 +9612,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5c960e4885d65d13" {
+        if got != "2feabe3f34a9a36b" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5c960e4885d65d13");
+        assert_eq!(got, "2feabe3f34a9a36b");
     }
 
     #[test]
