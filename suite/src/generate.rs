@@ -1876,7 +1876,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     // A kink at the default chain angle, either side of it (cover-b).
     FeatureFamily {
         name: "fillet-slight-kink-at-the-chain-angle",
-        version: 1,
+        version: 2,
         count: 4,
         draw: kinks::kink_at_the_chain_angle,
     },
@@ -3420,7 +3420,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "fillet-slight-kinks-between-arcs",
-        version: 2,
+        version: 3,
         count: 18,
         draw: kinks::kinked_arcs,
     },
@@ -9612,13 +9612,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "2feabe3f34a9a36b" {
+        if got != "29cae30a6ae4e80d" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "2feabe3f34a9a36b");
+        assert_eq!(got, "29cae30a6ae4e80d");
     }
 
     #[test]
