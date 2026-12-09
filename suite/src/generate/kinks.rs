@@ -4,8 +4,10 @@
 //! the direction the last one arrived, of the same convexity; where two edges of the chain meet at
 //! a kink, the corner is the table's with both named. Bent inward the two runs cross and are
 //! trimmed against each other; bent outward the ball rolls round the concave upright. Past the
-//! angle the chain stops at the kink, and a rim named alone runs on and is cut there. Within 1e-6
-//! rad of the angle either is a result.
+//! angle the chain stops at the kink, and a rim named alone is cut there by the next wall's
+//! surface continued: bent inward it runs on past the kink into that wall, bent outward that
+//! wall's cylinder continued back cuts its end short of the kink. Within 1e-6 rad of the angle
+//! either is a result.
 
 use super::*;
 use crate::portable::Portable;
@@ -336,14 +338,28 @@ impl Bent {
         (-sum(0), sum(1) + sum(2))
     }
 
-    /// The big arc's rim alone named: it runs on past the kink, a torus about the origin, and is
-    /// cut by the small arc's cylinder continued. At radius ρ = R − u, depth u, the run reaches
-    /// round to `φ(ρ)`, where the circle of ρ about the origin leaves the small arc's disc, so it
-    /// takes `∫ w(u)·(φ(ρ) − turn)·ρ du` more, `w(u) = r − √(2ru − u²)` the section's height. The
-    /// top loses `∫ (φ − turn)ρ du`; the round gains `∫ (φ − turn)ρ r dβ` over its arc; the small
-    /// wall loses `∫ w(y(α))·R₂ dα` along it where its depth `y` into the big circle is under `r`.
-    /// Each by adaptive Gauss–Legendre quadrature, in `u = t²` where `w` turns fast at the wall.
+    /// The big arc's rim alone named, the chain stopped at the kink: the run is cut by the small
+    /// arc's wall, its surface continued (the corner table's row for one named edge). Bent inward
+    /// the upright is convex and the run goes on past the kink, cut there by the small wall
+    /// ([`Bent::run_on`]); bent outward it is concave, and the small wall's cylinder continued back
+    /// from the kink slices the run before it ([`Bent::capped`]).
     pub(super) fn big_alone(&self) -> (f64, f64) {
+        if self.inward {
+            self.run_on()
+        } else {
+            self.capped()
+        }
+    }
+
+    /// The big arc's rim alone named, bent inward: it runs on past the kink, a torus about the
+    /// origin, and is cut by the small arc's cylinder. At radius ρ = R − u, depth u, the run
+    /// reaches round to `φ(ρ)`, where the circle of ρ about the origin leaves the small arc's
+    /// disc, so it takes `∫ w(u)·(φ(ρ) − turn)·ρ du` more, `w(u) = r − √(2ru − u²)` the section's
+    /// height. The top loses `∫ (φ − turn)ρ du`; the round gains `∫ (φ − turn)ρ r dβ` over its
+    /// arc; the small wall loses `∫ w(y(α))·R₂ dα` along it where its depth `y` into the big
+    /// circle is under `r`. Each by adaptive Gauss–Legendre quadrature, in `u = t²` where `w`
+    /// turns fast at the wall.
+    fn run_on(&self) -> (f64, f64) {
         let r = self.r;
         let (v0, a0) = self.bare();
         let (v1, a1) = self.run(self.big, self.turn - self.start);
@@ -422,11 +438,87 @@ impl Bent {
         (v0 - v1 - more, a0 + a1 - top + round - wall - s)
     }
 
+    /// The big arc's rim alone named, bent outward: the upright at the kink is concave, and the
+    /// small arc's cylinder continued back from the kink runs inside the big circle, `y(α)` deep
+    /// at `α` about the small arc's centre, so it cuts the run's end there, and the run leaves the
+    /// part of its section past that cylinder, inside the small disc, as it was. Nothing is taken
+    /// past the kink. At radius ρ = R − u the run keeps the angles from `ψ(ρ)`, where the circle
+    /// of ρ about the origin enters the small disc, to the kink's meridian: it takes
+    /// `∫ w(u)·(turn − ψ(ρ))·ρ du` less than the whole run; the top keeps `∫ (turn − ψ)ρ du`, the
+    /// round loses `∫ (turn − ψ)ρ r dβ`, and the cylinder continued adds the cap
+    /// `∫ w(y(α))·R₂ dα` back from the kink to where `y` reaches `r`.
+    pub(super) fn capped(&self) -> (f64, f64) {
+        let r = self.r;
+        let (v0, a0) = self.bare();
+        let (v1, a1) = self.run(self.big, self.turn - self.start);
+        let (_, c2, a2) = self.joint();
+        let d = c2[0].phypot(c2[1]);
+        let al = c2[1].patan2(c2[0]);
+        let kept = |rho: f64| {
+            let a = (rho * rho + d * d - self.small * self.small) / (2.0 * d * rho);
+            (self.turn - (al - a.clamp(-1.0, 1.0).pacos())).max(0.0)
+        };
+        let w = |u: f64| r - (2.0 * r * u - u * u).max(0.0).sqrt();
+        let root = r.sqrt();
+        let less = integrate(
+            |t| {
+                let u = t * t;
+                w(u) * kept(self.big - u) * (self.big - u) * 2.0 * t
+            },
+            0.0,
+            root,
+        );
+        let top = integrate(
+            |t| {
+                let u = t * t;
+                kept(self.big - u) * (self.big - u) * 2.0 * t
+            },
+            0.0,
+            root,
+        );
+        let round = integrate(
+            |b| {
+                let rho = self.big - r + r * b.pcos();
+                kept(rho) * rho * r
+            },
+            0.0,
+            FRAC_PI_2,
+        );
+        // Back along the small cylinder from the kink, its depth into the big circle.
+        let depth = |a: f64| {
+            let (s, c) = a.psin_cos();
+            self.big - (c2[0] + self.small * c).phypot(c2[1] + self.small * s)
+        };
+        let (mut lo, mut hi) = (a2 - 1.0, a2);
+        for _ in 0..200 {
+            let m = 0.5 * (lo + hi);
+            if depth(m) < r { hi = m } else { lo = m }
+        }
+        let reach = 0.5 * (lo + hi);
+        // The depth grows from nothing at the kink: `α = a2 − t²`.
+        let cap = integrate(
+            |t| w(depth(a2 - t * t).max(0.0)) * self.small * 2.0 * t,
+            0.0,
+            (a2 - reach).sqrt(),
+        );
+        let (s, _) = section(r);
+        (v0 - v1 + less, a0 + a1 - s + top - round + cap)
+    }
+
     /// What the round removes, as primitives.
     fn removal(&self, both: bool) -> Shape {
         let (h, r) = (self.h, self.r);
         let (v, c2, a2) = self.joint();
         let big = ring([0.0, 0.0], self.big, self.start, self.turn, h, r);
+        if !both && !self.inward {
+            // Cut by the small arc's cylinder continued, the run keeps what lies outside it.
+            let cylinder = Primitive::Cylinder {
+                frame: Frame::at([c2[0], c2[1], h - r - 1.0]),
+                radius: self.small,
+                height: r + 2.0,
+            };
+            return Shape::bool(Op::Difference, big, cylinder);
+        }
         if !both {
             let on = Shape::bool(
                 Op::Intersection,
@@ -499,8 +591,8 @@ impl Bent {
 /// default of 5°, a kink of 1e-8, 1e-7, 1e-6, 1e-5 or 5e-4 rad is within it, so the chain holds
 /// both rims whether one is named or both, and the corner is the table's for both named: the
 /// crossing or the swing at a turn of the kink, each arc's run Pappus's. At 8° the chain stops at
-/// the kink: the big arc's rim alone, named, runs on past it and is cut by the small arc's
-/// cylinder continued.
+/// the kink: the big arc's rim alone, named, is cut by the small arc's cylinder continued, past
+/// the kink bent inward ([`Bent::run_on`]) and short of it bent outward ([`Bent::capped`]).
 pub(super) fn kinked_arcs(rng: &mut Rng) -> Drawn {
     let kinks = [1e-8, 1e-7, 1e-6, 1e-5, 5e-4, 8f64.to_radians()];
     let kink = kinks[(rng.next_u64() % kinks.len() as u64) as usize];
@@ -675,11 +767,13 @@ mod tests {
             assert!((gv - v).abs() < 1e-8, "{k} {inward}: {gv} {v}");
             assert!((ga - a).abs() < 1e-8, "{k} {inward}: {ga} {a}");
         }
-        for (inward, v, a) in [
-            (true, 3293.4138950915094, 1511.2928431044),
-            (false, 3294.312297524153, 1511.4771063700),
+        // The big rim alone: run on past the kink bent inward (checked by slices), cut short of
+        // it bent outward (checked about the small arc's centre).
+        for (k, inward, v, a) in [
+            (5e-4, true, 3293.4138950915094, 1511.2928431044),
+            (8f64.to_radians(), false, 3419.6671679755, 1538.6387011314),
         ] {
-            let (gv, ga) = worked(5e-4, inward).big_alone();
+            let (gv, ga) = worked(k, inward).big_alone();
             assert!((gv - v).abs() < 1e-7, "{inward}: {gv} {v}");
             assert!((ga - a).abs() < 1e-7, "{inward}: {ga} {a}");
         }
@@ -1100,17 +1194,11 @@ mod tests {
     /// past the kink's meridian and inside the small arc's disc, by Green's theorem round its
     /// boundary; the top by the same at `ζ = r`; the round by its level circles, `ρ(φ − turn)` times
     /// the section's arc length per depth; the small wall by depths, the arc of it shallower than
-    /// `y(ζ)`. Against [`Bent::big_alone`] at 8° and 5e-4, each way bent.
+    /// `y(ζ)`. Against [`Bent::run_on`] at 8°, 5e-4 and 5° + 1e-6, bent inward.
     #[test]
     fn a_stopped_run_meets_its_slices() {
-        for (kink, inward) in [
-            (8f64.to_radians(), true),
-            (8f64.to_radians(), false),
-            (5e-4, true),
-            (5e-4, false),
-            (5f64.to_radians() + 1e-6, true),
-            (5f64.to_radians() + 1e-6, false),
-        ] {
+        for kink in [8f64.to_radians(), 5e-4, 5f64.to_radians() + 1e-6] {
+            let inward = true;
             let b = worked(kink, inward);
             let (r, big, small) = (b.r, b.big, b.small);
             let (_, c2, _) = b.joint();
@@ -1202,15 +1290,128 @@ mod tests {
             let (v1, a1) = b.run(big, b.turn - b.start);
             let (s, _) = section(r);
             let (gv, ga) = (v0 - v1 - more, a0 + a1 - top + round - wall - s);
-            let (v, a) = b.big_alone();
+            let (v, a) = b.run_on();
             assert!((gv - v).abs() < 1e-9, "{kink} {inward}: {gv} {v}");
             assert!((ga - a).abs() < 1e-8, "{kink} {inward}: {ga} {a}");
         }
     }
 
+    /// The capped run (bent outward, the big rim alone) a second way, in polar coordinates about
+    /// the small arc's centre instead of the origin: what the run keeps is the part of its zone
+    /// inside the small disc and short of the kink's meridian, along each ray from that centre
+    /// between where the depth into the big circle reaches `r` (or the meridian) and the small
+    /// circle. The top kept is that region's plan; the round lost its area over the plan,
+    /// `r/√(2ru − u²)` per unit; the cap the small cylinder's strip above the round, by heights:
+    /// at height ζ under the top the arc back from the kink to where the depth reaches `y(ζ)`.
+    #[test]
+    fn a_capped_run_meets_its_integral_about_the_small_centre() {
+        for kink in [
+            8f64.to_radians(),
+            5e-4,
+            5f64.to_radians() + 1e-6,
+            5f64.to_radians() - 1e-6,
+        ] {
+            let b = worked(kink, false);
+            let (r, big, small) = (b.r, b.big, b.small);
+            let (v, c2, a2) = b.joint();
+            let depth_at = |p: [f64; 2]| big - p[0].hypot(p[1]);
+            let at = |a: f64, rho: f64| [c2[0] + rho * a.cos(), c2[1] + rho * a.sin()];
+            let depth = |a: f64| depth_at(at(a, small));
+            // The meridian's line through the origin and the kink: the side short of it.
+            let short = |p: [f64; 2]| v[0] * p[1] - v[1] * p[0] <= 0.0;
+            let (mut lo, mut hi) = (a2 - 1.0, a2);
+            for _ in 0..200 {
+                let m = 0.5 * (lo + hi);
+                if depth(m) < r { hi = m } else { lo = m }
+            }
+            let reach = 0.5 * (lo + hi);
+            // Along the ray at α, inward from the small circle: the depth grows; stop at r or at
+            // the meridian, whichever comes first.
+            let inner = |a: f64| {
+                let (mut lo, mut hi) = (small - 3.0 * r, small);
+                for _ in 0..200 {
+                    let m = 0.5 * (lo + hi);
+                    let p = at(a, m);
+                    if depth_at(p) < r && short(p) {
+                        hi = m
+                    } else {
+                        lo = m
+                    }
+                }
+                0.5 * (lo + hi)
+            };
+            let w = |u: f64| r - (2.0 * r * u - u * u).max(0.0).sqrt();
+            let g = |u: f64| r / (2.0 * r * u - u * u).max(1e-300).sqrt();
+            // α = a2 − t², ρ = small − s²: both take out the square roots at the kink.
+            // Where the ray's point at depth r crosses the meridian: the inner limit's kink.
+            let deep = |a: f64| {
+                let (mut lo, mut hi) = (small - 3.0 * r, small);
+                for _ in 0..200 {
+                    let m = 0.5 * (lo + hi);
+                    if depth_at(at(a, m)) < r {
+                        hi = m
+                    } else {
+                        lo = m
+                    }
+                }
+                at(a, 0.5 * (lo + hi))
+            };
+            let (mut lo, mut hi) = (reach, a2);
+            for _ in 0..200 {
+                let m = 0.5 * (lo + hi);
+                if short(deep(m)) { lo = m } else { hi = m }
+            }
+            let turn_at = (a2 - 0.5 * (lo + hi)).sqrt();
+            let over = |f: &dyn Fn(f64) -> f64| {
+                // Along the ray at α by the depth u = τ² instead of ρ: the point u deep is
+                // `ρ(u) = −c·e + √((c·e)² − |c|² + (R − u)²)` out, `|dρ/du| = (R − u)/√(…)`.
+                let ray = |t: f64| {
+                    let a = a2 - t * t;
+                    let e = [a.cos(), a.sin()];
+                    let ce = c2[0] * e[0] + c2[1] * e[1];
+                    let cc = c2[0] * c2[0] + c2[1] * c2[1];
+                    let (u0, u1) = (depth(a).max(0.0), depth_at(at(a, inner(a))));
+                    integrate(
+                        |tau| {
+                            let u = tau * tau;
+                            let root = (ce * ce - cc + (big - u) * (big - u)).sqrt();
+                            let rho = -ce + root;
+                            f(u) * rho * (big - u) / root * 2.0 * tau
+                        },
+                        u0.sqrt(),
+                        u1.sqrt(),
+                    ) * 2.0
+                        * t
+                };
+                integrate(ray, 0.0, turn_at) + integrate(ray, turn_at, (a2 - reach).sqrt())
+            };
+            let less = over(&|u| w(u));
+            let top = over(&|_| 1.0);
+            let round = over(&|u| g(u));
+            let y = |z: f64| r - (r * r - (r - z) * (r - z)).max(0.0).sqrt();
+            let back = |target: f64| {
+                let (mut lo, mut hi) = (a2 - 1.0, a2);
+                for _ in 0..200 {
+                    let m = 0.5 * (lo + hi);
+                    if depth(m) < target { hi = m } else { lo = m }
+                }
+                a2 - 0.5 * (lo + hi)
+            };
+            let cap = integrate(|t| small * back(y(t * t)) * 2.0 * t, 0.0, r.sqrt());
+            let (v0, a0) = b.bare();
+            let (v1, a1) = b.run(big, b.turn - b.start);
+            let (s, _) = section(r);
+            let (gv, ga) = (v0 - v1 + less, a0 + a1 - s + top - round + cap);
+            let (want_v, want_a) = b.capped();
+            assert!((gv - want_v).abs() < 1e-9, "{kink}: {gv} {want_v}");
+            assert!((ga - want_a).abs() < 1e-8, "{kink}: {ga} {want_a}");
+        }
+    }
+
     /// The bent plate's shape at 5° and 8°, both rims and the big one stopped: a point under the
     /// top is taken where it is in a run's band, past the kink in the big arc's band and in the
-    /// small arc's disc where the chain stops, or within the swing's reach of the upright.
+    /// small arc's disc where the chain stops bent inward, short of the kink and outside the small
+    /// disc where it stops bent outward, or within the swing's reach of the upright.
     #[test]
     fn a_bent_plate_s_shape_at_wide_kinks() {
         for kink in [5f64.to_radians(), 8f64.to_radians()] {
@@ -1253,7 +1454,11 @@ mod tests {
                             t
                         } else {
                             margin = margin.min(y2.abs());
-                            band1 && (a1 <= b.turn || y2 >= 0.0)
+                            if inward {
+                                band1 && (a1 <= b.turn || y2 >= 0.0)
+                            } else {
+                                band1 && a1 <= b.turn && y2 < 0.0
+                            }
                         };
                         margin = margin
                             .min((a1 - b.turn).abs() * 20.0)
