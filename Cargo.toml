@@ -12,3 +12,8 @@ exclude = ["adapters"]
 # Release builds stay incremental so rebuilds stay fast.
 [profile.release]
 incremental = true
+
+# The suite's own tests check expected values by slicing and quadrature, which is too slow without
+# optimization. Assertions and overflow checks stay on, as in any test build.
+[profile.test]
+opt-level = 3

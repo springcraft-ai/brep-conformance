@@ -151,6 +151,9 @@ never answers, a failed check misleads, and a crash takes the operation down.
 | B40    | The solid's nearest point to a point is a point of it, as near as the closed form |
 | B41    | A point of the boundary is on it; a point clear of it is in or out as it is held  |
 | B42    | A display closes the solid with its normals exact, and draws exactly its edges    |
+| B43    | A round base turned about its axis gives the same result, wherever its seam lies  |
+| B44    | The same act on a solid made afresh gives the same result, to the last bit        |
+| B45    | Edges apart, blended one at a time or in another order, give the one call's solid |
 
 Sound cases ([process.md](process.md#two-kinds-of-test)) check limits instead of one answer, and
 have their own clauses. They count in the same total as every other case:
@@ -204,16 +207,15 @@ Three more rules apply to these checks:
 
 The tests that carry these clauses:
 
-| Test                                         | Q10's limits                                                                                                                         | Q11                         | Q12 | Q13                                                              |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- | --- | ---------------------------------------------------------------- |
-| `chamfers/three-distances-at-a-corner`       | Within the box chamfered at the smallest distance. Holds the box chamfered at the largest, except in the corner's cube of that side  | No                          | No  | No                                                               |
-| `fillets/three-radii-at-a-corner`            | Between the box filleted at the largest radius and at the smallest, each closed by its ball                                          | Yes                         | No  | No                                                               |
-| `fillets/concave-meets-convex-corner`        | Holds the prism less a `2r` box along each convex edge. Within the prism plus a `2r` box in the concave edge                         | Yes                         | No  | The mirror between its two arms                                  |
-| `fillets/set-back-corner`                    | Between the fillets with the corner's cube removed and with it left sharp                                                            | Yes                         | No  | The five swaps of the corner's edges                             |
-| `fillets/g2-set-back-corner`                 | The same, with the curvature-continuous section                                                                                      | Yes                         | Yes | The same                                                         |
-| `fillets/top-loop-bigger-than-corner-rounds` | Holds the union of balls. Within the prism less the ordinary fillet along each straight run                                          | Yes, at each loop corner    | No  | Each corner's mirror, where its sides run straight past the scan |
-| `fillets/variable-radius`                    | At each height, between the edge filleted at the least and the greatest radius the ball has within its largest radius of that height | Yes                         | No  | The mirror between the edge's two faces                          |
-| `constructions/smooth-loft-through-sections` | None                                                                                                                                 | Yes, four scans of its side | No  | No                                                               |
+| Test                                         | Q10's limits                                                                                                                                                 | Q11                         | Q12 | Q13                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- | --- | ---------------------------------------------------------------- |
+| `chamfers/three-distances-at-a-corner`       | Within the box chamfered at the smallest distance. Holds the box chamfered at the largest, except in the corner's cube of that side                          | No                          | No  | No                                                               |
+| `fillets/three-radii-at-a-corner`            | Between the box filleted at the largest radius and at the smallest, each closed by its ball                                                                  | Yes                         | No  | No                                                               |
+| `fillets/set-back-corner`                    | Between the fillets with the corner's cube removed and with it left sharp                                                                                    | Yes                         | No  | The five swaps of the corner's edges                             |
+| `fillets/g2-set-back-corner`                 | The same, with the curvature-continuous section                                                                                                              | Yes                         | Yes | The same                                                         |
+| `fillets/top-loop-bigger-than-corner-rounds` | Within the ball of radius `r(1 + 1/sin(α/2))` about each turn of the path of centres, between the union of balls and the prism; elsewhere the union of balls | Yes, at each loop corner    | No  | Each corner's mirror, where its sides run straight past the scan |
+| `fillets/variable-radius`                    | At each height, between the edge filleted at the least and the greatest radius the ball has within its largest radius of that height                         | Yes                         | No  | The mirror between the edge's two faces                          |
+| `constructions/smooth-loft-through-sections` | None                                                                                                                                                         | Yes, four scans of its side | No  | No                                                               |
 
 A primitive operand meets B0 when its volume and area meet their closed forms. B0 is therefore also
 the contract for the constructions that make primitives from a profile:
@@ -236,12 +238,30 @@ size, two points' share of the box, and the volume bound. B9 allows one point pl
 catches a wrong volume, whether the geometry is wrong or the measurement of it is. B9 catches wrong
 geometry alone.
 
+B15 samples the result's box in the same way, and then asks again at 4096 points about the blend,
+where a blend's faces lie and a uniform sample rarely falls. From a draw of 65536 points of the box
+it keeps those that the solid before its blends and the exact result place differently, and adds to
+one of them each point of a Halton sequence over a cube centred on the origin, twice the blend's
+largest size across. In a chain, the solid before its blends is the base with the chain's cuts and
+joins; a chain that moves or mirrors the solid is not asked again. Each of the two sets allows one
+point placed differently.
+
 Every clause that asks the kernel where sample points lie treats the kernel's classifier the same
 way. If a kernel offers no `classify`, or refuses the call as `unsupported`, the suite does not ask,
 and the check is left out. If a kernel offers `classify` but gives no answer for a solid, it fails
 the check. Giving no answer means refusing as `failed` or `invalid`, running out of time, or
 crashing. The reason is that a result whose points the kernel cannot place has not been shown to be
 the right solid.
+
+A sample point within `10·ε` of the exact boundary may be answered either way, in B9, B15, B22, B25,
+B32, B34 and B36. There [`classify`](api.md#classify) may give `"on"`, and `"on"` counts as in, so
+neither answer is a fault. The suite finds such a point from the exact solid alone: it looks `12·ε`
+from the point toward the 6 faces, 12 edges and 8 corners of a cube, and the point is near when one
+of those 26 points lies on the other side. Every direction lies within 28° of one of the 26, so
+every point within `10·ε` of a boundary that is flat at that scale is found, and none farther than
+`12·ε` from it. Where the points are mapped before the kernel is asked, as in B25 and B32, the
+distance is taken where the kernel was asked. The count of points placed differently leaves these
+out, and the check's note says how many were excused.
 
 The suite's membership test follows each definition in [api.md](api.md). A profile's region is
 tested by winding number: exactly for lines and arcs, and from a fine polygon for a spline. For the
@@ -296,7 +316,8 @@ the solid the blend must give. That solid is either the prism on the profile wit
 rounded or cut, or the revolution of the meridian with those corners rounded or cut. B14 to B16
 judge the result against that solid's closed forms and membership, as B0, B9 and B6 do for
 primitives. B17 sends two kinds of result through the kernel's own STEP writer and reader: a ∪ b of
-every pair case, and every blend's result.
+every pair case, and every blend's result. In the families whose operands touch without sharing
+volume, it sends a ∖ b as well, where a void or a notch meets the skin at points or along lines.
 
 ### How the later clauses are tested
 
@@ -307,10 +328,20 @@ as its row in the table above says:
   passes only when it refuses the input. The fault is in the shape itself (such as a profile that
   crosses itself), in one number (such as a radius below zero), or in a point that names no edge or
   face. Every such input lies clear of its limit: an input within `10·ε` of a limit is scored as
-  [api.md](api.md#refusals) says, and either answer passes.
+  [api.md](api.md#refusals) says, and either answer passes. The suite draws an input it must refuse
+  `100·ε` or more past its limit. An input it draws nearer than that, on either side, is a case at
+  the limit. There a refusal as `invalid` or `failed` passes, and B18 notes it. A solid is judged as
+  built: by the case's closed forms, where the definition says what it gives there, and otherwise by
+  B1 alone. Within `10·ε` of the limit, and not on it, a build is judged against what the definition
+  gives for the input as sent or at the limit, and passes if it meets either: the two differ by no
+  more than the margin. Each check that compares the result with the expected shape (B14, B15, B31,
+  B41, and B43's sample points) is held to the one it meets at the tighter tier, the shape as sent
+  where they tie, and its detail says which.
 - **B19, Betti numbers.** The suite asks for the Betti numbers where the case knows them. It knows
   them from a primitive's kind, a drilled plate's holes, a solid inside a box, two solids apart, the
-  union of two solids that touch (one piece), and a bore flush to a face (a tunnel).
+  union of two solids that touch (one piece), and a bore flush to a face (a tunnel). Where a solid
+  pinches to a point or touches itself along a line, the numbers of its closed set and of its
+  interior both pass: a horn torus has no tunnel or one.
 - **B20, repeatability.** `a ∩ b` is asked for twice in one worker, and the volumes and areas are
   compared bit for bit.
 - **B21, section area.** `a ∩ b` is cut by the plane through the middle of its sample box that is
@@ -363,10 +394,14 @@ as its row in the table above says:
   hole's wall straight out from the axis, and the answer must be that point.
 - **B41, points on the boundary** (`boundary-points`). The cases call [`classify`](api.md#classify)
   on a turned primitive, at points of its faces, edges and rims, and at points a hundredth of a
-  millimetre to either side of a face. The points to either side must be `"in"` and `"out"`. A point
-  of the boundary holds at a tier when it is `"on"`, or when the points that tolerance to either
-  side of it are `"in"` and `"out"` as the exact solid holds them. Those points lie along the face's
-  outward normal or, at a crease, along the sum of the normals of the faces that meet there.
+  millimetre to either side of a face. The points to either side must be `"in"` and `"out"`. Every
+  feature case whose result's membership the suite holds exactly (boxes, cylinders, balls, rings and
+  cones, and prisms and revolutions of lines and arcs, combined) asks it too, of up to 64 points of
+  the result's exact boundary: each found by halving, 60 times, the segment between two consecutive
+  sample points that lie on either side of it. A point of the boundary holds at a tier when it is
+  `"on"`, or when the points that tolerance to either side of it are `"in"` and `"out"` as the exact
+  solid holds them. Those points lie along the face's outward normal or, at a crease, along the sum
+  of the normals of the faces that meet there; for a feature's result, along the halving segment.
 - **B42, displays** (`displays`). The cases call [`display`](api.md#display) on a box, a cylinder, a
   ball, a cone, a drilled box, a box whose four upright edges are rounded, or a box drawn as a
   prism with one side in two faces, within 0.01 mm. The faces, once joined, must close, with every
@@ -397,6 +432,24 @@ as its row in the table above says:
   does, fails this check alone, as not reported. A ball is the exception: it has no edge to report,
   so its display passes this check with nothing said.
 
+- **B43, the seam spin.** A feature case whose base is round about its own axis (a cylinder, a cone,
+  a ball, a ring, or a whole revolution) is run again on its base turned about that axis: by the
+  golden angle, π(3 − √5), and by the angle that brings the frame's x axis, where a kernel is likely
+  to put its seam, round to within 0.001 of the first named point, and not onto it, where a kernel
+  that splits a closed face would find the point on an edge. The solid is the same, and so are the
+  points, so the result's volume and area must meet the first result's within B14's bounds, and it
+  must place the sample points as B15 does.
+- **B44, repeatability.** Every feature that is built is built again: its base made afresh, after
+  the calls on the first, and the same act applied. The volume and area must be the same to the last
+  bit, as B20 asks of an intersection. Where the kernel writes STEP, the two files must hold as many
+  faces, edges and vertices (`ADVANCED_FACE`, `EDGE_CURVE` and `VERTEX_POINT`).
+- **B45, one call against several.** A fillet or chamfer of a prism's side edges, or of a turned
+  solid's rims, names edges that share no vertex, and the blends do not reach each other. The act is
+  applied again with the edges in reverse order, and once per edge, one after another. Each result
+  must be valid and meet the one call's volume and area within B14's bounds. Blends that meet at a
+  corner are left out: chamfers meeting at a corner may close at a point or flat
+  ([api.md](api.md#chamfer)), and fillets one at a time cross where one call rolls.
+
 The face edits `delete_faces`, `move_faces` and `thicken` are treated as features, so B14 to B16
 judge each result as the primitive it must be. `sweep_path` is treated as a constructor, so B0 to
 B13 judge it. Its closed forms are integrals along the path.
@@ -408,6 +461,13 @@ judges what the kernel reads against the prism. The solid read must be valid, ha
 volume and area, and place the sample points as the prism does. The file's meaning comes from the
 format, not from another kernel. B17, by contrast, sends a kernel's own output back through its own
 reader. A kernel can pass B17 while writing files that no other reader understands.
+
+Some files are written by hand and kept in `suite/fixtures/step/`, for what the suite's writer never
+puts in a file: a looser stated uncertainty, an assembly, a degenerate edge. Each states the solid it
+describes in closed form, and B22 judges the read solid the same way. Where the case then acts on
+the solid read, B14 and B15 judge the result as they judge a feature's. A file that names something
+it does not hold must be refused under B18, and a file that describes an invalid solid must be
+refused or found invalid by the kernel's checker.
 
 When the suite is run with `--peer`, a second kernel reads what the first writes. The suite reports
 whether the second kernel reads the solid that the suite's sample describes. This is reported as

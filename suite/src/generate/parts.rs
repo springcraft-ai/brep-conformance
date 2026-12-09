@@ -74,6 +74,87 @@ impl Part {
     }
 }
 
+/// `chamfers/end-of-a-threaded-rod`: a bolt blank about z. A core of radius 3.264 to 52, a shank
+/// of radius 4 over its first 10, and a 60° thread of pitch 1.2 joined on the core for 32 turns,
+/// its ridge's middle ending 1.5 pitches below the top: a screw of a trapezoid from 0.12 inside the
+/// core out to radius 4, an eighth of the pitch wide there and widening by 2/√3 for each unit of
+/// depth, so each turn clears the next. The core's top rim, on the strip of core between the
+/// thread's turns, is chamfered 0.36.
+///
+/// Closed forms: the core and shank by their cylinders; the thread by Pappus for a screw, its
+/// profile's first moment about the axis times the angle it turns, of the part outside the core
+/// alone; the chamfer a ring of triangular section 0.36²/2 at radius 3.264 − 0.36/3, by Pappus.
+/// The thread's ends lie more than 1.2 clear of the shank's top below and 0.8 of the chamfer
+/// above, so neither meets it.
+///
+/// The area face by face: the shank's bottom disc, side and the annulus its top leaves round the
+/// core; the core's side above the shank and below the chamfer, less the band the thread stands
+/// on, `w(rc)` high turned through the screw's angle on radius `rc`; the top disc inside the
+/// chamfer and the chamfer's cone; and the thread outside the core: its crest, its two flanks and
+/// its two end caps, the profile cut at `rc`. A screw face from a profile edge `(ρ(s), z(s))`
+/// rising `k` per radian has `|X_s × X_θ| = √(ρ²(ρ′² + z′²) + k²ρ′²)` at every angle, so each is
+/// the angle times one integral across the profile: `rs·w(rs)` on the crest, and on a flank,
+/// where `z′ = ±1/√3` per unit of `ρ`, `∫ √((4/3)ρ² + k²) dρ` from `rc` to `rs`.
+pub(super) fn chamfered_threaded_rod() -> Drawn {
+    let (p, rc, rs, len, d) = (1.2, 3.264, 4.0, 52.0, 0.36);
+    let turns = 32.0;
+    let flank = 2.0 / 3f64.sqrt();
+    let width = |rho: f64| p / 8.0 + (rs - rho) * flank;
+    let base = rc - 0.1 * p;
+    let end = len - 1.5 * p;
+    let start = end - turns * p;
+    let (wb, wc) = (width(base), width(rs));
+    let thread = Primitive::Screw {
+        frame: Frame::at([0.0; 3]),
+        profile: Profile {
+            loops: vec![poly(&ordered(vec![
+                [base, start - wb / 2.0],
+                [rs, start - wc / 2.0],
+                [rs, start + wc / 2.0],
+                [base, start + wb / 2.0],
+            ]))],
+        },
+        rise: p / TAU,
+        angle: TAU * turns,
+    };
+    // ∫ ρ·w(ρ) dρ from the core to the crest, w = p/8 + (rs − ρ)·2/√3.
+    let moment = |a: f64, b: f64| {
+        let (alpha, beta) = (p / 8.0 + rs * flank, -flank);
+        alpha * (b * b - a * a) / 2.0 + beta * (b.ppowi(3) - a.ppowi(3)) / 3.0
+    };
+    let outside = TAU * turns * moment(rc, rs);
+    let core = cyl([0.0; 3], Z, rc, len);
+    let shank = cyl([0.0; 3], Z, rs, 10.0);
+    let ring = Primitive::Revolve {
+        frame: Frame::at([0.0; 3]),
+        profile: polygon(&ordered(vec![[rc - d, len], [rc, len - d], [rc, len]])),
+        angle: TAU,
+    };
+    let (sn, cs) = 1.0f64.psin_cos();
+    let (base_shape, want, mut exact) = Part::new(core)
+        .join(shank, PI * (rs * rs - rc * rc) * 10.0)
+        .join(thread, outside)
+        .blend(
+            Act::Chamfer,
+            vec![[rc * cs, rc * sn, len]],
+            d,
+            ring.into(),
+            false,
+        )
+        .done();
+    let (k, sweep) = (p / TAU, TAU * turns);
+    let lean = 1.0 + flank * flank / 4.0;
+    let flank_side = crate::swept::integrate(|rho| (lean * rho * rho + k * k).sqrt(), rc, rs);
+    let cap = (width(rc) + wc) / 2.0 * (rs - rc);
+    let shank_skin = PI * rs * rs + TAU * rs * 10.0 + PI * (rs * rs - rc * rc);
+    let core_skin = TAU * rc * (len - 10.0 - d) - sweep * rc * width(rc);
+    let top = PI * (rc - d).ppowi(2) + PI * (2.0 * rc - d) * d * 2f64.sqrt();
+    let thread_skin = sweep * (rs * wc + 2.0 * flank_side) + 2.0 * cap;
+    exact.result_area = Some(shank_skin + core_skin + top + thread_skin);
+    exact.variant = Some("chamfers/end-of-a-threaded-rod");
+    (base_shape, want, exact)
+}
+
 /// A blend region's volume: every region `blend` is given is one primitive.
 fn oracle_volume(s: &Shape) -> f64 {
     match s {
@@ -2578,5 +2659,169 @@ mod tests {
             sum += (a_hex - inside) * dr;
         }
         assert!((hex_chamfer(d, rho0, tan_a) - tan_a * sum).abs() < 1e-8);
+    }
+
+    #[test]
+    fn the_threaded_rod_s_closed_forms_are_its_pieces_by_pappus() {
+        let (a, want, exact) = chamfered_threaded_rod();
+        let Some(steps) = &exact.chain else {
+            panic!("a part built step by step")
+        };
+        let (Step::Join(Shape::Prim(thread)), Step::Act(f)) = (&steps[1], &steps[2]) else {
+            panic!("the thread joined, then the chamfer")
+        };
+        let Primitive::Screw { profile, angle, .. } = thread else {
+            panic!("the thread is a screw")
+        };
+        // The screw's own volume, from its profile's moment, less the part inside the core.
+        let (p, rc, rs) = (1.2, 3.264, 4.0);
+        let flank = 2.0 / 3f64.sqrt();
+        let w = |rho: f64| p / 8.0 + (rs - rho) * flank;
+        let base = rc - 0.1 * p;
+        // The slice inside the core: ∫ρ·w over [base, rc], by the trapezium rule on a line.
+        let n = 2000;
+        let h = (rc - base) / n as f64;
+        let inside: f64 = (0..n)
+            .map(|i| {
+                let (x0, x1) = (base + h * i as f64, base + h * (i + 1) as f64);
+                (x0 * w(x0) + x1 * w(x1)) / 2.0 * h
+            })
+            .sum::<f64>()
+            * angle;
+        let ring = TAU * (rc - 0.36 / 3.0) * 0.36 * 0.36 / 2.0;
+        let whole =
+            PI * rc * rc * 52.0 + PI * (rs * rs - rc * rc) * 10.0 + thread.volume() - inside - ring;
+        let got = exact.result_volume.unwrap();
+        assert!((got - whole).abs() < 1e-9 * whole, "{got} against {whole}");
+        assert!((profile.area() - (w(base) + w(rs)) / 2.0 * (rs - base)).abs() < 1e-12);
+        // Each turn clears the next, and the thread clears the shank and the chamfer.
+        assert!(w(base) < p);
+        let (lo, hi) = profile.bounds();
+        assert!(
+            lo[1] > 10.0 + 1.0 && hi[1] + p * 32.0 < 52.0 - 0.36 - 0.8,
+            "{lo:?} {hi:?}"
+        );
+        assert_eq!(f.points.len(), 1);
+        assert!(matches!(a, Shape::Prim(Primitive::Cylinder { .. })));
+        assert!(matches!(want, Shape::Bool(Op::Difference, ..)));
+    }
+
+    /// The threaded rod's area by other means: the core, the shank and the chamfer's cone from
+    /// the primitives' own areas, joined and cut by inclusion and exclusion; each screw face as a
+    /// midpoint sum, over the drawn profile's edges cut at the core and over the angle, of the
+    /// length of the cross product of its two tangents in space; the caps by the shoelace. The
+    /// same sums over the whole profile give the screw primitive's own area, which ties them to
+    /// it.
+    #[test]
+    fn the_threaded_rod_s_area_is_its_faces_summed() {
+        let (_, _, exact) = chamfered_threaded_rod();
+        let steps = exact.chain.as_ref().expect("a part built step by step");
+        let Step::Join(Shape::Prim(thread)) = &steps[1] else {
+            panic!("the thread joined second")
+        };
+        let Primitive::Screw {
+            profile,
+            rise,
+            angle,
+            ..
+        } = thread
+        else {
+            panic!("the thread is a screw")
+        };
+        let (rc, rs, len, d) = (3.264, 4.0, 52.0, 0.36);
+        let corners: Vec<[f64; 2]> = profile.loops[0]
+            .iter()
+            .map(|s| match s {
+                Seg::Line { a, .. } => *a,
+                _ => panic!("the profile is a polygon"),
+            })
+            .collect();
+        // The polygon's part at ρ ≥ cut (Sutherland–Hodgman against one half-plane).
+        let clip = |pts: &[[f64; 2]], cut: f64| -> Vec<[f64; 2]> {
+            let n = pts.len();
+            let mut out = Vec::new();
+            for i in 0..n {
+                let (a, b) = (pts[i], pts[(i + 1) % n]);
+                if a[0] >= cut {
+                    out.push(a);
+                }
+                if (a[0] - cut) * (b[0] - cut) < 0.0 {
+                    let t = (cut - a[0]) / (b[0] - a[0]);
+                    out.push([cut, a[1] + t * (b[1] - a[1])]);
+                }
+            }
+            out
+        };
+        let shoelace = |pts: &[[f64; 2]]| {
+            let n = pts.len();
+            0.5 * (0..n)
+                .map(|i| {
+                    let (a, b) = (pts[i], pts[(i + 1) % n]);
+                    a[0] * b[1] - b[0] * a[1]
+                })
+                .sum::<f64>()
+                .abs()
+        };
+        // The face the edge a → b sweeps: X(t, θ) = (ρ cos θ, ρ sin θ, z + rise·θ).
+        let face = |a: [f64; 2], b: [f64; 2]| {
+            let (nt, nth) = (400, 48);
+            let mut sum = 0.0;
+            for i in 0..nt {
+                let rho = a[0] + (b[0] - a[0]) * (i as f64 + 0.5) / nt as f64;
+                for j in 0..nth {
+                    let (sn, cs) = (angle * (j as f64 + 0.5) / nth as f64).psin_cos();
+                    let along = [(b[0] - a[0]) * cs, (b[0] - a[0]) * sn, b[1] - a[1]];
+                    let round = [-rho * sn, rho * cs, *rise];
+                    let n = cross(along, round);
+                    sum += (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                }
+            }
+            sum / (nt * nth) as f64 * angle
+        };
+        let edges = |pts: &[[f64; 2]]| {
+            (0..pts.len())
+                .map(|i| (pts[i], pts[(i + 1) % pts.len()]))
+                .collect::<Vec<_>>()
+        };
+        let whole: f64 = edges(&corners)
+            .iter()
+            .map(|&(a, b)| face(a, b))
+            .sum::<f64>()
+            + 2.0 * shoelace(&corners);
+        assert!(
+            (whole - thread.area()).abs() < 1e-9 * whole,
+            "{whole} against {}",
+            thread.area()
+        );
+        let outside = clip(&corners, rc);
+        let on_core = |a: [f64; 2], b: [f64; 2]| a[0] == rc && b[0] == rc;
+        let footprint: f64 = edges(&outside)
+            .iter()
+            .filter(|&&(a, b)| on_core(a, b))
+            .map(|&(a, b)| face(a, b))
+            .sum();
+        let skin: f64 = edges(&outside)
+            .iter()
+            .filter(|&&(a, b)| !on_core(a, b))
+            .map(|&(a, b)| face(a, b))
+            .sum::<f64>()
+            + 2.0 * shoelace(&outside);
+        // The core and the shank joined: the core's bottom lies in the shank's, and its side up
+        // to 10 and the shank's top inside the core are inside.
+        let core = cyl([0.0; 3], Z, rc, len);
+        let shank = cyl([0.0; 3], Z, rs, 10.0);
+        let joined = core.area() + shank.area() - 2.0 * PI * rc * rc - TAU * rc * 10.0;
+        // The chamfer takes a strip of side and a ring of the top for the cone's side.
+        let cone = Primitive::Cone {
+            frame: Frame::at([0.0, 0.0, len - d]),
+            bottom: rc,
+            top: rc - d,
+            height: d,
+        };
+        let slant = cone.area() - PI * (rc * rc + (rc - d) * (rc - d));
+        let chamfered = joined - TAU * rc * d - PI * (rc * rc - (rc - d) * (rc - d)) + slant;
+        let want = chamfered - footprint + skin;
+        let got = exact.result_area.unwrap();
+        assert!((got - want).abs() < 1e-9 * want, "{got} against {want}");
     }
 }

@@ -397,7 +397,11 @@ pub(super) fn extreme_angle(r: &mut Rng) -> FeatureDraw {
 }
 
 /// A rib with both edges along its top filleted by half its width, so the two rounds meet and the
-/// top face is gone, or by a hair less, a sliver of top 10⁻⁹ to 10⁻³ of the width left.
+/// top face is gone, or by a hair less, a sliver of top 10⁻⁹ to 10⁻³ of the width left. Half the
+/// width is the fillet's limit, and a sliver narrower than `100·ε` lies at it with the exact half:
+/// a kernel may refuse those, and a build is held to the rib rounded at that radius, which is what
+/// the definition gives there. Where the radius is within `10·ε` of half, a build may instead meet
+/// the rib rounded at half.
 pub(super) fn fillet_limit(r: &mut Rng) -> FeatureDraw {
     let (w, top, h) = (r.range(1.0, 5.0), r.range(4.0, 10.0), r.range(2.0, 8.0));
     let (rad, test) = if r.next_u64().is_multiple_of(2) {
@@ -408,21 +412,30 @@ pub(super) fn fillet_limit(r: &mut Rng) -> FeatureDraw {
             "fillets/rib-radius-just-under-half-width",
         )
     };
+    let at_limit = (w - 2.0 * rad < 100.0 * crate::run::TOLERANCE).then_some(AtLimit::Formed);
     let pts = [[0.0, 0.0], [w, 0.0], [w, top], [0.0, top]];
     let z = h * r.range(0.2, 0.8);
     let want = rounded_prism_of(&pts, &[0.0, 0.0, rad, rad], h);
     let f = fillet_of(vec![[w, top, z], [0.0, top, z]], rad);
+    let limit_shape = super::inside_the_band(w / 2.0 - rad).then(|| LimitShape {
+        b: rounded_prism_of(&pts, &[0.0, 0.0, w / 2.0, w / 2.0], h).into(),
+        result_volume: None,
+        result_area: None,
+    });
     let exact = Exact {
         variant: Some(test),
+        at_limit,
+        limit_shape,
         ..Default::default()
     };
     (prism_of(&pts, h), f, want.into(), exact)
 }
 
-/// As [`fillet_limit`], a hair over half the width: no ball of that radius fits across the rib.
+/// As [`fillet_limit`], over half the width by a ten-thousandth to a tenth of it, 5e-5 mm or more:
+/// no ball of that radius fits across the rib.
 pub(super) fn fillet_over_limit(r: &mut Rng) -> FeatureDraw {
     let (w, top, h) = (r.range(1.0, 5.0), r.range(4.0, 10.0), r.range(2.0, 8.0));
-    let rad = w / 2.0 * (1.0 + decade(r, -6.0, -1.0));
+    let rad = w / 2.0 * (1.0 + decade(r, -4.0, -1.0));
     let pts = [[0.0, 0.0], [w, 0.0], [w, top], [0.0, top]];
     let z = h * r.range(0.2, 0.8);
     let base = prism_of(&pts, h);
@@ -774,5 +787,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_rib_filleted_past_half_its_width_is_well_past_and_one_within_the_margin_is_at_the_limit() {
+        let margin = 100.0 * crate::run::TOLERANCE;
+        let mut rng = Rng::new(19);
+        let mut at = [0usize; 2];
+        for _ in 0..400 {
+            // The points name the rib's two top edges, at x = w and x = 0.
+            let (_, f, _, _) = fillet_over_limit(&mut rng);
+            assert!(f.size - f.points[0][0] / 2.0 >= margin, "{f:?}");
+            let (_, f, _, e) = fillet_limit(&mut rng);
+            let sliver = f.points[0][0] - 2.0 * f.size;
+            assert_eq!(e.at_limit.is_some(), sliver < margin, "{sliver}");
+            at[usize::from(e.at_limit.is_some())] += 1;
+        }
+        assert!(at.iter().all(|&n| n > 0), "{at:?}");
     }
 }

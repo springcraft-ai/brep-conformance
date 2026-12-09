@@ -8,14 +8,59 @@ use crate::model::{Frame, Op, PathSeg, Primitive, Rigid, Shape, Side, Spline, Ve
 use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
+mod asked;
+mod ballpath;
+mod bends;
 mod blends;
+mod bodies;
+mod bored;
+mod bowed;
 mod chains;
+mod conics;
+mod crease_lean;
+mod crease_run;
+mod crossed;
+mod crowned_bar;
+mod curved;
+mod cuts;
+mod deck_rod;
 mod drawing;
 mod edits;
+mod faces;
+mod files;
+mod flip;
+mod hair;
 mod hard;
+mod kinds;
+mod knot_cut;
+mod lens_tips;
+mod limits;
+mod matrix;
+mod pairs;
 mod parts;
 mod paths;
+mod plane;
+mod posts;
+mod ride;
+mod rims;
 mod robust;
+mod rolling;
+mod skew_eaves;
+mod slant;
+mod splines;
+mod sunk_hole;
+mod sunk_post;
+mod tight;
+mod vane;
+// Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
+mod drafted_l;
+mod pivot;
+mod two_calls;
+mod valley_walls;
+// Pocket floor loops, a rim over eaves round a house, slight kinks.
+mod eaves;
+mod floor_loops;
+mod kinks;
 
 pub use paths::{DIRS, test_path};
 
@@ -29,6 +74,9 @@ pub struct Exact {
     /// A feature case's result, where its expected shape is not one primitive.
     pub result_volume: Option<f64>,
     pub result_area: Option<f64>,
+    /// A feature case's result, point for point, where no boolean of primitives makes it: `b` is
+    /// then only drawn, and the sample points are judged against this.
+    pub truth: Option<crate::swept::Truth>,
     /// Betti numbers (pieces, tunnels, voids) of the operands and results that have known ones.
     pub betti_a: Option<[u64; 3]>,
     pub betti_b: Option<[u64; 3]>,
@@ -55,6 +103,11 @@ pub struct Exact {
     pub closest: Vec<(Vec3, f64, Option<Vec3>)>,
     /// Points, and where each lies against `a`: inside it, on its boundary or outside it.
     pub sides: Vec<(Vec3, Side)>,
+    /// For each of `sides`' points on the boundary, a unit direction across it there, outward:
+    /// B41 holds such a point at a tier `t` when the kernel places the points `t` along it to
+    /// either side as the solid holds them. None for the points off the boundary. Drawn from what
+    /// `sides` already holds, and so left out of the case's id.
+    pub across: Vec<Option<Vec3>>,
     /// A plane to split `a` by: a point on it and its normal.
     pub split: Option<(Vec3, Vec3)>,
     /// A plane section of `a` and its closed form.
@@ -85,6 +138,98 @@ pub struct Exact {
     pub itself: bool,
     /// The loft's sections leave one answer, and it is `b`.
     pub loft_is_b: bool,
+    /// A feature case's named edges share no vertex and their blends do not reach each other, so
+    /// blending them one call at a time, or in another order, gives the one call's solid.
+    pub separate: bool,
+    /// The input lies within `10·ε` of a limit, where the kernel may build or refuse: a refusal
+    /// passes, and a build is judged as this says. It is no part of the case's id.
+    pub at_limit: Option<AtLimit>,
+    /// For a case judged by its closed forms at a limit, whose input lies within `10·ε` of the
+    /// limit but not on it: what the definition gives at the limit. A build passes a check that
+    /// compares it with the expected shape if it meets either `b` or this. It is no part of the
+    /// case's id.
+    pub limit_shape: Option<LimitShape>,
+    /// `a` pinches to a point or touches itself along a line: the Betti numbers of its interior,
+    /// which B19 accepts as well as `betti_a`, those of the closed set.
+    pub betti_a_interior: Option<[u64; 3]>,
+    /// A STEP file written by hand that the case reads instead of building `a`.
+    pub fixture: Option<Fixture>,
+}
+
+/// How a case at a limit judges a kernel that builds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtLimit {
+    /// By the case's closed forms, which say what the definition gives at the limit.
+    Formed,
+    /// As a valid solid only (B1): the definition says nothing of the result there.
+    Valid,
+}
+
+/// The result a case's definition gives with its input put exactly onto the limit it lies near:
+/// a second shape a build at that limit may be judged against, stated as `b` and its closed
+/// forms are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LimitShape {
+    /// The shape, for the sample points; its volume and area where it is no one primitive.
+    pub b: Shape,
+    pub result_volume: Option<f64>,
+    pub result_area: Option<f64>,
+}
+
+/// Whether an input `off` from its limit, measured in the geometry, lies inside the `10·ε` band
+/// of either answer without being on the limit.
+pub(crate) fn inside_the_band(off: f64) -> bool {
+    off != 0.0 && off.abs() <= 10.0 * crate::run::TOLERANCE
+}
+
+/// A STEP file written by hand, kept in `suite/fixtures/step/`, that a case reads instead of a
+/// shape the suite builds or writes: for what the suite's own writer never puts in a file. `a` is
+/// the solid the file describes and `b` what the case must end with, the act's result where it has
+/// one; both are only what holds the sample points, and the measures are stated here and in
+/// `result_volume` and `result_area`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fixture {
+    /// The file's name in that folder.
+    pub name: &'static str,
+    pub text: &'static str,
+    pub read: ReadAs,
+    /// The volume and area of the solid the file describes.
+    pub volume: f64,
+    pub area: f64,
+    /// Its pieces, tunnels and voids, where the case checks them.
+    pub betti: Option<[u64; 3]>,
+    /// An act on the solid read, whose result must be `b`.
+    pub feature: Option<Feature>,
+}
+
+/// A fixture's text, by its name in `suite/fixtures/step/`.
+macro_rules! fixture_text {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/step/",
+            $name
+        ))
+    };
+}
+pub(crate) use fixture_text;
+
+/// What the kernel must do with a fixture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadAs {
+    /// Read it as the solid it describes.
+    Solid,
+    /// Sew its loose faces, at this tolerance, into the solid they bound.
+    Sewn(f64),
+    /// Refuse it: the file names something it does not hold.
+    Refused,
+    /// Refuse to sew its loose faces, at this tolerance: they bound no solid.
+    Unsewn(f64),
+    /// Refuse it, or read it and find what it read invalid.
+    Flagged,
+    /// Refuse it, or read it as the parts it holds, which `a` and the stated measures describe:
+    /// the file names something it does not hold beside them.
+    HeldOrRefused,
 }
 
 /// One step of a chain, applied to the solid so far.
@@ -367,8 +512,9 @@ pub struct Mirror {
 /// whole volume between the results at the extreme radii.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sound {
-    /// Where the definition leaves the result open, if anywhere short of the whole blend.
-    pub zone: Option<Primitive>,
+    /// Where the definition leaves the result open, if anywhere short of the whole blend: a
+    /// primitive, or a union of them, as the balls about each tight turn of a chain.
+    pub zone: Option<Shape>,
     /// The result's volume outside `zone`.
     pub outside: f64,
     /// The volumes of the results at the largest radius and at the smallest.
@@ -401,6 +547,12 @@ pub enum Limits {
     /// that edge rounded at the least and at the greatest radius the ball has within the largest
     /// radius of that height.
     Growing { block: Vec3, from: f64, to: f64 },
+    /// As `Between`, for limits no boolean of primitives makes, such as a ball's round along a
+    /// curved edge: every acceptable result holds all of `inner` and nothing outside `outer`.
+    Swept {
+        inner: Box<crate::swept::Truth>,
+        outer: Box<crate::swept::Truth>,
+    },
 }
 
 impl Limits {
@@ -411,6 +563,15 @@ impl Limits {
                 if crate::oracle::contains(inner, p) {
                     Some(true)
                 } else if !crate::oracle::contains(outer, p) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Limits::Swept { inner, outer } => {
+                if inner.contains(p) {
+                    Some(true)
+                } else if !outer.contains(p) {
                     Some(false)
                 } else {
                     None
@@ -733,6 +894,12 @@ fn as_draw(f: (Primitive, Feature, Primitive)) -> FeatureDraw {
     (f.0, f.1, f.2.into(), Exact::default())
 }
 
+/// The draw, its named edges marked as sharing no vertex.
+fn separate(mut d: FeatureDraw) -> FeatureDraw {
+    d.3.separate = true;
+    d
+}
+
 /// Families of inputs the kernel must refuse.
 pub const REFUSAL_FAMILIES: &[Family] = &[
     Family {
@@ -743,15 +910,66 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
     },
     Family {
         name: "invalid-calls",
-        version: 2,
+        version: 4,
         count: 8,
         draw: invalid_call,
+    },
+    Family {
+        name: "slab-past-its-limit",
+        version: 1,
+        count: 6,
+        draw: limits::slab_past,
+    },
+    Family {
+        name: "self-crossing-curved-profiles",
+        version: 1,
+        count: 18,
+        draw: limits::crossing_curved,
     },
     Family {
         name: "invalid-sizes",
         version: 1,
         count: 30,
         draw: invalid_size,
+    },
+    Family {
+        name: "dips-past-axis",
+        version: 1,
+        count: 8,
+        draw: conics::dips_past_axis,
+    },
+    Family {
+        name: "sweeps-past-a-bend",
+        version: 2,
+        count: 4,
+        draw: bends::sweep_past_bend,
+    },
+    Family {
+        name: "fillet-hole-rims-in-a-ball-past-their-limit",
+        version: 1,
+        count: 8,
+        draw: posts::hole_rims_past_their_limit,
+    },
+    // Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
+    Family {
+        name: "fillet-second-round-wider-than-the-first",
+        version: 1,
+        count: 4,
+        draw: two_calls::second_round_wider_than_the_first,
+    },
+    // A round run down a crease whose ball cannot touch the earlier rounds from inside.
+    Family {
+        name: "fillet-down-the-crease-too-big",
+        version: 1,
+        count: 4,
+        draw: crease_run::down_the_crease_too_big,
+    },
+    // The crowned bar's side rounds past the end's round they must run on across.
+    Family {
+        name: "fillet-crowned-bar-side-rounds-too-big",
+        version: 1,
+        count: 4,
+        draw: crowned_bar::crowned_bar_too_big,
     },
 ];
 
@@ -831,32 +1049,206 @@ pub const STEP_FAMILIES: &[Family] = &[
         count: 20,
         draw: |r| pair(step_tessellated(r)),
     },
+    Family {
+        name: "fixture-slab-read",
+        version: 1,
+        count: 1,
+        draw: files::slab_read,
+    },
+    Family {
+        name: "fixture-slab-rounded",
+        version: 1,
+        count: 1,
+        draw: files::slab_rounded,
+    },
+    Family {
+        name: "fixture-slab-chamfered",
+        version: 1,
+        count: 1,
+        draw: files::slab_chamfered,
+    },
+    Family {
+        name: "fixture-slab-top-bezier",
+        version: 1,
+        count: 1,
+        draw: files::slab_bezier,
+    },
+    Family {
+        name: "fixture-slab-top-uniform",
+        version: 1,
+        count: 1,
+        draw: files::slab_uniform,
+    },
+    Family {
+        name: "fixture-slab-top-quasi-uniform",
+        version: 1,
+        count: 1,
+        draw: files::slab_quasi_uniform,
+    },
+    Family {
+        name: "fixture-slab-top-still-row",
+        version: 1,
+        count: 1,
+        draw: files::slab_still_row,
+    },
+    Family {
+        name: "fixture-assembly",
+        version: 1,
+        count: 1,
+        draw: files::assembly_read,
+    },
+    Family {
+        name: "fixture-assembly-missing-part",
+        version: 2,
+        count: 1,
+        draw: files::assembly_missing_part,
+    },
+    Family {
+        name: "fixture-sew-ball",
+        version: 1,
+        count: 1,
+        draw: files::sew_ball,
+    },
+    Family {
+        name: "fixture-sew-cone",
+        version: 1,
+        count: 1,
+        draw: files::sew_cone,
+    },
+    Family {
+        name: "fixture-sew-lens",
+        version: 1,
+        count: 1,
+        draw: files::sew_lens,
+    },
+    Family {
+        name: "fixture-sew-two-squares",
+        version: 2,
+        count: 1,
+        draw: files::sew_two_squares,
+    },
+    Family {
+        name: "fixture-ball-bounded-at-poles",
+        version: 1,
+        count: 1,
+        draw: files::ball_bounded_at_poles,
+    },
+    Family {
+        name: "fixture-half-ball-rim-through-poles",
+        version: 1,
+        count: 1,
+        draw: files::half_ball_rim_through_poles,
+    },
+    Family {
+        name: "fixture-half-ball-bounds-flagged",
+        version: 1,
+        count: 1,
+        draw: files::half_ball_bounds_flagged,
+    },
+    Family {
+        name: "fixture-parabola-prism",
+        version: 1,
+        count: 1,
+        draw: files::parabola_prism,
+    },
+    Family {
+        name: "fixture-hyperbola-prism",
+        version: 1,
+        count: 1,
+        draw: files::hyperbola_prism,
+    },
+    Family {
+        name: "fixture-box-zero-length-edge",
+        version: 1,
+        count: 1,
+        draw: files::box_zero_length_edge,
+    },
+    Family {
+        name: "fixture-void-outside",
+        version: 3,
+        count: 1,
+        draw: files::void_outside,
+    },
 ];
 
 pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
     FeatureFamily {
+        name: "fillet-plate-past-half-thickness",
+        version: 2,
+        count: 4,
+        draw: tight::plate_past_half_thickness,
+    },
+    FeatureFamily {
+        name: "chamfer-elliptic-rim-past-the-curvature",
+        version: 1,
+        count: 3,
+        draw: rims::elliptic_chamfer_past_the_curvature,
+    },
+    FeatureFamily {
+        name: "fillet-every-edge-past-the-widest",
+        version: 1,
+        count: 3,
+        draw: bodies::every_edge_past_the_widest,
+    },
+    FeatureFamily {
         name: "invalid-acts",
-        version: 3,
+        version: 4,
         count: 18,
         draw: invalid_act,
     },
     FeatureFamily {
         name: "invalid-new-acts",
-        version: 2,
+        version: 3,
         count: 30,
         draw: invalid_new_act,
     },
     FeatureFamily {
         name: "fillet-over-limit",
-        version: 1,
+        version: 2,
         count: 16,
         draw: hard::fillet_over_limit,
     },
     FeatureFamily {
         name: "invalid-blend-sizes",
-        version: 1,
+        version: 2,
         count: 12,
         draw: invalid_blend_size,
+    },
+    FeatureFamily {
+        name: "shell-past-its-limit",
+        version: 2,
+        count: 8,
+        draw: limits::shell_past,
+    },
+    FeatureFamily {
+        name: "move-faces-past-their-limit",
+        version: 1,
+        count: 8,
+        draw: limits::move_past,
+    },
+    FeatureFamily {
+        name: "draft-past-its-limit",
+        version: 2,
+        count: 8,
+        draw: limits::draft_past,
+    },
+    FeatureFamily {
+        name: "blend-on-a-self-touching-edge",
+        version: 2,
+        count: 8,
+        draw: limits::touching_past,
+    },
+    FeatureFamily {
+        name: "variable-fillet-on-a-closed-chain",
+        version: 2,
+        count: 6,
+        draw: limits::variable_on_a_closed_chain,
+    },
+    FeatureFamily {
+        name: "fillet-rim-past-the-radius",
+        version: 1,
+        count: 3,
+        draw: rolling::rim_past_the_radius,
     },
     FeatureFamily {
         name: "invalid-points",
@@ -867,6 +1259,96 @@ pub const FEATURE_REFUSALS: &[FeatureFamily] = &[
 ];
 
 pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
+    FeatureFamily {
+        name: "shell-inside-its-limit",
+        version: 1,
+        count: 8,
+        draw: limits::shell_inside,
+    },
+    FeatureFamily {
+        name: "move-faces-inside-their-limit",
+        version: 1,
+        count: 8,
+        draw: limits::move_inside,
+    },
+    FeatureFamily {
+        name: "draft-inside-its-limit",
+        version: 1,
+        count: 8,
+        draw: limits::draft_inside,
+    },
+    FeatureFamily {
+        name: "equal-variable-fillet-on-a-closed-chain",
+        version: 1,
+        count: 6,
+        draw: limits::equal_on_a_closed_chain,
+    },
+    FeatureFamily {
+        name: "blend-beside-a-self-touching-edge",
+        version: 1,
+        count: 8,
+        draw: limits::touching_inside,
+    },
+    FeatureFamily {
+        name: "fillet-crossing-an-earlier-round-tight",
+        version: 1,
+        count: 8,
+        draw: tight::crossing_an_earlier_round,
+    },
+    FeatureFamily {
+        name: "fillet-variable-radius-along-an-arc",
+        version: 1,
+        count: 8,
+        draw: tight::variable_radius_along_an_arc,
+    },
+    FeatureFamily {
+        name: "fillet-plate-all-edges-at-half-thickness",
+        version: 3,
+        count: 16,
+        draw: tight::plate_all_edges_at_half_thickness,
+    },
+    FeatureFamily {
+        name: "blend-elliptic-prism-rim",
+        version: 3,
+        count: 12,
+        draw: rims::elliptic_prism_rim,
+    },
+    FeatureFamily {
+        name: "blend-spline-prism-rim",
+        version: 2,
+        count: 8,
+        draw: rims::spline_prism_rim,
+    },
+    FeatureFamily {
+        name: "chamfer-two-elliptic-drum",
+        version: 2,
+        count: 10,
+        draw: rims::elliptic_drum_chamfer_two,
+    },
+    FeatureFamily {
+        name: "fillet-every-edge-of-a-curved-solid",
+        version: 1,
+        count: 12,
+        draw: bodies::every_edge_of_a_curved_solid,
+    },
+    FeatureFamily {
+        name: "chamfer-half-cylinder-straight-distances",
+        version: 1,
+        count: 8,
+        draw: bodies::half_cylinder_chamfers,
+    },
+    FeatureFamily {
+        name: "chamfer-bored-ball-upper-rim",
+        version: 1,
+        count: 4,
+        draw: bodies::bored_ball_chamfer,
+    },
+    FeatureFamily {
+        name: "fillet-groove-mouth",
+        version: 1,
+        count: 6,
+        draw: bodies::groove_mouth,
+    },
     FeatureFamily {
         name: "rounded-boxes",
         version: 1,
@@ -895,25 +1377,25 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         name: "fillet-prisms",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_prism(r, Act::Fillet)),
+        draw: |r| separate(as_draw(blended_prism(r, Act::Fillet))),
     },
     FeatureFamily {
         name: "chamfer-prisms",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_prism(r, Act::Chamfer)),
+        draw: |r| separate(as_draw(blended_prism(r, Act::Chamfer))),
     },
     FeatureFamily {
         name: "fillet-rims",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_rim(r, Act::Fillet)),
+        draw: |r| separate(as_draw(blended_rim(r, Act::Fillet))),
     },
     FeatureFamily {
         name: "chamfer-rims",
         version: 1,
         count: 30,
-        draw: |r| as_draw(blended_rim(r, Act::Chamfer)),
+        draw: |r| separate(as_draw(blended_rim(r, Act::Chamfer))),
     },
     FeatureFamily {
         name: "fillet-chains",
@@ -1193,7 +1675,7 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-limits",
-        version: 1,
+        version: 3,
         count: 20,
         draw: hard::fillet_limit,
     },
@@ -1217,13 +1699,13 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
     },
     FeatureFamily {
         name: "fillet-chains-tight",
-        version: 1,
+        version: 2,
         count: 20,
         draw: robust::tight_chain,
     },
     FeatureFamily {
         name: "fillet-mixed-corners",
-        version: 1,
+        version: 2,
         count: 20,
         draw: robust::mixed_corner,
     },
@@ -1258,10 +1740,137 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         draw: blends::face_fillet,
     },
     FeatureFamily {
+        name: "fillet-turned-rims",
+        version: 1,
+        count: 18,
+        draw: rolling::turned_rim,
+    },
+    FeatureFamily {
+        name: "blend-spheroid-cap-rim",
+        version: 1,
+        count: 12,
+        draw: rolling::spheroid_cap_rim,
+    },
+    FeatureFamily {
+        name: "fillet-edge-named-twice",
+        version: 1,
+        count: 3,
+        draw: rolling::edge_named_twice,
+    },
+    FeatureFamily {
+        name: "fillet-rim-takes-the-whole-end",
+        version: 3,
+        count: 12,
+        draw: rolling::rim_takes_the_whole_end,
+    },
+    FeatureFamily {
+        name: "chamfer-edge-ending-at-an-inner-corner",
+        version: 1,
+        count: 6,
+        draw: rolling::edge_ending_at_an_inner_corner,
+    },
+    FeatureFamily {
+        name: "fillet-rides-a-rim-turned",
+        version: 2,
+        count: 12,
+        draw: rolling::rides_a_rim_turned,
+    },
+    FeatureFamily {
+        name: "fillet-rides-a-rim-inside-turned",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_inside_turned,
+    },
+    FeatureFamily {
+        name: "fillet-corner-radius-equals-round",
+        version: 2,
+        count: 12,
+        draw: rolling::corner_radius_equals_round,
+    },
+    FeatureFamily {
+        name: "chamfer-top-loop-rounded",
+        version: 1,
+        count: 12,
+        draw: rolling::chamfered_top_loop,
+    },
+    FeatureFamily {
+        name: "fillet-rim-after-a-concave-round-at-once",
+        version: 2,
+        count: 4,
+        draw: rolling::rim_after_a_concave_round_at_once,
+    },
+    FeatureFamily {
+        name: "fillet-analytic-pairs-sphere-sphere",
+        version: 1,
+        count: 8,
+        draw: curved::analytic_pairs_sphere_sphere,
+    },
+    FeatureFamily {
+        name: "fillet-edge-of-a-slab-top",
+        version: 1,
+        count: 8,
+        draw: curved::edge_of_a_slab_top,
+    },
+    FeatureFamily {
+        name: "fillet-knife-edge-at-zero-degrees",
+        version: 1,
+        count: 8,
+        draw: curved::knife_edge_at_zero_degrees,
+    },
+    FeatureFamily {
+        name: "fillet-top-loop-with-tight-corners",
+        version: 2,
+        count: 4,
+        draw: curved::top_loop_with_tight_corners,
+    },
+    FeatureFamily {
         name: "full-rounds",
         version: 1,
         count: 20,
         draw: blends::full_round,
+    },
+    FeatureFamily {
+        name: "offset-polyhedra",
+        version: 1,
+        count: 9,
+        draw: faces::offset_polyhedron,
+    },
+    FeatureFamily {
+        name: "shells-open-at-two-faces",
+        version: 1,
+        count: 9,
+        draw: faces::shell_two_faces,
+    },
+    FeatureFamily {
+        name: "thicken-bores",
+        version: 2,
+        count: 12,
+        draw: faces::thicken_bores,
+    },
+    FeatureFamily {
+        name: "delete-closing",
+        version: 2,
+        count: 18,
+        draw: faces::delete_closing,
+    },
+    FeatureFamily {
+        name: "shrink-chamfered-boxes",
+        version: 1,
+        count: 6,
+        draw: faces::shrink_chamfered_box,
+    },
+    FeatureFamily {
+        name: "faces-past-closing",
+        version: 2,
+        count: 20,
+        draw: faces::faces_past_closing,
+    },
+    // A lens prism's upright tip edges rounded alone, the rounds cut by the caps' planes.
+    FeatureFamily {
+        name: "fillet-lens-tip-edges-alone",
+        version: 1,
+        count: 8,
+        draw: lens_tips::tip_edges_alone,
     },
 ];
 
@@ -1375,6 +1984,26 @@ pub struct Family {
     pub draw: fn(&mut Rng) -> Drawn,
 }
 
+/// A family that enumerates some of its choices by the draw's index, `0..count`, so that each is
+/// drawn whatever the seed; the rest it draws at random as a [`Family`] does.
+pub struct NumberedFamily {
+    pub name: &'static str,
+    pub version: u32,
+    pub count: usize,
+    pub draw: fn(&mut Rng, usize) -> Drawn,
+}
+
+/// The families drawn by index, after [`FAMILIES`].
+pub const NUMBERED_FAMILIES: &[NumberedFamily] = &[
+    // Slight kinks and a real corner between arcs: every kink, each way.
+    NumberedFamily {
+        name: "fillet-slight-kinks-between-arcs",
+        version: 5,
+        count: 28,
+        draw: kinks::kinked_arcs,
+    },
+];
+
 /// A family's two operands and what it knows of their booleans.
 pub type Drawn = (Shape, Shape, Exact);
 
@@ -1430,6 +2059,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 30,
         draw: |r| pair(sphere_halfspace(r)),
+    },
+    Family {
+        name: "post-on-a-ball",
+        version: 1,
+        count: 16,
+        draw: |r| pair(posts::post_on_a_ball(r)),
     },
     Family {
         name: "torus-halfspace",
@@ -1601,15 +2236,27 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "lofts-smooth",
-        version: 1,
+        version: 2,
         count: 24,
         draw: smooth_loft,
     },
     Family {
         name: "lofts-equal-sections",
-        version: 1,
+        version: 2,
         count: 12,
         draw: equal_sections_loft,
+    },
+    Family {
+        name: "lofts-equal-holed-sections",
+        version: 2,
+        count: 8,
+        draw: bends::holed_equal_lofts,
+    },
+    Family {
+        name: "lofts-equal-curved-sections",
+        version: 2,
+        count: 8,
+        draw: bends::curved_equal_lofts,
     },
     Family {
         name: "mirror-joins",
@@ -1732,6 +2379,30 @@ pub const FAMILIES: &[Family] = &[
         draw: robust::dense_holes,
     },
     Family {
+        name: "slab-inside-its-limit",
+        version: 1,
+        count: 6,
+        draw: |r| pair(limits::slab_inside(r)),
+    },
+    Family {
+        name: "restarted-extrusions",
+        version: 1,
+        count: 16,
+        draw: |r| pair(restarted_extrusions(r)),
+    },
+    Family {
+        name: "horn-tori",
+        version: 2,
+        count: 8,
+        draw: |r| pair(limits::horn_torus(r)),
+    },
+    Family {
+        name: "touching-curved-profiles",
+        version: 2,
+        count: 12,
+        draw: |r| pair(limits::touching_curved(r)),
+    },
+    Family {
         name: "slabs",
         version: 1,
         count: 40,
@@ -1826,6 +2497,276 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 30,
         draw: |r| pair(lofts(r)),
+    },
+    Family {
+        name: "fillet-onto-an-earlier-round-prism",
+        version: 1,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_prism,
+    },
+    Family {
+        name: "fillet-onto-an-earlier-round-turned",
+        version: 2,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_turned,
+    },
+    Family {
+        name: "fillet-inside-corner-of-a-notch",
+        version: 1,
+        count: 6,
+        draw: rolling::inside_corner_of_a_notch,
+    },
+    Family {
+        name: "fillet-removes-a-hole-in-its-wedge",
+        version: 1,
+        count: 8,
+        draw: rolling::removes_a_hole_in_its_wedge,
+    },
+    Family {
+        name: "fillet-rides-a-rim",
+        version: 2,
+        count: 12,
+        draw: rolling::rides_a_rim_along_its_edge,
+    },
+    Family {
+        name: "fillet-rides-a-rim-inside",
+        version: 1,
+        count: 12,
+        draw: rolling::rides_a_rim_inside,
+    },
+    Family {
+        name: "fillet-every-edge-of-a-convex-polyhedron",
+        version: 1,
+        count: 9,
+        draw: rolling::every_edge_of_a_convex_polyhedron,
+    },
+    Family {
+        name: "fillet-pocket-rim-over-corner-rounds",
+        version: 2,
+        count: 8,
+        draw: rolling::pocket_rim_over_corner_rounds,
+    },
+    Family {
+        name: "fillet-rim-after-a-concave-round",
+        version: 1,
+        count: 6,
+        draw: rolling::rim_after_a_concave_round,
+    },
+    Family {
+        name: "fillet-sharp-chain-mixed-corners",
+        version: 2,
+        count: 12,
+        draw: rolling::sharp_chain_mixed_corners,
+    },
+    Family {
+        name: "fillet-ends-on-a-spline-face",
+        version: 1,
+        count: 12,
+        draw: curved::ends_on_a_spline_face,
+    },
+    Family {
+        name: "fillet-straight-edge-plane-and-bore",
+        version: 1,
+        count: 6,
+        draw: curved::straight_edge_plane_and_bore,
+    },
+    Family {
+        name: "fillet-pipe-tee-junction",
+        version: 3,
+        count: 10,
+        draw: curved::pipe_tee_junction,
+    },
+    Family {
+        name: "chamfer-pipe-tee-junction",
+        version: 3,
+        count: 6,
+        draw: curved::pipe_tee_chamfers,
+    },
+    Family {
+        name: "fillet-rides-a-hole-rim",
+        version: 2,
+        count: 6,
+        draw: curved::rides_a_hole_rim,
+    },
+    Family {
+        name: "fillet-tangent-run-on-into-other-convexity",
+        version: 3,
+        count: 4,
+        draw: ride::tangent_run_on,
+    },
+    Family {
+        name: "fillet-rim-round-ending-at-a-cusp",
+        version: 1,
+        count: 4,
+        draw: ride::rim_round_ending_at_a_cusp,
+    },
+    Family {
+        name: "fillet-foot-through-a-valley-round",
+        version: 3,
+        count: 8,
+        draw: bodies::foot_through_a_valley_round,
+    },
+    Family {
+        name: "fillet-convexity-flips-along-an-edge",
+        version: 2,
+        count: 4,
+        draw: flip::convexity_flips_along_an_edge,
+    },
+    Family {
+        name: "fillet-post-foot-on-a-ball",
+        version: 3,
+        count: 12,
+        draw: posts::post_foot_round,
+    },
+    Family {
+        name: "chamfer-post-foot-on-a-ball",
+        version: 3,
+        count: 8,
+        draw: posts::post_foot_chamfer,
+    },
+    Family {
+        name: "fillet-post-feet-on-a-ball",
+        version: 2,
+        count: 12,
+        draw: posts::post_feet_round,
+    },
+    Family {
+        name: "blend-post-foot-on-a-ball-by-kind",
+        version: 2,
+        count: 12,
+        draw: posts::post_foot_kinds,
+    },
+    Family {
+        name: "blend-vane-on-a-crown",
+        version: 2,
+        count: 4,
+        draw: posts::vane_on_a_crown,
+    },
+    Family {
+        name: "blend-square-hole-rim-in-a-ball",
+        version: 2,
+        count: 12,
+        draw: posts::hole_rim,
+    },
+    Family {
+        name: "fillet-sloped-rim",
+        version: 2,
+        count: 12,
+        draw: rims::sloped_rim,
+    },
+    Family {
+        name: "fillet-rides-a-hole-rim-in-a-turned-wall",
+        version: 2,
+        count: 4,
+        draw: ride::rides_a_hole_rim_turned,
+    },
+    Family {
+        name: "blend-elliptic-foot-and-hole",
+        version: 3,
+        count: 8,
+        draw: rims::elliptic_foot_and_hole,
+    },
+    Family {
+        name: "fillet-leaning-cylinder-foot",
+        version: 3,
+        count: 6,
+        draw: slant::leaning_cylinder_foot,
+    },
+    Family {
+        name: "fillet-slant-cut-cylinder-rim",
+        version: 2,
+        count: 4,
+        draw: slant::slant_cut_cylinder_rim,
+    },
+    Family {
+        name: "fillet-rides-a-leaning-hole-rim",
+        version: 2,
+        count: 4,
+        draw: ride::rides_a_leaning_hole_rim,
+    },
+    Family {
+        name: "fillet-edge-turning-convex-to-concave",
+        version: 1,
+        count: 8,
+        draw: curved::edge_turning_convex_to_concave,
+    },
+    Family {
+        name: "fillet-onto-an-earlier-round-short-side",
+        version: 2,
+        count: 12,
+        draw: rolling::onto_an_earlier_round_short_side,
+    },
+    Family {
+        name: "fillet-analytic-pairs-off-axis",
+        version: 3,
+        count: 8,
+        draw: pairs::analytic_pairs_off_axis,
+    },
+    Family {
+        name: "fillet-analytic-pairs-ring-ring",
+        version: 2,
+        count: 3,
+        draw: pairs::analytic_pairs_ring_ring,
+    },
+    Family {
+        name: "fillet-surface-pair-matrix",
+        version: 2,
+        count: 24,
+        draw: matrix::surface_pair_matrix,
+    },
+    Family {
+        name: "fillet-turned-spline-rim",
+        version: 1,
+        count: 12,
+        draw: splines::turned_spline_rim,
+    },
+    Family {
+        name: "fillet-spline-against-spline",
+        version: 1,
+        count: 12,
+        draw: splines::spline_against_spline,
+    },
+    Family {
+        name: "fillet-spline-walls-at-a-sharp-corner",
+        version: 2,
+        count: 12,
+        draw: splines::spline_walls_at_a_sharp_corner,
+    },
+    Family {
+        name: "fillet-spline-walls-chamfer-two",
+        version: 2,
+        count: 8,
+        draw: splines::spline_walls_chamfer_two,
+    },
+    Family {
+        name: "fillet-across-a-repeated-knot",
+        version: 2,
+        count: 6,
+        draw: splines::across_a_repeated_knot,
+    },
+    Family {
+        name: "fillet-ends-on-a-curved-spline-face",
+        version: 1,
+        count: 12,
+        draw: splines::ends_on_a_curved_spline_face,
+    },
+    Family {
+        name: "fillet-curved-slab-top-with-boss-and-hole",
+        version: 2,
+        count: 12,
+        draw: splines::curved_slab_top_with_boss_and_hole,
+    },
+    Family {
+        name: "fillet-loft-caps",
+        version: 2,
+        count: 12,
+        draw: splines::loft_caps,
+    },
+    Family {
+        name: "fillet-sweep-path-caps",
+        version: 2,
+        count: 12,
+        draw: splines::sweep_path_caps,
     },
     Family {
         name: "chain-after-union-l",
@@ -2023,6 +2964,12 @@ pub const FAMILIES: &[Family] = &[
         version: 2,
         count: 1,
         draw: |_| parts::fasteners::socket_head_screw(parts::fasteners::M12, 60.0),
+    },
+    Family {
+        name: "chamfered-threaded-rod",
+        version: 1,
+        count: 1,
+        draw: |_| parts::chamfered_threaded_rod(),
     },
     Family {
         name: "part-hex-screw-m5x10",
@@ -2246,6 +3193,353 @@ pub const FAMILIES: &[Family] = &[
         count: 1,
         draw: |_| parts::meshing_pair(20, 20, 2.0, 0.05, 8.0),
     },
+    Family {
+        name: "sphere-pole-cuts",
+        version: 1,
+        count: 24,
+        draw: cuts::sphere_pole_cut,
+    },
+    Family {
+        name: "cone-apex-cuts",
+        version: 2,
+        count: 20,
+        draw: cuts::cone_apex_cut,
+    },
+    Family {
+        name: "half-space-millionth",
+        version: 1,
+        count: 4,
+        draw: cuts::half_space_millionth,
+    },
+    Family {
+        name: "hole-near-breaking",
+        version: 1,
+        count: 12,
+        draw: cuts::hole_near_breaking,
+    },
+    Family {
+        name: "box-past-cylinder-top",
+        version: 1,
+        count: 6,
+        draw: cuts::box_past_cylinder_top,
+    },
+    Family {
+        name: "ball-in-ring-tube",
+        version: 1,
+        count: 8,
+        draw: cuts::ball_in_ring_tube,
+    },
+    Family {
+        name: "void-touching-skin",
+        version: 1,
+        count: 9,
+        draw: cuts::void_touching_skin,
+    },
+    Family {
+        name: "rod-nodes",
+        version: 1,
+        count: 16,
+        draw: cuts::rod_node,
+    },
+    Family {
+        name: "rods-a-hair-apart",
+        version: 1,
+        count: 10,
+        draw: cuts::rods_a_hair_apart,
+    },
+    Family {
+        name: "ball-beside-rod",
+        version: 1,
+        count: 10,
+        draw: cuts::ball_beside_rod,
+    },
+    Family {
+        name: "torus-parallel-cuts",
+        version: 1,
+        count: 12,
+        draw: cuts::torus_parallel_cut,
+    },
+    Family {
+        name: "sectors-sharing-apex",
+        version: 1,
+        count: 15,
+        draw: cuts::sectors_sharing_apex,
+    },
+    Family {
+        name: "shaft-off-bore",
+        version: 1,
+        count: 6,
+        draw: cuts::shaft_off_bore,
+    },
+    Family {
+        name: "key-in-pocket",
+        version: 1,
+        count: 14,
+        draw: hair::key_in_pocket,
+    },
+    Family {
+        name: "plane-along-tilted-hole",
+        version: 1,
+        count: 3,
+        draw: hair::plane_along_tilted_hole,
+    },
+    Family {
+        name: "spline-prisms-low-degree",
+        version: 1,
+        count: 9,
+        draw: hair::spline_prisms,
+    },
+    Family {
+        name: "spheroids",
+        version: 3,
+        count: 24,
+        draw: conics::spheroids,
+    },
+    Family {
+        name: "paraboloid-tips",
+        version: 1,
+        count: 6,
+        draw: conics::paraboloid_tip,
+    },
+    Family {
+        name: "lemons-and-apples",
+        version: 1,
+        count: 16,
+        draw: conics::lemon_and_apple,
+    },
+    Family {
+        name: "conic-profiles",
+        version: 1,
+        count: 12,
+        draw: conics::conic_profiles,
+    },
+    Family {
+        name: "tangent-to-axis",
+        version: 2,
+        count: 12,
+        draw: conics::tangent_to_axis,
+    },
+    Family {
+        name: "sections-in-a-face",
+        version: 2,
+        count: 9,
+        draw: asked::section_in_face,
+    },
+    Family {
+        name: "sections-near-a-crest",
+        version: 1,
+        count: 4,
+        draw: asked::section_near_crest,
+    },
+    Family {
+        name: "closest-past-apex",
+        version: 1,
+        count: 4,
+        draw: asked::closest_past_apex,
+    },
+    Family {
+        name: "clearances",
+        version: 1,
+        count: 12,
+        draw: asked::clearances,
+    },
+    Family {
+        name: "clear-inside-the-box",
+        version: 1,
+        count: 10,
+        draw: asked::clear_inside_the_box,
+    },
+    Family {
+        name: "sweeps-within-a-bend",
+        version: 1,
+        count: 6,
+        draw: bends::sweep_within_bend,
+    },
+    Family {
+        name: "sweeps-twisted",
+        version: 1,
+        count: 8,
+        draw: bends::twisted_sweep,
+    },
+    Family {
+        name: "fillet-pocket-floor-loop-tight",
+        version: 1,
+        count: 4,
+        draw: tight::pocket_floor_loop_tight,
+    },
+    // Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
+    Family {
+        name: "fillet-two-calls-at-a-sharp-corner",
+        version: 1,
+        count: 8,
+        draw: two_calls::two_calls_at_a_sharp_corner,
+    },
+    Family {
+        name: "chamfer-beside-a-fillet-at-a-sharp-corner",
+        version: 1,
+        count: 6,
+        draw: two_calls::fillet_and_chamfer_at_a_sharp_corner,
+    },
+    Family {
+        name: "fillet-corners-rounded-by-a-call-then-the-top-loop",
+        version: 1,
+        count: 6,
+        draw: pivot::corners_rounded_by_a_call_then_the_top_loop,
+    },
+    Family {
+        name: "fillet-drafted-box-rims-at-the-corner-radius",
+        version: 1,
+        count: 6,
+        draw: pivot::drafted_box_rims_at_the_corner_radius,
+    },
+    Family {
+        name: "fillet-tilted-floor-rim-at-the-corner-radius",
+        version: 1,
+        count: 4,
+        draw: pivot::tilted_floor_rim_at_the_corner_radius,
+    },
+    Family {
+        name: "fillet-foot-into-end-walls-through-a-valley-round",
+        version: 1,
+        count: 6,
+        draw: valley_walls::foot_into_end_walls,
+    },
+    Family {
+        name: "fillet-drafted-l-rounded-all-over",
+        version: 2,
+        count: 6,
+        draw: drafted_l::drafted_l_rounded_all_over,
+    },
+    // Pocket floor loops, a rim over eaves round a house, slight kinks.
+    // Pocket floor loops, a rim over eaves round a house, slight kinks.
+    Family {
+        name: "fillet-pocket-floor-loop-sharp",
+        version: 1,
+        count: 12,
+        draw: floor_loops::pocket_floor_loop_sharp,
+    },
+    Family {
+        name: "fillet-runs-on-past-a-narrow-chamfer",
+        version: 1,
+        count: 8,
+        draw: floor_loops::runs_on_past_a_narrow_chamfer,
+    },
+    Family {
+        name: "fillet-eaves-under-a-rolled-rim",
+        version: 1,
+        count: 12,
+        draw: eaves::eaves_under_a_rolled_rim,
+    },
+    Family {
+        name: "fillet-slight-corners-of-a-top-loop",
+        version: 1,
+        count: 8,
+        draw: kinks::slight_corners,
+    },
+    Family {
+        name: "fillet-rim-onto-a-lone-eave",
+        version: 1,
+        count: 8,
+        draw: eaves::rim_onto_a_lone_eave,
+    },
+    Family {
+        name: "fillet-pocket-floor-past-drafted-corners",
+        version: 1,
+        count: 8,
+        draw: floor_loops::pocket_floor_past_drafted_corners,
+    },
+    // A floor round riding a bore's rim in a wall bowed in plan, room and tub.
+    Family {
+        name: "fillet-rides-a-hole-rim-in-a-bowed-wall",
+        version: 1,
+        count: 12,
+        draw: bowed::rides_a_hole_rim_in_a_bowed_wall,
+    },
+    // A round dying out where two crossed cylinders touch at its edge's end.
+    Family {
+        name: "fillet-dies-out-where-its-faces-touch",
+        version: 1,
+        count: 12,
+        draw: crossed::round_dying_where_its_faces_touch,
+    },
+    Family {
+        name: "fillet-variable-dies-out-where-its-faces-touch",
+        version: 1,
+        count: 8,
+        draw: crossed::variable_round_dying_where_its_faces_touch,
+    },
+    // A cut across a spline top's C1 knot line, its traced edge then rounded or chamfered.
+    Family {
+        name: "fillet-cut-across-a-knot-then-blended",
+        version: 1,
+        count: 8,
+        draw: knot_cut::cut_across_a_knot_then_blended,
+    },
+    // Rounds whose contacts cross tangent edges, run down creases and meet trimmed: exact.
+    Family {
+        name: "fillet-rim-of-a-bore-across-a-tangent-edge",
+        version: 1,
+        count: 4,
+        draw: bored::rim_across_a_tangent_edge,
+    },
+    Family {
+        name: "fillet-down-the-crease-of-two-earlier-rounds",
+        version: 1,
+        count: 8,
+        draw: crease_run::down_the_crease,
+    },
+    Family {
+        name: "fillet-eave-askew-over-a-rounded-rim",
+        version: 1,
+        count: 4,
+        draw: skew_eaves::eave_askew_over_a_rounded_rim,
+    },
+    Family {
+        name: "fillet-post-sunk-into-a-leaning-wall",
+        version: 1,
+        count: 3,
+        draw: sunk_post::post_sunk_into_a_leaning_wall,
+    },
+    Family {
+        name: "fillet-down-the-crease-by-a-leaning-wall",
+        version: 1,
+        count: 4,
+        draw: crease_lean::down_the_crease_leaning,
+    },
+    // The chamfer twin of the eave askew over a rounded rim.
+    Family {
+        name: "chamfer-eave-askew-over-a-rounded-rim",
+        version: 1,
+        count: 6,
+        draw: skew_eaves::eave_askew_chamfered,
+    },
+    // The post's hole twin: the rod cut from a block whose inside wall leans.
+    Family {
+        name: "fillet-post-hole-in-a-leaning-wall",
+        version: 1,
+        count: 3,
+        draw: sunk_hole::post_hole_in_a_leaning_wall,
+    },
+    // A leaning rod's foot round crossing from a flat floor onto a cylindrical deck.
+    Family {
+        name: "fillet-foot-across-a-flat-onto-a-deck",
+        version: 1,
+        count: 3,
+        draw: deck_rod::foot_across_a_flat_onto_a_deck,
+    },
+    // The crowned bar on a hub, its side rounds in one call with the end's or after it.
+    Family {
+        name: "fillet-crowned-bar-on-a-hub-in-one-call",
+        version: 1,
+        count: 4,
+        draw: crowned_bar::crowned_bar_one_call,
+    },
+    Family {
+        name: "fillet-crowned-bar-on-a-hub-in-two-calls",
+        version: 1,
+        count: 8,
+        draw: crowned_bar::crowned_bar_two_calls,
+    },
 ];
 
 /// Families whose operands always touch without sharing volume.
@@ -2254,10 +3548,24 @@ const TOUCHING: [&str; 3] = ["boxes-touching", "spheres-touching", "cones-touchi
 /// Every family's cases for `seed`, in a fixed order.
 pub fn cases(seed: u64) -> Vec<Case> {
     let mut out = Vec::new();
-    for f in FAMILIES {
-        let mut rng = Rng::new(seed ^ fnv(f.name));
-        for _ in 0..f.count {
-            let (a, b, mut exact) = (f.draw)(&mut rng);
+    // A family drawn at random, or one that enumerates some of its choices by the draw's index.
+    enum Draw {
+        Plain(fn(&mut Rng) -> Drawn),
+        Numbered(fn(&mut Rng, usize) -> Drawn),
+    }
+    let plain = FAMILIES
+        .iter()
+        .map(|f| (f.name, f.version, f.count, Draw::Plain(f.draw)));
+    let numbered = NUMBERED_FAMILIES
+        .iter()
+        .map(|f| (f.name, f.version, f.count, Draw::Numbered(f.draw)));
+    for (name, version, count, draw) in plain.chain(numbered) {
+        let mut rng = Rng::new(seed ^ fnv(name));
+        for i in 0..count {
+            let (a, b, mut exact) = match draw {
+                Draw::Plain(d) => d(&mut rng),
+                Draw::Numbered(d) => d(&mut rng, i),
+            };
             for (s, slot) in [(&a, &mut exact.betti_a), (&b, &mut exact.betti_b)] {
                 if let (Shape::Prim(p), None) = (s, *slot) {
                     *slot = prim_betti(p);
@@ -2265,11 +3573,11 @@ pub fn cases(seed: u64) -> Vec<Case> {
             }
             // Operands that share volume, or whose family has them touch, are no distance apart.
             let overlap = exact.intersection_volume.is_some_and(|v| v > 0.0);
-            if exact.distance.is_none() && (overlap || TOUCHING.contains(&f.name)) {
+            if exact.distance.is_none() && (overlap || TOUCHING.contains(&name)) {
                 exact.distance = Some(0.0);
             }
             let motion = rng.motion();
-            let mut key = format!("{}@{}|{}|{}", f.name, f.version, a.key(), b.key());
+            let mut key = format!("{}@{}|{}|{}", name, version, a.key(), b.key());
             // Cases whose operands are stand-ins are told apart by what they hold instead.
             let held = [
                 exact.assembly.as_ref().map(|x| format!("{x:?}")),
@@ -2285,8 +3593,8 @@ pub fn cases(seed: u64) -> Vec<Case> {
                 key = format!("{key}|{:016x}", fnv(&rounded_floats(&h)));
             }
             out.push(Case {
-                id: format!("{}-{:016x}", f.name, fnv(&rounded_floats(&key))),
-                family: f.name,
+                id: format!("{}-{:016x}", name, fnv(&rounded_floats(&key))),
+                family: name,
                 test: "",
                 a,
                 b,
@@ -2309,6 +3617,14 @@ pub fn cases(seed: u64) -> Vec<Case> {
             if let Some(how) = exact.step_as {
                 key = format!("{key}|{how:?}");
             }
+            // A fixture is told apart by its file and the act on it.
+            if let Some(fx) = &exact.fixture {
+                key = format!("{key}|{}|{:?}|{:?}", fx.name, fx.read, fx.feature);
+            }
+            let refuse = exact
+                .fixture
+                .as_ref()
+                .is_some_and(|fx| matches!(fx.read, ReadAs::Refused | ReadAs::Unsewn(_)));
             out.push(Case {
                 id: format!("{}-{:016x}", f.name, fnv(&rounded_floats(&key))),
                 family: f.name,
@@ -2318,7 +3634,7 @@ pub fn cases(seed: u64) -> Vec<Case> {
                 exact,
                 motion,
                 feature: None,
-                refuse: false,
+                refuse,
                 step: true,
                 matrix: None,
                 nist: None,
@@ -2383,6 +3699,41 @@ pub fn cases(seed: u64) -> Vec<Case> {
             });
         }
     }
+    {
+        // A matrix a hair off a similarity, alternately within what `transform` takes for one,
+        // built as a similarity, and further off, where a kernel may refuse it or map it as
+        // `affine` does.
+        let name = "transform-limits";
+        let mut rng = Rng::new(seed ^ fnv(name));
+        for i in 0..limits::TRANSFORM_LIMITS {
+            let a = any_primitive(&mut rng);
+            let motion = rng.motion();
+            let (matrix, past) = limits::transform_limit(&mut rng, &motion, i);
+            let nums: Vec<String> = matrix
+                .iter()
+                .flatten()
+                .map(|v| format!("{v:.15e}"))
+                .collect();
+            let key = format!("{name}@2|{}|{}|{past}", a.key(), nums.join(","));
+            out.push(Case {
+                id: format!("{name}-{:016x}", fnv(&rounded_floats(&key))),
+                family: name,
+                test: "",
+                a: a.into(),
+                b: axis_box([0.0; 3], [1.0; 3]).into(),
+                exact: Exact {
+                    at_limit: past.then_some(AtLimit::Formed),
+                    ..Default::default()
+                },
+                motion,
+                feature: None,
+                refuse: false,
+                step: false,
+                matrix: Some(matrix),
+                nist: None,
+            });
+        }
+    }
     for f in REFUSAL_FAMILIES {
         let mut rng = Rng::new(seed ^ fnv(f.name));
         for _ in 0..f.count {
@@ -2392,6 +3743,7 @@ pub fn cases(seed: u64) -> Vec<Case> {
             let held = [
                 exact.assembly.as_ref().map(|x| format!("{x:?}")),
                 exact.loft.as_ref().map(|x| format!("{x:?}")),
+                exact.chain.as_ref().map(|x| format!("{x:?}")),
             ];
             for h in held.into_iter().flatten() {
                 key = format!("{key}|{:016x}", fnv(&rounded_floats(&h)));
@@ -2420,6 +3772,8 @@ pub fn cases(seed: u64) -> Vec<Case> {
         let mut rng = Rng::new(seed ^ fnv(f.name));
         for _ in 0..f.count {
             let (base, feature, want, exact) = (f.draw)(&mut rng);
+            // A case at a limit may be refused or built, whichever list it is drawn from.
+            let refuse = refuse && exact.at_limit.is_none();
             let motion = rng.motion();
             let nums: Vec<String> = feature
                 .points
@@ -3853,6 +5207,56 @@ fn extrusions(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     (a, b, Exact::default())
 }
 
+/// The extrusions' profiles drawn from another start: each loop's segments turned round so it
+/// begins at another one, and one time in two its outline drawn as two arcs or lines where the
+/// first was one, split at its middle. The point set is the same, so the closed forms are.
+fn restarted_extrusions(r: &mut Rng) -> (Primitive, Primitive, Exact) {
+    let (mut a, b, _) = extrusions(r);
+    if let Primitive::Extrude { profile, .. } = &mut a {
+        for lp in &mut profile.loops {
+            let k = (r.next_u64() % lp.len() as u64) as usize;
+            lp.rotate_left(k);
+        }
+        if r.next_u64().is_multiple_of(2) {
+            let first = profile.loops[0].remove(0);
+            let halves: Vec<Seg> = match first {
+                Seg::Line { a, b } => {
+                    let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                    vec![Seg::Line { a, b: m }, Seg::Line { a: m, b }]
+                }
+                Seg::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => vec![
+                    Seg::Arc {
+                        center,
+                        radius,
+                        start,
+                        sweep: sweep / 2.0,
+                    },
+                    Seg::Arc {
+                        center,
+                        radius,
+                        start: start + sweep / 2.0,
+                        sweep: sweep / 2.0,
+                    },
+                ],
+                other => vec![other],
+            };
+            for (i, h) in halves.into_iter().enumerate() {
+                profile.loops[0].insert(i, h);
+            }
+        }
+    }
+    let exact = Exact {
+        variant: Some("constructions/profile-drawn-from-another-start"),
+        ..Default::default()
+    };
+    (a, b, exact)
+}
+
 /// One primitive of the kind asked for, anywhere and at any tilt, crossed by a second solid: the
 /// constructor's own test. A cone is a frustum, or comes to an apex one time in three.
 fn constructed(r: &mut Rng, which: usize) -> (Primitive, Primitive, Exact) {
@@ -5283,7 +6687,7 @@ fn uneven_blend(r: &mut Rng, act: Act) -> FeatureDraw {
     };
     let exact = Exact {
         sound: Some(Sound {
-            zone: Some(zone),
+            zone: Some(zone.into()),
             outside,
             least: at(hi),
             most: at(lo),
@@ -6699,8 +8103,11 @@ fn boundary_case(r: &mut Rng) -> Drawn {
     let f = a.frame();
     let step = 0.01;
     let mut sides = Vec::new();
+    let mut across = Vec::new();
+    let turned = |d: Vec3| [0, 1, 2].map(|k| f.x[k] * d[0] + f.y[k] * d[1] + f.z[k] * d[2]);
     for (l, normal) in surface_points(r, &a) {
         sides.push((at_frame(&f, l), Side::On));
+        across.push(normal.or_else(|| crease_across(&a, l)).map(turned));
         let Some(n) = normal else { continue };
         for (sign, side) in [(-1.0, Side::In), (1.0, Side::Out)] {
             let q = at_frame(&f, [0, 1, 2].map(|k| l[k] + sign * step * n[k]));
@@ -6709,14 +8116,61 @@ fn boundary_case(r: &mut Rng) -> Drawn {
             let held = crate::oracle::solid_distance(&a, q) == Some(0.0);
             if clear && held == (side == Side::In) {
                 sides.push((q, side));
+                across.push(None);
             }
         }
     }
     let exact = Exact {
         sides,
+        across,
         ..Default::default()
     };
     (a.clone().into(), a.into(), exact)
+}
+
+/// A direction across the boundary at a point `l` of a crease of a box, cylinder or frustum, in
+/// its frame: the sum of the outward normals of the faces that meet there, made a unit. The
+/// solids are convex, so a point a distance `t` out along it lies `t` from the solid, and one in
+/// along it lies inside.
+fn crease_across(p: &Primitive, l: Vec3) -> Option<Vec3> {
+    let rho = l[0].phypot(l[1]);
+    let radial = |z: f64| [l[0] / rho, l[1] / rho, z];
+    let cap = |height: f64| {
+        if l[2] == 0.0 {
+            -1.0
+        } else if l[2] == height {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let sum = match *p {
+        Primitive::Box { size, .. } => [0, 1, 2].map(|k| {
+            if l[k] == 0.0 {
+                -1.0
+            } else if l[k] == size[k] {
+                1.0
+            } else {
+                0.0
+            }
+        }),
+        Primitive::Cylinder { height, .. } if rho > 0.0 => {
+            let r = radial(0.0);
+            [r[0], r[1], cap(height)]
+        }
+        Primitive::Cone {
+            bottom,
+            top,
+            height,
+            ..
+        } if rho > 0.0 => {
+            let side = unit3(radial((bottom - top) / height));
+            [side[0], side[1], side[2] + cap(height)]
+        }
+        _ => return None,
+    };
+    let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+    (len > 0.0).then(|| sum.map(|x| x / len))
 }
 
 /// A box, cylinder, frustum, ball or ring turned at random, alone or joined to a second: the box
@@ -7638,8 +9092,9 @@ fn invalid_construction(r: &mut Rng) -> Drawn {
     )
 }
 
-/// An act the solid does not allow: a fillet or chamfer too big for the faces it must fit on, a
-/// shell as thick as the part.
+/// An act the solid does not allow: a fillet too big for the faces it must fit on, or a shell
+/// thicker than the part. Or a chamfer too big for its faces, which a kernel may refuse, or cut as
+/// if the faces ran on: the box less the half-space past the plane through its two lines.
 fn invalid_act(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let base = axis_box([0.0; 3], w);
@@ -7664,12 +9119,52 @@ fn invalid_act(r: &mut Rng) -> FeatureDraw {
         radii: Vec::new(),
         matrix: None,
     };
+    if act == Act::Chamfer {
+        // A cut that runs off its faces may be refused, or cut as if the faces ran on.
+        let d = size;
+        let want = cut_corner(w, [w[0], w[1] - d], [w[0] - d, w[1]]);
+        let exact = Exact {
+            at_limit: Some(AtLimit::Formed),
+            ..Default::default()
+        };
+        return (base, feature, want.into(), exact);
+    }
     (base.clone(), feature, base.into(), Exact::default())
 }
 
-/// An act of the newer functions the solid does not allow: a two-distance chamfer deeper than its
-/// face, a variable fillet whose ball cannot fit, one radius or distance of several too big, a face
-/// pushed in through the whole part, or a step's lower top pushed up past the upper.
+/// The box `[0, w]` with its upright edge at `(w₀, w₁)` cut off by the upright plane through the
+/// points `p` and `q` of the floor's plane, as a prism: the floor clipped to the side of the line
+/// away from that corner, wherever the line meets the floor's outline. That is a chamfer of the
+/// edge run on past its faces, whose lines lie on the planes of the two faces at `p` and `q`.
+fn cut_corner(w: Vec3, p: [f64; 2], q: [f64; 2]) -> Primitive {
+    let side = |x: [f64; 2]| (q[1] - p[1]) * (x[0] - p[0]) - (q[0] - p[0]) * (x[1] - p[1]);
+    let corner = side([w[0], w[1]]).signum();
+    // Positive on the side kept.
+    let keep = |x: [f64; 2]| -corner * side(x);
+    let floor = [[0.0, 0.0], [w[0], 0.0], [w[0], w[1]], [0.0, w[1]]];
+    let mut pts = Vec::new();
+    for i in 0..4 {
+        let (a, b) = (floor[i], floor[(i + 1) % 4]);
+        let (fa, fb) = (keep(a), keep(b));
+        if fa >= 0.0 {
+            pts.push(a);
+        }
+        if (fa > 0.0 && fb < 0.0) || (fa < 0.0 && fb > 0.0) {
+            let t = fa / (fa - fb);
+            pts.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+        }
+    }
+    Primitive::Extrude {
+        frame: Frame::at([0.0; 3]),
+        profile: polygon(&pts),
+        height: w[2],
+    }
+}
+
+/// An act of the newer functions the solid does not allow: a variable fillet whose ball cannot
+/// fit, one radius of several too big, a face pushed in through the whole part, or a step's lower
+/// top pushed up past the upper. Or a chamfer that runs off its face, a two-distance one or one of
+/// several distances, which a kernel may refuse or cut as if the face ran on.
 fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let small = w.iter().copied().fold(f64::INFINITY, f64::min);
@@ -7688,15 +9183,17 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
         radii,
         matrix: None,
     };
+    let mut exact = Exact::default();
+    let mut want: Option<Shape> = None;
     let (base, feature) = match r.next_u64() % 6 {
         0 => {
+            // `d1` runs along the face x = w₀, which is w₁ wide: off it by a tenth to four fifths
+            // of that. The cut may be refused, or cut as if the face ran on.
             let face = [w[0], w[1] / 2.0, w[2] / 2.0];
-            let f = feature(
-                Act::ChamferTwo,
-                vec![edge, face],
-                small * r.range(1.1, 1.8),
-                vec![small * 0.3],
-            );
+            let (d1, d2) = (w[1] * r.range(1.1, 1.8), small * 0.3);
+            let f = feature(Act::ChamferTwo, vec![edge, face], d1, vec![d2]);
+            want = Some(cut_corner(w, [w[0], w[1] - d1], [w[0] - d2, w[1]]).into());
+            exact.at_limit = Some(AtLimit::Formed);
             (base, f)
         }
         1 => {
@@ -7732,6 +9229,10 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
                 small * 0.2,
                 sizes,
             );
+            // A cut off its faces may be refused, or cut as if they ran on; where it then meets
+            // the other two at the corner the definitions say nothing, so a build is held to
+            // being a valid solid only.
+            exact.at_limit = Some(AtLimit::Valid);
             (base, f)
         }
         4 => {
@@ -7774,17 +9275,18 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
             (step, f)
         }
     };
-    (base.clone(), feature, base.into(), Exact::default())
+    let want = want.unwrap_or_else(|| base.clone().into());
+    (base, feature, want, exact)
 }
 
 /// A call to a newer function with an input it does not allow: a loft whose heights do not rise,
-/// so its sections reach the kernel out of order. A placement that is not rigid is left out: the
+/// one falling by 0.1 to 1 below the one before it, so its sections reach the kernel out of order. A placement that is not rigid is left out: the
 /// adapter, not the kernel, turns the suite's matrix into a motion.
 fn invalid_call(r: &mut Rng) -> Drawn {
     let (drawn_a, drawn_b, mut exact) = smooth_loft(r);
     if let Some(l) = exact.loft.as_mut() {
         let k = 1 + (r.next_u64() % (l.heights.len() as u64 - 1)) as usize;
-        l.heights[k] = l.heights[k - 1] - r.range(0.0, 1.0);
+        l.heights[k] = l.heights[k - 1] - r.range(0.1, 1.0);
         l.outline.clear();
     }
     (drawn_a, drawn_b, exact)
@@ -7857,26 +9359,33 @@ fn invalid_size(r: &mut Rng) -> Drawn {
     (a.into(), axis_box([0.0; 3], [1.0; 3]).into(), exact)
 }
 
-/// A fillet or a chamfer of a box's edge by a size that is not positive: a ball of no radius
-/// rounds nothing, and a cut of no distance cuts nothing.
+/// A fillet or a chamfer of a box's edge by a size below zero, refused, or of zero, the limit: a
+/// ball of no radius rounds nothing, and a cut of no distance cuts nothing, so a kernel may refuse
+/// it, or build the box with the edge left sharp.
 fn invalid_blend_size(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let base = axis_box([0.0; 3], w);
-    let (act, test) = if r.next_u64().is_multiple_of(2) {
-        (Act::Fillet, "fillets/rejects-radius-of-zero-or-less")
-    } else {
-        (Act::Chamfer, "chamfers/rejects-distance-of-zero-or-less")
+    let fillet = r.next_u64().is_multiple_of(2);
+    let size = no_size(r);
+    // Zero is the limit: a blend of no size may be refused, or leave the edge sharp.
+    let zero = size == 0.0;
+    let test = match (fillet, zero) {
+        (true, true) => "fillets/radius-of-zero",
+        (true, false) => "fillets/rejects-radius-below-zero",
+        (false, true) => "chamfers/distance-of-zero",
+        (false, false) => "chamfers/rejects-distance-below-zero",
     };
     let feature = Feature {
-        act,
+        act: if fillet { Act::Fillet } else { Act::Chamfer },
         points: vec![[w[0], w[1], w[2] / 2.0]],
-        size: no_size(r),
+        size,
         pull: None,
         radii: Vec::new(),
         matrix: None,
     };
     let exact = Exact {
         variant: Some(test),
+        at_limit: zero.then_some(AtLimit::Formed),
         ..Default::default()
     };
     (base.clone(), feature, base.into(), exact)
@@ -7916,6 +9425,150 @@ fn invalid_point(r: &mut Rng) -> FeatureDraw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cross(a: Vec3, b: Vec3) -> Vec3 {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    /// Whether `p` is on the boundary of `want`, where `n` crosses it there: `want` holds the
+    /// point a step along `n` on one side and not on the other.
+    fn on_boundary(want: &Shape, p: Vec3, n: Vec3) -> bool {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let side = |s: f64| crate::oracle::contains(want, [0, 1, 2].map(|k| p[k] + s * n[k] / len));
+        side(1e-7) != side(-1e-7)
+    }
+
+    /// The rectangle `[a0, a1] × [b0, b1]` as a loop.
+    pub(super) fn rect(a0: f64, b0: f64, a1: f64, b1: f64) -> Profile {
+        let line = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+        Profile {
+            loops: vec![vec![
+                line([a0, b0], [a1, b0]),
+                line([a1, b0], [a1, b1]),
+                line([a1, b1], [a0, b1]),
+                line([a0, b1], [a0, b0]),
+            ]],
+        }
+    }
+
+    /// The square of side `r` at `corner`, reaching along `±a` and `±b` by the signs `s`, less the
+    /// disc of radius `r` about its far corner: the section of a round of radius `r` in the corner.
+    pub(super) fn spandrel(corner: [f64; 2], s: [f64; 2], r: f64) -> Profile {
+        let c = [corner[0] + s[0] * r, corner[1] + s[1] * r];
+        // From the contact on the `a` side, below the centre, to the one on the `b` side.
+        let start = (-s[1]).atan2(0.0);
+        let mut sweep = 0f64.atan2(-s[0]) - start;
+        if sweep > PI {
+            sweep -= TAU;
+        } else if sweep < -PI {
+            sweep += TAU;
+        }
+        Profile {
+            loops: vec![vec![
+                Seg::Line {
+                    a: corner,
+                    b: [c[0], corner[1]],
+                },
+                Seg::Arc {
+                    center: c,
+                    radius: r,
+                    start,
+                    sweep,
+                },
+                Seg::Line {
+                    a: [corner[0], c[1]],
+                    b: corner,
+                },
+            ]],
+        }
+    }
+
+    /// A plane of a result's boundary, its points `o + a·u + b·v` for (a, b) in `lo..hi`, and the
+    /// faces the result has in it there: the union of the loops signed `+1`, apart from each
+    /// other, less those signed `−1`, each within a `+1` loop.
+    pub(super) struct Plane {
+        pub o: Vec3,
+        pub u: Vec3,
+        pub v: Vec3,
+        pub lo: [f64; 2],
+        pub hi: [f64; 2],
+        pub faces: Vec<(f64, Profile)>,
+    }
+
+    impl Plane {
+        /// The faces' area, by Green's theorem on each loop, once a grid of points over the
+        /// rectangle shows that `want`'s boundary in the plane there is the faces and nothing else.
+        pub(super) fn area(&self, want: &Shape) -> f64 {
+            const GRID: usize = 48;
+            let n = cross(self.u, self.v);
+            for i in 0..GRID {
+                for j in 0..GRID {
+                    // Shifted off the grid by irrational fractions, clear of the faces' edges.
+                    let a = self.lo[0]
+                        + (i as f64 + 0.381_966_011_25) / GRID as f64 * (self.hi[0] - self.lo[0]);
+                    let b = self.lo[1]
+                        + (j as f64 + 0.732_050_807_57) / GRID as f64 * (self.hi[1] - self.lo[1]);
+                    let p = [0, 1, 2].map(|k| self.o[k] + a * self.u[k] + b * self.v[k]);
+                    let held = |s: f64| {
+                        self.faces
+                            .iter()
+                            .any(|(sign, f)| *sign == s && f.contains([a, b]))
+                    };
+                    let listed = held(1.0) && !held(-1.0);
+                    assert_eq!(on_boundary(want, p, n), listed, "at {p:?}");
+                }
+            }
+            self.faces.iter().map(|(s, f)| s * f.area().abs()).sum()
+        }
+    }
+
+    /// The area of the surface `f` over the unit square, once points of it are shown to lie on
+    /// `want`'s boundary. Triangles on an `n × n` grid, two to a cell, err from the area by
+    /// `c₂h² + c₄h⁴ + …` in even powers alone, since the pair in a cell is symmetric about the
+    /// cell's centre; meshes at n = 128, 256 and 512 and Richardson's extrapolation twice
+    /// (L. F. Richardson, *Phil. Trans. R. Soc. A* 226, 1927) take out the first two terms.
+    pub(super) fn surface_area(want: &Shape, f: impl Fn(f64, f64) -> Vec3) -> f64 {
+        for i in 0..7 {
+            for j in 0..7 {
+                let (u, v) = ((i as f64 + 0.5) / 7.0, (j as f64 + 0.5) / 7.0);
+                let h = 1e-6;
+                let d = |a: Vec3, b: Vec3| [0, 1, 2].map(|k| b[k] - a[k]);
+                let n = cross(d(f(u - h, v), f(u + h, v)), d(f(u, v - h), f(u, v + h)));
+                assert!(on_boundary(want, f(u, v), n), "at {:?}", f(u, v));
+            }
+        }
+        let mesh = |n: usize| {
+            let pts: Vec<Vec<Vec3>> = (0..=n)
+                .map(|i| {
+                    (0..=n)
+                        .map(|j| f(i as f64 / n as f64, j as f64 / n as f64))
+                        .collect()
+                })
+                .collect();
+            let tri = |a: Vec3, b: Vec3, c: Vec3| {
+                let m = cross(
+                    [0, 1, 2].map(|k| b[k] - a[k]),
+                    [0, 1, 2].map(|k| c[k] - a[k]),
+                );
+                0.5 * (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt()
+            };
+            let mut sum = 0.0;
+            for i in 0..n {
+                for j in 0..n {
+                    let (p, q, r, s) = (pts[i][j], pts[i + 1][j], pts[i + 1][j + 1], pts[i][j + 1]);
+                    sum += tri(p, q, r) + tri(p, r, s);
+                }
+            }
+            sum
+        };
+        let (a, b, c) = (mesh(128), mesh(256), mesh(512));
+        let (ab, bc) = ((4.0 * b - a) / 3.0, (4.0 * c - b) / 3.0);
+        (16.0 * bc - ab) / 15.0
+    }
 
     #[test]
     fn a_loft_stretched_by_scaled_prim_stretches_its_top_with_its_profile() {
@@ -7979,13 +9632,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e9ffe3c92f73e60f" {
+        if got != "2fda4683f85404d0" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e9ffe3c92f73e60f");
+        assert_eq!(got, "2fda4683f85404d0");
     }
 
     #[test]
@@ -8027,15 +9680,84 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_drawn_from_another_start_holds_the_same_region() {
+        for seed in 0..40 {
+            let (a, _, _) = extrusions(&mut Rng::new(seed));
+            let (b, _, _) = restarted_extrusions(&mut Rng::new(seed));
+            let (Primitive::Extrude { profile: p, .. }, Primitive::Extrude { profile: q, .. }) =
+                (&a, &b)
+            else {
+                panic!("extrusions")
+            };
+            assert!((p.area() - q.area()).abs() < 1e-12 * p.area().abs());
+            assert!((p.perimeter() - q.perimeter()).abs() < 1e-12 * p.perimeter());
+            assert!((a.volume() - b.volume()).abs() < 1e-12 * a.volume());
+            let (lo, hi) = p.bounds();
+            for k in 0..400 {
+                let (u, v) = (
+                    (k as f64 * 0.618_034).fract(),
+                    (k as f64 * 0.754_878).fract(),
+                );
+                let x = [lo[0] + (hi[0] - lo[0]) * u, lo[1] + (hi[1] - lo[1]) * v];
+                assert_eq!(p.contains(x), q.contains(x), "seed {seed} at {x:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chamfer_run_off_its_faces_is_the_box_cut_by_the_plane_through_its_two_lines() {
+        let mut rng = Rng::new(23);
+        let mut seen = [0usize; 2];
+        for _ in 0..200 {
+            for (_, f, want, e) in [invalid_act(&mut rng), invalid_new_act(&mut rng)] {
+                let (d1, d2) = match f.act {
+                    Act::Chamfer => (f.size, f.size),
+                    Act::ChamferTwo => (f.size, f.radii[0]),
+                    _ => continue,
+                };
+                assert_eq!(e.at_limit, Some(AtLimit::Formed));
+                // The edge's point is (w₀, w₁, w₂/2). A two-distance cut runs off the face
+                // x = w₀, w₁ wide; an even one off the narrower face.
+                let w = [f.points[0][0], f.points[0][1], 2.0 * f.points[0][2]];
+                let face = if f.act == Act::Chamfer {
+                    w[0].min(w[1])
+                } else {
+                    w[1]
+                };
+                assert!(
+                    d1 > 1.1 * face * (1.0 - 1e-12),
+                    "{d1} along a face {face} wide"
+                );
+                seen[usize::from(f.act == Act::ChamferTwo)] += 1;
+                // Kept: the points whose distances back from the two faces' planes, over the
+                // distances along the other face, add to one or more.
+                let kept = |p: Vec3| (w[0] - p[0]) / d2 + (w[1] - p[1]) / d1;
+                for i in 0..2000 {
+                    let t = [i % 13, (i / 13) % 13, i / 169].map(|n| (n as f64 + 0.5) / 13.0);
+                    let p = [0, 1, 2].map(|k| t[k] * w[k]);
+                    let k = kept(p);
+                    if (k - 1.0).abs() < 1e-9 {
+                        continue;
+                    }
+                    assert_eq!(crate::oracle::contains(&want, p), k > 1.0, "{p:?}");
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+    }
+
+    #[test]
     fn a_seed_draws_the_same_cases_with_unique_ids() {
         let (x, y) = (cases(1), cases(1));
         let all = FAMILIES.iter().map(|f| f.count).sum::<usize>()
+            + NUMBERED_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + FEATURE_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + REFUSAL_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + FEATURE_REFUSALS.iter().map(|f| f.count).sum::<usize>()
             + STEP_FAMILIES.iter().map(|f| f.count).sum::<usize>()
             + TRANSFORMS
-            + STRETCHES;
+            + STRETCHES
+            + limits::TRANSFORM_LIMITS;
         assert_eq!(x.len(), all);
         assert!(x.iter().zip(&y).all(|(p, q)| p.id == q.id));
         let mut ids: Vec<&str> = x.iter().map(|c| c.id.as_str()).collect();

@@ -280,59 +280,6 @@ fn loose_faces(s: &Shape) -> Option<Vec<(Shape, Vec3)>> {
 
 /// The views of a case, the first shown when it opens; the viewer moves on past a first view that
 /// comes out empty.
-/// A mixed corner case's L-prism with each named edge filleted the ordinary way on its own: each
-/// convex top edge less its square strip less the rod rounding it, the concave upright edge with
-/// its square filled less the cylinder rounding it. Only outside the case's zone is this the answer.
-fn mixed_fillets(c: &Case, f: &crate::generate::Feature) -> Option<Shape> {
-    if c.family != "fillet-mixed-corners" {
-        return None;
-    }
-    let Shape::Prim(Primitive::Extrude {
-        profile, height: h, ..
-    }) = &c.a
-    else {
-        return None;
-    };
-    let pts: Vec<[f64; 2]> = profile.loops[0]
-        .iter()
-        .map(|s| match s {
-            crate::profile::Seg::Line { a, .. } => Some(*a),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
-    let (a, t, b, r, h) = (pts[1][0], pts[2][1], pts[4][1], f.size, *h);
-    let block = |lo: Vec3, hi: Vec3| Primitive::Box {
-        frame: Frame::at(lo),
-        size: [0, 1, 2].map(|k| hi[k] - lo[k]),
-    };
-    let rod = |at: Vec3, axis: Vec3, len: f64| Primitive::Cylinder {
-        frame: Frame::along(at, axis),
-        radius: r,
-        height: len,
-    };
-    let along_x = bool(
-        Op::Difference,
-        &block([t, t - r, h - r], [a + 1.0, t + 1.0, h + 1.0]).into(),
-        &rod([t, t - r, h - r], [1.0, 0.0, 0.0], a + 1.0 - t).into(),
-    );
-    let along_y = bool(
-        Op::Difference,
-        &block([t - r, t, h - r], [t + 1.0, b + 1.0, h + 1.0]).into(),
-        &rod([t - r, t, h - r], [0.0, 1.0, 0.0], b + 1.0 - t).into(),
-    );
-    let fill = bool(
-        Op::Difference,
-        &block([t, t, 0.0], [t + r, t + r, h]).into(),
-        &rod([t + r, t + r, -1.0], [0.0, 0.0, 1.0], h + 2.0).into(),
-    );
-    let cut = bool(
-        Op::Difference,
-        &bool(Op::Difference, &c.a, &along_x),
-        &along_y,
-    );
-    Some(bool(Op::Union, &cut, &fill))
-}
-
 /// A box corner case's three edges at the far corner filleted the ordinary way, each at its own
 /// radius: the box less, along each edge, the square strip there less the cylinder rounding it.
 /// Inside the case's zone the corner is open, so only the fillets outside it are the answer.
@@ -404,7 +351,7 @@ pub fn views(c: &Case) -> Value {
             // box, the points it must touch or leave as dots, and, where it is a shape, the least
             // result every acceptable one holds.
             if let Some(zone) = &sound.zone
-                && let Some(bx) = oracle::bounds(&zone.clone().into())
+                && let Some(bx) = oracle::bounds(zone)
             {
                 extra["box"] = json!([bx.0, bx.1]);
             }
@@ -418,7 +365,7 @@ pub fn views(c: &Case) -> Value {
             } else {
                 ", and points just under each face that the corner must clear"
             };
-            if let Some(fillets) = corner_fillets(a, f).or_else(|| mixed_fillets(c, f)) {
+            if let Some(fillets) = corner_fillets(a, f) {
                 return finish_views(
                     c,
                     extra,

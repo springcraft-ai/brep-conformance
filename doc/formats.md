@@ -95,8 +95,10 @@ A step may time several calls, such as a boolean and the measures taken of its r
 therefore a label and not always one function's name, and no reader should parse it. A step that
 finished may also give what it found: the result's `volume`, `area`, `centroid` and checker
 `issues`, a `distance`, or the number of `clashes` in an assembly. For `classify a ∩ b` it gives, as
-`mismatched`, the number of sample points the kernel placed differently from the exact operands, and
-the `first` few of them, each with its `point` and whether it is `inside`.
+`mismatched`, the number of sample points the kernel placed differently from the exact operands,
+`excused`, how many more it placed differently within `10·ε` of their boundary, where either answer
+is allowed ([contract.md](contract.md#clauses)), and the `first` few it placed wrongly, each with its
+`point` and whether it is `inside`.
 
 A check has a `clause`, whether it held as `ok`, the `tier` it holds at, and what it weighed and
 counted:

@@ -1283,12 +1283,12 @@ The inputs every kernel must refuse:
 | A tube wider than its ring                                            | `torus`                                       | Yes    |
 | Heights that do not rise                                              | `loft_through`                                | Yes    |
 | Sections with different numbers of holes                              | `loft_through`                                | No     |
-| Faces moved through the part                                          | `move_faces`                                  | No     |
+| Faces moved through the part                                          | `move_faces`                                  | Yes    |
 | A profile swept so that the solid overlaps itself                     | `sweep`, `sweep_path`                         | No     |
 | A tolerance below zero                                                | `display`, `mesh`, `project`                  | No     |
-| A draft angle above π/2                                               | `draft`                                       | No     |
-| A height below zero                                                   | `slab`                                        | No     |
-| A variable fillet on a closed chain, with `r_from` and `r_to` unequal | `fillet_variable`                             | No     |
+| A draft angle above π/2                                               | `draft`                                       | Yes    |
+| A height below zero                                                   | `slab`                                        | Yes    |
+| A variable fillet on a closed chain, with `r_from` and `r_to` unequal | `fillet_variable`                             | Yes    |
 | Faces that leave a gap wider than `tolerance`                         | `sew`                                         | No     |
 | A radius too large for the faces its ball must fit on                 | Every fillet                                  | Yes    |
 | A chamfer contact lying past its curved edge's centre of curvature    | `chamfer`, `chamfer_two`, `chamfer_distances` | No     |
