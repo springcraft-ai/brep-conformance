@@ -212,6 +212,34 @@ pub fn outcomes(results: &Value) -> BTreeMap<String, String> {
 /// The fewest timed cases a group needs for its median to be trusted.
 const TIMED_ENOUGH: usize = 5;
 
+/// The least time a case counts as in a geometric mean, ms: 1 µs, so a case timed at or near the
+/// timer's resolution does not pull the mean down by orders of magnitude.
+pub const TIME_FLOOR_MS: f64 = 1e-3;
+
+/// A kernel's time over its passed (1e-7) cases with a time, so no other kernel's results move it:
+/// the geometric mean, each time held to at least [`TIME_FLOOR_MS`], and the median. Null when it
+/// passed no timed case.
+pub(crate) fn kernel_times(cases: &[Value]) -> (Value, Value) {
+    let mut ms: Vec<f64> = cases
+        .iter()
+        .filter(|c| c["result"] == "1e-7")
+        .filter_map(|c| c["time_ms"].as_f64())
+        .collect();
+    if ms.is_empty() {
+        return (Value::Null, Value::Null);
+    }
+    ms.sort_by(f64::total_cmp);
+    let logs: f64 = ms.iter().map(|t| t.max(TIME_FLOOR_MS).ln()).sum();
+    let geomean = (logs / ms.len() as f64).exp();
+    let n = ms.len();
+    let median = if n % 2 == 1 {
+        ms[n / 2]
+    } else {
+        (ms[n / 2 - 1] + ms[n / 2]) / 2.0
+    };
+    (json!(geomean), json!(median))
+}
+
 /// What a benchmark session records beside one pass's results (bench/README.md): which run it was,
 /// what it built, and the machine. Each field is absent for a run made anywhere else.
 #[derive(Debug, Default, PartialEq)]
@@ -343,6 +371,7 @@ pub fn flat(results: &Value, verified: bool, session: &Session) -> Value {
         })
         .collect();
     let passed = counts.get("1e-7").copied().unwrap_or(0);
+    let (geomean, median) = kernel_times(cases);
     // Where this run's files are published, when it wrote any: a case's `exports` keys follow it.
     let wrote = cases.iter().any(|c| c["exports"].is_object());
     let assets = match (
@@ -390,6 +419,10 @@ pub fn flat(results: &Value, verified: bool, session: &Session) -> Value {
             "cases": rows.len(),
             "pass_1e7": if rows.is_empty() { 0.0 } else { passed as f64 / rows.len() as f64 },
             "results": counts,
+            // The kernel's time over its passed cases: the geometric mean, the headline from
+            // suite 3.0.0 on, and the median earlier reports showed.
+            "time_geomean_ms": geomean,
+            "time_median_ms": median,
         },
         "unsupported": results["unsupported"],
         "stand_ins": results["stand_ins"],
@@ -462,6 +495,27 @@ mod tests {
         assert_eq!(flat["cases"][1]["group_low_confidence"], true);
         assert_eq!(flat["run"]["verified"], true);
         assert!(flat["cases"][0].get("exports").is_none());
+    }
+
+    #[test]
+    fn a_kernel_s_time_is_the_geometric_mean_of_its_passed_cases_held_to_the_floor() {
+        let test = generate::cases(1).into_iter().next().unwrap().test;
+        let case = |result: &str, ms: Value| json!({"id": "x", "test": test, "result": result, "kind": "exact", "time_ms": ms});
+        let results = json!({"cases": [
+            case("1e-7", json!(2.0)), case("1e-7", json!(8.0)), case("1e-7", json!(1e-6)),
+            case("1e-6", json!(1000.0)), case("fail", json!(1000.0)), case("1e-7", Value::Null),
+        ]});
+        let s = &flat(&results, false, &Session::default())["summary"];
+        // Over 2, 8 and the floor 1e-3 alone: the cube root of 2 · 8 · 1e-3.
+        let want = (2.0f64 * 8.0 * TIME_FLOOR_MS).cbrt();
+        assert!((s["time_geomean_ms"].as_f64().unwrap() - want).abs() < 1e-12 * want);
+        assert_eq!(s["time_median_ms"], 2.0);
+        let none = json!({"cases": [case("fail", json!(3.0)), case("1e-7", Value::Null)]});
+        let s = &flat(&none, false, &Session::default())["summary"];
+        assert_eq!(
+            (s["time_geomean_ms"].clone(), s["time_median_ms"].clone()),
+            (Value::Null, Value::Null)
+        );
     }
 
     #[test]

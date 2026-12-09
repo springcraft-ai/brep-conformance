@@ -412,14 +412,33 @@ function quantile(sorted: number[], q: number): number {
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (i - lo)
 }
 
+// The least time a case counts as in a geometric mean, ms: 1 µs, so a case timed at or near the
+// timer's resolution does not pull the mean down by orders of magnitude. The suite's report uses
+// the same floor.
+export const TIME_FLOOR_MS = 1e-3
+
+// The suite version from which a kernel's time is the geometric mean of its passed cases; earlier
+// reports keep the median they were published with.
+export const GEOMEAN_FROM = '3.0.0'
+
 export interface CaseTime {
+  // Which summary is the kernel's time: the geometric mean from suite 3.0.0 on, the median before.
+  stat: 'geomean' | 'median'
+  // The kernel's time, as `stat` says.
+  headline: number
+  geomean: number
   median: number
   q1: number
   q3: number
   // How many cases the times are over: the kernel's passed cases.
   cases: number
-  // The median of the round trips through STEP among those cases; null where none ran one.
+  // The round trips through STEP among those cases, summarised as `stat` says; null where none
+  // ran one.
   step: number | null
+}
+
+export function geomean(v: readonly number[]): number {
+  return Math.exp(v.reduce((s, t) => s + Math.log(Math.max(t, TIME_FLOOR_MS)), 0) / v.length)
 }
 
 // A kernel's case times over its own passed cases, so no other kernel's results move them. Null
@@ -434,12 +453,17 @@ export function caseTime(r: Report): CaseTime | null {
     .filter(c => c.result === '1e-7' && c.timeMs !== null && c.stepMs !== null)
     .map(c => c.stepMs!)
     .sort((a, b) => a - b)
+  const stat = compareVersions(r.methodology.suite, GEOMEAN_FROM) >= 0 ? 'geomean' : 'median'
+  const summary = (w: number[]) => (stat === 'geomean' ? geomean(w) : quantile(w, 0.5))
   return {
+    stat,
+    headline: summary(v),
+    geomean: geomean(v),
     median: quantile(v, 0.5),
     q1: quantile(v, 0.25),
     q3: quantile(v, 0.75),
     cases: v.length,
-    step: steps.length ? quantile(steps, 0.5) : null,
+    step: steps.length ? summary(steps) : null,
   }
 }
 
@@ -458,8 +482,8 @@ export interface LeaderRow {
   run: string | null
 }
 
-// Ordered by the headline, the 1e-7 pass rate; ties by the median time of the passed cases, faster
-// first, a kernel with no time last; then by name.
+// Ordered by the headline, the 1e-7 pass rate; ties by the geometric mean time of the passed cases,
+// faster first, a kernel with no time last; then by name.
 export function leaderboard(latest: Report[]): LeaderRow[] {
   return latest
     .map(r => ({
@@ -477,7 +501,7 @@ export function leaderboard(latest: Report[]): LeaderRow[] {
     .sort(
       (a, b) =>
         b.summary.passRate - a.summary.passRate ||
-        (a.time?.median ?? Infinity) - (b.time?.median ?? Infinity) ||
+        (a.time?.geomean ?? Infinity) - (b.time?.geomean ?? Infinity) ||
         a.kernel.localeCompare(b.kernel),
     )
 }

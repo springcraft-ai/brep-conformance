@@ -125,8 +125,10 @@ the results file, not a format to read back.
 site reads. It holds `format` (the same number as the results file's), `kernel`, `adapter`, `assets`
 (the URL of the folder its files are published in, where it wrote any), `suite`, `run` (`unix`, and
 `verified` when the suite's own benchmark machine ran it), `environment`, `unsupported`,
-`stand_ins`, a `summary` (the number of `cases`, the headline `pass_1e7` and the count of each
-result) and `cases`. `run` also carries the results file's timings: `started_unix`, `wall_ms`,
+`stand_ins`, a `summary` (the number of `cases`, the headline `pass_1e7`, the count of each
+result, and the kernel's time over its cases that pass at 1e-7: `time_geomean_ms`, their geometric
+mean with each time counted as at least 1 µs, and `time_median_ms`, their median; both null where
+no such case has a time, and absent from reports written before 3.0.0) and `cases`. `run` also carries the results file's timings: `started_unix`, `wall_ms`,
 `calibration_ms` and `time_limit_ms`. `cases` has one row per case, with `id`, `test`, `operation`,
 `kind`, `result`, `why`, `failure`, `time_ms`, `step_ms` (null for a results file written before
 it was recorded), `ops` (each step's `op`, `outcome` and `ms`, as the results file has them),

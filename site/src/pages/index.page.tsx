@@ -100,7 +100,7 @@ export default function Home({
                 </div>
                 <div>
                   <dt>speed</dt>
-                  <dd className="hm-overall">{r.time ? fmt.ms(r.time.median) : '–'}</dd>
+                  <dd className="hm-overall">{r.time ? fmt.ms(r.time.headline) : '–'}</dd>
                 </div>
               </dl>
             </li>

@@ -56,12 +56,15 @@ function Count({ value, digits, suffix = '' }: { value: number; digits: number; 
 
 const decimals = (s: string) => s.split('.')[1]?.length ?? 0
 
-// The median time of the kernel's passed cases, its unit set small; its hover card gives P25 and
-// P75, and that failed tests are left out.
+// The kernel's time over its cases passed at 1e-7, its unit set small: the geometric mean from
+// suite 3.0.0 on, the median in earlier reports. Its hover card says which, and gives P25, P50 and
+// P75.
 function Speed({ r }: { r: BoardRow }) {
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null)
   if (!r.time) return <span className="hm-fig hm-fig--none">–</span>
-  const [value, unit] = fmt.ms(r.time.median).split(' ')
+  const t = r.time
+  const what = `${t.stat === 'geomean' ? 'Geometric mean' : 'Median'} of passing cases`
+  const [value, unit] = fmt.ms(t.headline).split(' ')
   const at = (el: HTMLElement) => {
     const b = el.getBoundingClientRect()
     setTip({ x: b.left, y: b.bottom - 10 })
@@ -70,7 +73,7 @@ function Speed({ r }: { r: BoardRow }) {
     <span
       className="hm-fig hm-speed"
       tabIndex={0}
-      aria-label={`P50 ${fmt.ms(r.time.median)} per case; P25 ${fmt.ms(r.time.q1)}, P75 ${fmt.ms(r.time.q3)}${r.time.step === null ? '' : `; STEP round trip P50 ${fmt.ms(r.time.step)}, timed apart`}; failed tests excluded`}
+      aria-label={`${what}: ${fmt.ms(t.headline)}; P25 ${fmt.ms(t.q1)}, P50 ${fmt.ms(t.median)}, P75 ${fmt.ms(t.q3)}`}
       onMouseMove={e => setTip({ x: e.clientX, y: e.clientY })}
       onFocus={e => at(e.currentTarget)}
       onMouseLeave={() => setTip(null)}
@@ -79,18 +82,10 @@ function Speed({ r }: { r: BoardRow }) {
       <Count value={Number(value)} digits={decimals(value!)} />
       <small>{unit}</small>
       {tip && (
-        <span className="hm-tip" aria-hidden="true" style={tipAt(tip.x, tip.y)}>
-          P50 {fmt.ms(r.time.median)} per case
+        <span className="hm-tip hm-tip--speed" aria-hidden="true" style={tipAt(tip.x, tip.y, 380)}>
+          {what}: {fmt.ms(t.headline)}
           <small>
-            P25 {fmt.ms(r.time.q1)} · P75 {fmt.ms(r.time.q3)}
-            <br />
-            {r.time.step !== null && (
-              <>
-                STEP round trip P50 {fmt.ms(r.time.step)}, timed apart
-                <br />
-              </>
-            )}
-            Failed tests excluded
+            P25 {fmt.ms(t.q1)} · P50 {fmt.ms(t.median)} · P75 {fmt.ms(t.q3)}
           </small>
         </span>
       )}

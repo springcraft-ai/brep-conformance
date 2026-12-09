@@ -583,8 +583,11 @@ where the kernel cannot:
 
 Each call has a time limit, which is 120 s unless the run sets another. A call that passes the limit
 times out, and its worker is replaced. A case's time is the sum of its calls' wall times, as the
-client measures them. A run is one pass. A test's time is the median of its cases' times, leaving
-out the cases that gave no answer. A test with fewer than five timed cases is marked as low
+client measures them. A run is one pass. A kernel's time in a run is the geometric mean of the times
+of its cases that pass at 1e-7, each time counted as at least 1 µs, so that no other kernel's
+results move it and every case weighs alike whatever its size. Reports from suite versions before
+3.0.0 give the median of those times instead. A test's time is the median of its cases' times,
+leaving out the cases that gave no answer. A test with fewer than five timed cases is marked as low
 confidence. Two kernels' times are comparable only on the cases both pass at the same tier, and only
 when both ran on the same machine. The run also times a calibration workload on its kernel and
 machine: two crossing cylinders, their intersection and its volume. That time is recorded for
