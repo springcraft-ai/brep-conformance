@@ -165,8 +165,10 @@ enum Mark {
     Short,
     /// Further off, or wrong in a way no tolerance covers.
     Wrong,
-    /// Refused, timed out or crashed: no answer to judge.
+    /// Refused or timed out: no answer to judge.
     NoAnswer,
+    /// The operation panicked or its worker died.
+    Crash,
     /// Read, with nothing stated to compare: interop files without a stated measure.
     Read,
     Unsupported,
@@ -179,6 +181,7 @@ impl Mark {
             Mark::Short => "s",
             Mark::Wrong => "w",
             Mark::NoAnswer => "n",
+            Mark::Crash => "c",
             Mark::Read => "r",
             Mark::Unsupported => "u",
         }
@@ -259,9 +262,8 @@ fn judge(c: &Value) -> (Mark, String) {
     match c["outcome"].as_str().unwrap_or("?") {
         "pass" => (Mark::Pass, String::new()),
         "unsupported" => (Mark::Unsupported, String::new()),
-        o @ ("refused" | "timeout" | "crash") => {
-            (Mark::NoAnswer, format!("{o}: {}", line(&first_error(c))))
-        }
+        "crash" => (Mark::Crash, format!("crash: {}", line(&first_error(c)))),
+        o @ ("refused" | "timeout") => (Mark::NoAnswer, format!("{o}: {}", line(&first_error(c)))),
         _ => {
             let other: Vec<&str> = failed_checks(c)
                 .iter()
@@ -474,11 +476,12 @@ fn stats_cell(s: &Stats) -> String {
 fn legend() -> String {
     let item = |cls: &str, text: &str| format!("<li><span class=\"tag {cls}\">{text}</span></li>");
     format!(
-        "<ul class=\"legend\">{}{}{}{}{}</ul>",
+        "<ul class=\"legend\">{}{}{}{}{}{}</ul>",
         item("pass", "pass"),
         item("short", "fail · within 100× tolerance"),
         item("wrong", "fail · further off"),
         item("none", "no answer"),
+        item("crash", "crash"),
         item("unsup", "unsupported"),
     )
 }
@@ -1331,8 +1334,8 @@ const VIEWER: &str = r##"<script>
 const SCRIPT: &str = r#"<script>
 (() => {
   const data = JSON.parse(document.getElementById("data").textContent);
-  const word = { p: "pass", s: "fail", w: "fail", r: "read", u: "unsupported" };
-  const cls = { p: "pass", s: "short", w: "wrong", n: "none", r: "read", u: "unsup" };
+  const word = { p: "pass", s: "fail", w: "fail", c: "crash", r: "read", u: "unsupported" };
+  const cls = { p: "pass", s: "short", w: "wrong", n: "none", c: "crash", r: "read", u: "unsup" };
   const time = (ms) => ms >= 10000 ? (ms / 1000).toFixed(0) + " s"
     : ms >= 1000 ? (ms / 1000).toFixed(1) + " s"
     : ms >= 10 ? ms.toFixed(0) + " ms" : ms.toFixed(1) + " ms";
@@ -1348,7 +1351,7 @@ const SCRIPT: &str = r#"<script>
     const tag = el("span", "tag " + cls[m], label);
     if (why) tag.title = why;
     d.append(tag);
-    if (m !== "u" && m !== "n") d.append(el("span", "time", time(ms)));
+    if (m !== "u" && m !== "n" && m !== "c") d.append(el("span", "time", time(ms)));
     return d;
   };
   const draw = (box, rows) => {
@@ -1472,7 +1475,7 @@ div.row.test .name::before { content: none; }
 .time { font-size: 10px; color: var(--muted); }
 .tag { font: 600 9px/1.25 var(--display); letter-spacing: 0.12em; text-transform: uppercase; padding: 2px 6px; border: 1px solid; white-space: nowrap; }
 .tag.pass { color: var(--pass); } .tag.short { color: var(--short); } .tag.wrong { color: var(--wrong); }
-.tag.none { color: var(--none); } .tag.read { color: var(--read); } .tag.unsup { color: var(--muted); border-color: var(--line); }
+.tag.none { color: var(--none); } .tag.crash { color: var(--wrong); border-style: dashed; } .tag.read { color: var(--read); } .tag.unsup { color: var(--muted); border-color: var(--line); }
 .why { padding: 8px 8px 12px 40px; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
 .kwhy b { font-weight: 400; }
 .kwhy ul { margin: 4px 0 0; padding-left: 16px; color: var(--muted); }
@@ -1532,6 +1535,17 @@ mod tests {
         let earlier = earlier.split("</section>").next().unwrap();
         assert!(earlier.contains("Suite 1.0.0") && earlier.contains("<h2>old</h2>"));
         assert!(!earlier.contains("alpha"));
+    }
+
+    #[test]
+    fn a_crash_has_its_own_mark_apart_from_a_failure_and_a_refusal() {
+        let case = |outcome: &str| json!({"outcome": outcome, "ops": [{"op": "fillet", "outcome": outcome, "error": "worker died"}]});
+        let (mark, why) = judge(&case("crash"));
+        assert_eq!((mark, why.as_str()), (Mark::Crash, "crash: worker died"));
+        assert_eq!(judge(&case("refused")).0, Mark::NoAnswer);
+        assert_eq!(judge(&case("timeout")).0, Mark::NoAnswer);
+        assert_ne!(Mark::Crash.code(), Mark::Wrong.code());
+        assert!(legend().contains("crash"));
     }
 
     #[test]

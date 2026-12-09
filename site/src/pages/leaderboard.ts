@@ -10,7 +10,9 @@ export interface LeaderboardKernel {
   maintainers: boolean
   // Case counts in `grades` order.
   counts: number[]
-  // Case times in milliseconds over the kernel's passed cases; null when it passed none.
+  // Case times in milliseconds over the kernel's passed cases; null when it passed none. `headline`
+  // is the kernel's time, the geometric mean from suite 3.0.0 on (`stat` says which); `median`,
+  // `q1` and `q3` are kept for every report.
   time: CaseTime | null
   run: {
     // The Benchmark workflow's run and attempt the row comes from; null for a report without one.

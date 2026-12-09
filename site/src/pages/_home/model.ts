@@ -76,8 +76,9 @@ export interface BoardRow {
   // kernel with no comparable test sorts last.
   // The tests the factor is taken over.
   time: CaseTime | null
-  // Sorts ascending as faster; a kernel with no common case sorts last.
-  medianMs: number
+  // The kernel's time (CaseTime.headline); sorts ascending as faster, and a kernel with no timed
+  // pass sorts last.
+  timeMs: number
   license: string | null
   source: string | null
   // The adapter's repository, from the report of an official run; null on any other.
@@ -118,7 +119,7 @@ export function boardRows(board: LeaderRow[]): BoardRow[] {
       total: r.summary.total,
       counts: countsOf(r.summary.grades),
       time: r.time,
-      medianMs: r.time?.median ?? Number.POSITIVE_INFINITY,
+      timeMs: r.time?.headline ?? Number.POSITIVE_INFINITY,
       license: info?.license ?? null,
       source: info?.source ?? null,
       adapter: r.adapter ? repoName(r.adapter.repo) : null,

@@ -10,7 +10,8 @@ const MEANING: Partial<Record<Grade, string>> = {
   '1e-5': 'held at 1e-5 or 1e-6 mm, not 1e-7',
   unsupported: 'an operation the kernel does not offer',
   refused: 'declined, or out of time',
-  fail: 'a wrong answer, held only at 1e-3 mm, or a crash',
+  fail: 'a wrong answer, or held only at 1e-3 mm',
+  crash: 'the kernel crashed, or its worker died',
 }
 
 // The tip sits below and right of the pointer, as a cursor tip does, kept inside the window.

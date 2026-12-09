@@ -56,12 +56,15 @@ function Count({ value, digits, suffix = '' }: { value: number; digits: number; 
 
 const decimals = (s: string) => s.split('.')[1]?.length ?? 0
 
-// The median time of the kernel's passed cases, its unit set small; its hover card gives P25 and
-// P75, and that failed tests are left out.
+// The kernel's time over its passed cases, its unit set small: the geometric mean (GM) from suite
+// 3.0.0 on, the median (P50) in earlier reports. Its hover card gives P25, P50 and P75, and that
+// failed tests are left out.
 function Speed({ r }: { r: BoardRow }) {
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null)
   if (!r.time) return <span className="hm-fig hm-fig--none">–</span>
-  const [value, unit] = fmt.ms(r.time.median).split(' ')
+  const t = r.time
+  const word = t.stat === 'geomean' ? 'GM' : 'P50'
+  const [value, unit] = fmt.ms(t.headline).split(' ')
   const at = (el: HTMLElement) => {
     const b = el.getBoundingClientRect()
     setTip({ x: b.left, y: b.bottom - 10 })
@@ -70,7 +73,7 @@ function Speed({ r }: { r: BoardRow }) {
     <span
       className="hm-fig hm-speed"
       tabIndex={0}
-      aria-label={`P50 ${fmt.ms(r.time.median)} per case; P25 ${fmt.ms(r.time.q1)}, P75 ${fmt.ms(r.time.q3)}${r.time.step === null ? '' : `; STEP round trip P50 ${fmt.ms(r.time.step)}, timed apart`}; failed tests excluded`}
+      aria-label={`${word} ${fmt.ms(t.headline)} per case; P25 ${fmt.ms(t.q1)}, P50 ${fmt.ms(t.median)}, P75 ${fmt.ms(t.q3)}${t.step === null ? '' : `; STEP round trip ${word} ${fmt.ms(t.step)}, timed apart`}; failed tests excluded`}
       onMouseMove={e => setTip({ x: e.clientX, y: e.clientY })}
       onFocus={e => at(e.currentTarget)}
       onMouseLeave={() => setTip(null)}
@@ -80,13 +83,13 @@ function Speed({ r }: { r: BoardRow }) {
       <small>{unit}</small>
       {tip && (
         <span className="hm-tip" aria-hidden="true" style={tipAt(tip.x, tip.y)}>
-          P50 {fmt.ms(r.time.median)} per case
+          {t.stat === 'geomean' ? 'Geometric mean' : 'P50'} {fmt.ms(t.headline)} per case
           <small>
-            P25 {fmt.ms(r.time.q1)} · P75 {fmt.ms(r.time.q3)}
+            P25 {fmt.ms(t.q1)} · P50 {fmt.ms(t.median)} · P75 {fmt.ms(t.q3)}
             <br />
-            {r.time.step !== null && (
+            {t.step !== null && (
               <>
-                STEP round trip P50 {fmt.ms(r.time.step)}, timed apart
+                STEP round trip {word} {fmt.ms(t.step)}, timed apart
                 <br />
               </>
             )}

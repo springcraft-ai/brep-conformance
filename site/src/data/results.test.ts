@@ -3,6 +3,8 @@ import {
   ASSET_BASE,
   buildSite,
   caseTime,
+  geomean,
+  TIME_FLOOR_MS,
   compareRuns,
   compareVersions,
   leaderboard,
@@ -280,7 +282,16 @@ describe('caseTime', () => {
         row('5', 't/a', 'refused', null, 1000),
       ]),
     )
-    expect(caseTime(a)).toEqual({ median: 3, q1: 2, q3: 51.5, cases: 3, step: null })
+    expect(caseTime(a)).toEqual({
+      stat: 'median',
+      headline: 3,
+      geomean: expect.closeTo(300 ** (1 / 3), 12),
+      median: 3,
+      q1: 2,
+      q3: 51.5,
+      cases: 3,
+      step: null,
+    })
   })
 
   it('gives the round trips through STEP their own median, over passed cases that ran one', () => {
@@ -294,7 +305,37 @@ describe('caseTime', () => {
     )
     expect(a.cases[0]!.stepMs).toBe(10)
     expect(a.cases[2]!.stepMs).toBeNull()
-    expect(caseTime(a)).toEqual({ median: 2, q1: 1.5, q3: 2.5, cases: 3, step: 20 })
+    expect(caseTime(a)).toEqual({
+      stat: 'median',
+      headline: 2,
+      geomean: expect.closeTo(6 ** (1 / 3), 12),
+      median: 2,
+      q1: 1.5,
+      q3: 2.5,
+      cases: 3,
+      step: 20,
+    })
+  })
+
+  it('is the geometric mean from suite 3.0.0 on, the median before', () => {
+    const cases = [
+      { ...row('1', 't/a', 'pass', '1e-7', 1), step_ms: 10 },
+      { ...row('2', 't/a', 'pass', '1e-7', 8), step_ms: 40 },
+      row('3', 't/a', 'pass', '1e-7', 1000),
+    ]
+    const old = caseTime(parseReport(raw('a', '1', cases, '2.0.2')))!
+    const now = caseTime(parseReport(raw('a', '1', cases, '3.0.0')))!
+    expect([old.stat, old.headline, old.step]).toEqual(['median', 8, 25])
+    expect(now.stat).toBe('geomean')
+    expect(now.headline).toBeCloseTo(20, 12)
+    expect(now.step).toBeCloseTo(20, 12)
+    // The median and quartiles are kept either way, for the hover card.
+    expect([now.median, now.q1, now.q3]).toEqual([old.median, old.q1, old.q3])
+  })
+
+  it('holds each time to the floor before taking the geometric mean', () => {
+    expect(geomean([0, 1e-9, TIME_FLOOR_MS])).toBeCloseTo(TIME_FLOOR_MS, 15)
+    expect(geomean([4, 0])).toBeCloseTo(Math.sqrt(4 * TIME_FLOOR_MS), 15)
   })
 
   it('gives no time when the kernel passed no case', () => {
@@ -325,6 +366,22 @@ describe('leaderboard and indexes', () => {
     expect(leaderboard([slow, level, fast]).map(r => r.kernel)).toEqual(['zeta', 'alpha', 'beta'])
     // A kernel that passed nothing has no time and no rate: it sorts last by rate already.
     expect(leaderboard([none, slow]).map(r => r.kernel)).toEqual(['alpha', 'aardvark'])
+  })
+
+  it('breaks a tie by the geometric mean, where the median would order it the other way', () => {
+    const timed = (kernel: string, ms: number[]) =>
+      parseReport(
+        raw(
+          kernel,
+          '1',
+          ms.map((t, i) => row(String(i), 'b/x', 'pass', '1e-7', t)),
+          '3.0.0',
+        ),
+      )
+    // Median 1 against 2, but geometric mean about 4.6 against 2.
+    const spiky = timed('alpha', [1, 1, 100])
+    const even = timed('zeta', [2, 2, 2])
+    expect(leaderboard([spiky, even]).map(r => r.kernel)).toEqual(['zeta', 'alpha'])
   })
 
   it('lists a test’s cases from every kernel, each once, in the suite’s order', () => {

@@ -123,7 +123,18 @@ describe('boardRows', () => {
     date: '2026-11-09',
     adapter: { repo: `https://example.com/${kernel}-adapter/`, commit: '0'.repeat(40) },
     summary,
-    time: timed ? { median: 4, q1: 3, q3: 5, cases: 2, step: null } : null,
+    time: timed
+      ? {
+          stat: 'median' as const,
+          headline: 4,
+          geomean: 3.9,
+          median: 4,
+          q1: 3,
+          q3: 5,
+          cases: 2,
+          step: null,
+        }
+      : null,
     run: '1-1',
   })
 
@@ -133,8 +144,8 @@ describe('boardRows', () => {
       [1, 'a', 'a-adapter'],
       [2, 'b', null],
     ])
-    expect(rows[1]!.medianMs).toBe(Number.POSITIVE_INFINITY)
-    expect(rows[0]!.medianMs).toBe(4)
+    expect(rows[1]!.timeMs).toBe(Number.POSITIVE_INFINITY)
+    expect(rows[0]!.timeMs).toBe(4)
     expect(rows[0]!.counts[at('1e-6')]).toBe(1)
   })
 
@@ -249,8 +260,9 @@ describe('bandGrades', () => {
   it('lists the grades a band draws, in GRADES order', () => {
     expect(bandGrades('1e-7')).toEqual(['1e-7'])
     expect(bandGrades('1e-5')).toEqual(['1e-6', '1e-5'])
-    expect(bandGrades('fail')).toEqual(['1e-3', 'fail', 'crash'])
-    expect(bandGrades('crash')).toEqual(['1e-3', 'fail', 'crash'])
+    expect(bandGrades('fail')).toEqual(['1e-3', 'fail'])
+    // A crash has its own band, apart from the failures.
+    expect(bandGrades('crash')).toEqual(['crash'])
     expect(bandGrades('refused')).toEqual(['refused', 'timeout'])
   })
 })

@@ -14,13 +14,15 @@
 
   /* The one scale every kernel is read on. A pass at any tolerance is one family, from ink at
      1e-7 down through blues a clear step darker each, so the passes read together and anything
-     else stands apart from them: red for a failure, a dark block for a case that ran no check. It
-     marks cells and swatches and never sits behind type. */
+     else stands apart from them: red for a failure, red hatching for a crash, a dark block for a
+     case that ran no check. It marks cells and swatches and never sits behind type. */
   --grade-1e-7: var(--void-ink-1);
   --grade-1e-6: #a9c7e8;
   --grade-1e-5: #5f8fc4;
   --grade-1e-3: #34557f;
   --grade-fail: var(--error-void);
+  /* A crash is red as a failure is, hatched so it reads apart from one without its hue. */
+  --grade-crash: repeating-linear-gradient(135deg, var(--error-void) 0 2px, transparent 2px 4px);
   --grade-none: #45484c;
   --grade-quiet: var(--void-ink-2);
 }
@@ -409,9 +411,12 @@ body {
   font: var(--fw-machine) 12px / 12px var(--font-machine);
   text-align: center;
 }
-.bc-mark[data-grade='fail']::before,
-.bc-mark[data-grade='crash']::before {
+.bc-mark[data-grade='fail']::before {
   content: '×';
+}
+/* A crash's own mark, so a table never reads one as a wrong answer. */
+.bc-mark[data-grade='crash']::before {
+  content: '!';
 }
 
 /* In a table a pass is a tick in its tier's ink, as a failure is a ×: a filled square there reads
@@ -480,9 +485,12 @@ body {
   )::before {
   content: none;
 }
-:is(.bc-legend:not(.bc-legend--table), .hm-key)
-  .bc-mark:is([data-grade='fail'], [data-grade='crash']) {
+:is(.bc-legend:not(.bc-legend--table), .hm-key) .bc-mark[data-grade='fail'] {
   background: var(--grade-fail);
+}
+:is(.bc-legend:not(.bc-legend--table), .hm-key) .bc-mark[data-grade='crash'] {
+  background: var(--grade-crash);
+  box-shadow: inset 0 0 0 var(--hair) var(--grade-fail);
 }
 :is(.bc-legend:not(.bc-legend--table), .hm-key)
   .bc-mark:is([data-grade='fail'], [data-grade='crash'])::before {
