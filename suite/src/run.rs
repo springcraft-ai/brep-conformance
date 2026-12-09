@@ -6311,10 +6311,7 @@ mod tests {
         let mut by: BTreeMap<&str, usize> = BTreeMap::new();
         for c in cases(1) {
             if c.exact.limit_shape.is_some() {
-                // A kink at the chain angle has two results and no refusal among them.
-                let either = c.family == "fillet-slight-kink-at-the-chain-angle";
-                let want = if either { None } else { Some(AtLimit::Formed) };
-                assert_eq!(c.exact.at_limit, want, "{}", c.id);
+                assert_eq!(c.exact.at_limit, Some(AtLimit::Formed), "{}", c.id);
                 *by.entry(c.family).or_default() += 1;
             }
         }
@@ -6322,7 +6319,6 @@ mod tests {
             ("fillet-limits", 7),
             ("fillet-plate-all-edges-at-half-thickness", 8),
             ("fillet-rim-takes-the-whole-end", 2),
-            ("fillet-slight-kink-at-the-chain-angle", 4),
         ];
         assert_eq!(by.into_iter().collect::<Vec<_>>(), want);
     }
