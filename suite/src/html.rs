@@ -529,8 +529,9 @@ fn card(run: &Value, s: &Stats) -> String {
     let (speed, label) = match crate::report::kernel_times(cases(run)).0.as_f64() {
         Some(ms) => (
             format!(
-                "<span class=\"speed\" title=\"Geometric mean of the times of the cases passed at \
-                 1e-7\">{}</span>",
+                "<span class=\"speed\" tabindex=\"0\" aria-label=\"{0}, the geometric mean of the \
+                 times of the cases passed at 1e-7\" data-tip=\"Geometric mean of the times of the \
+                 cases passed at 1e-7\">{0}</span>",
                 ms_text(ms)
             ),
             "<span>speed</span>",
@@ -1492,7 +1493,8 @@ i.pass { background: var(--pass); }
 .readout { font-size: 22px; line-height: 1.2; white-space: nowrap; }
 .readout .pct { font-size: 11px; }
 .split { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.readout .speed { cursor: help; }
+.readout .speed { position: relative; cursor: help; }
+.speed[data-tip]:is(:hover, :focus-visible)::after { content: attr(data-tip); position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: max-content; max-width: 16rem; padding: 6px 8px; font: 400 11px/1.35 var(--mono); white-space: normal; text-align: left; color: var(--bg, #fff); background: var(--fg, #1d2228); border-radius: 3px; pointer-events: none; }
 .scroll { overflow-x: auto; }
 .tree { display: grid; min-width: calc(14rem + var(--cols) * 17rem); }
 .row { display: grid; grid-template-columns: 24rem repeat(var(--cols), minmax(17rem, 1fr)); gap: 16px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -1621,7 +1623,9 @@ mod tests {
         assert!(page.contains(r#""k":["beta","delta","gamma","alpha"]"#));
         // Each card gives the kernel's geometric mean: beta's cases all took 2 ms.
         assert!(page.contains("<h2>beta</h2>"));
-        assert!(page.contains("1e-7\">2.0 ms</span>"));
+        assert!(page.contains(
+            "data-tip=\"Geometric mean of the times of the cases passed at 1e-7\">2.0 ms</span>"
+        ));
     }
 
     #[test]
