@@ -22,6 +22,7 @@ mod crease_run;
 mod crossed;
 mod curved;
 mod cuts;
+mod deck_rod;
 mod drawing;
 mod edits;
 mod faces;
@@ -46,6 +47,7 @@ mod rolling;
 mod skew_eaves;
 mod slant;
 mod splines;
+mod sunk_hole;
 mod sunk_post;
 mod tight;
 mod vane;
@@ -3487,6 +3489,19 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: skew_eaves::eave_askew_chamfered,
+    // The post's hole twin: the rod cut from a block whose inside wall leans.
+    Family {
+        name: "fillet-post-hole-in-a-leaning-wall",
+        version: 1,
+        count: 3,
+        draw: sunk_hole::post_hole_in_a_leaning_wall,
+    },
+    // A leaning rod's foot round crossing from a flat floor onto a cylindrical deck.
+    Family {
+        name: "fillet-foot-across-a-flat-onto-a-deck",
+        version: 1,
+        count: 3,
+        draw: deck_rod::foot_across_a_flat_onto_a_deck,
     },
 ];
 
