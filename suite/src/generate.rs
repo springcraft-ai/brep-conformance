@@ -42,6 +42,7 @@ mod vane;
 // Blends made in several calls at sharp and limiting corners, valley rounds run into walls.
 mod pivot;
 mod two_calls;
+mod valley_walls;
 
 pub use paths::{DIRS, test_path};
 
@@ -3330,6 +3331,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: pivot::tilted_floor_rim_at_the_corner_radius,
+    },
+    Family {
+        name: "fillet-foot-into-end-walls-through-a-valley-round",
+        version: 1,
+        count: 6,
+        draw: valley_walls::foot_into_end_walls,
     },
 ];
 
@@ -9409,13 +9416,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "b1912009edc90ec0" {
+        if got != "c761139b68c4ceef" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "b1912009edc90ec0");
+        assert_eq!(got, "c761139b68c4ceef");
     }
 
     #[test]
