@@ -219,7 +219,12 @@ impl Crease {
             *reach = self.rr * 2.5;
         }
         let mut join = Vec::new();
-        let mut cut = Vec::new();
+        let mut cut: Vec<Shape> = Vec::new();
+        if concave {
+            // The floor fills run on past the room's far sides: nothing is filled there.
+            cut.push(axis_box([SIDE, -10.0, -10.0], [SIDE + 5.0, 30.0, TALL + 5.0]).into());
+            cut.push(axis_box([-10.0, SIDE, -10.0], [30.0, SIDE + 5.0, TALL + 5.0]).into());
+        }
         if self.rr == R {
             // The corner the octant leaves: the cube [0, r]² × [c, 10] outside the ball.
             let cube = axis_box([0.0, 0.0, C], [R, R, TALL]);

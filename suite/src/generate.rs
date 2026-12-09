@@ -16,6 +16,7 @@ mod bodies;
 mod bored;
 mod chains;
 mod conics;
+mod crease_lean;
 mod crease_run;
 mod curved;
 mod cuts;
@@ -3333,6 +3334,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 3,
         draw: sunk_post::post_sunk_into_a_leaning_wall,
+    },
+    Family {
+        name: "fillet-down-the-crease-by-a-leaning-wall",
+        version: 1,
+        count: 4,
+        draw: crease_lean::down_the_crease_leaning,
     },
 ];
 
@@ -9412,13 +9419,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c3dddc6408e3416e" {
+        if got != "5057c7fde1312c12" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c3dddc6408e3416e");
+        assert_eq!(got, "5057c7fde1312c12");
     }
 
     #[test]
