@@ -17,6 +17,7 @@ mod bored;
 mod bowed;
 mod chains;
 mod conics;
+mod crease_lean;
 mod crease_run;
 mod crossed;
 mod curved;
@@ -3473,6 +3474,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 3,
         draw: sunk_post::post_sunk_into_a_leaning_wall,
+    },
+    Family {
+        name: "fillet-down-the-crease-by-a-leaning-wall",
+        version: 1,
+        count: 4,
+        draw: crease_lean::down_the_crease_leaning,
     },
 ];
 
