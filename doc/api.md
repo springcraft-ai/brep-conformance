@@ -639,14 +639,19 @@ test can compute such a point from the solid's definition.
 A blend runs along the whole chain of its edge. The chain is the named edge and every edge reached
 from it through vertices where the next edge leaves within `chain_angle` of the direction in which
 the last edge arrived, and is of the same convexity. Where more than one edge leaves within that
-angle, the chain takes the one nearest in direction. The default `chain_angle` is 5° (π/36). It sets
-only which edges the chain holds: how the blend meets faces and edges along the chain is as each
-function says, and where two edges of the chain meet at a kink, the corner is what `fillet`'s corner
-table gives with both edges named. A kink within 10 rad per mm of the tolerance of `chain_angle`
-(1e-6 rad at 1e-7 mm) is at the limit: the chain may stop there or run on, and either is a result.
-The top loop of a prism on a rounded rectangle is one chain, so a point on any edge of that loop
-blends the whole loop. Following the chain is the work of the function, and so of the kernel. An
-adapter passes on the edge the point names and no other edge.
+angle, the chain takes the one nearest in direction; where two are equally near, either is a result.
+The default `chain_angle` is 5° (π/36). It sets only which edges the chain holds: how the blend
+meets faces and edges along the chain is as each function says. Where two edges of the chain meet at
+a kink, a fillet's corner is what `fillet`'s corner table gives with both edges named, and a
+chamfer's cuts run on and are trimmed against each other. `chain_angle` holds for `fillet`,
+`fillet_radii`, `fillet_variable`, `fillet_setback` and the chamfer functions. `fillet_conic`,
+`fillet_g2` and `fillet_setback_g2` follow a chain only through vertices where the next edge leaves
+in the direction in which the last arrived, until this text says what they do at a kink.
+`fillet_faces` and `full_round` name faces, not edges, and have no chain. A kink within 10 rad per
+mm of the tolerance of `chain_angle` (1e-6 rad at 1e-7 mm) is at the limit: the chain may stop there
+or run on, and either is a result. The top loop of a prism on a rounded rectangle is one chain, so a
+point on any edge of that loop blends the whole loop. Following the chain is the work of the
+function, and so of the kernel. An adapter passes on the edge the point names and no other edge.
 
 Some functions have **settings**: conventions on which kernels differ, each named in code where this
 text states its default, as `chain_angle` is above. Besides the blends' settings, `shell` and
@@ -691,13 +696,14 @@ result.
 `edges` must name one edge or more, `radius` must be positive, and the ball must fit. The ball fits
 when its contact with each face stays on that face, except where the fillet runs on past a smooth
 edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
-described below. Where the edge curves so tightly that a contact would lie farther from the edge,
-toward the edge's centre of curvature, than the edge's radius of curvature, the ball still fits: the
-fillet would cross itself there, and is as described below for a chain that turns more tightly than
-the ball can follow. At a convex edge, the result is `s` less the material between the ball's sweep
-and the edge. At a concave edge, the result is `s` with the space between the ball's sweep and the
-edge filled. Either way, a pocket or boss lying wholly in the material removed or the space filled
-goes with it (`keep`, default none). Where the two faces are planes, or surfaces of revolution
+described below. Those exceptions hold where a face ends partway along the run, as at a hole's rim.
+Where a contact lies off its face all along the named edge, as on a box's edge filleted wider than
+one of its faces, the ball does not fit. Where the edge curves so tightly that a contact would lie
+farther from the edge, toward the edge's centre of curvature, than the edge's radius of curvature,
+the ball still fits: the fillet would cross itself there, and is as described below for a chain that
+turns more tightly than the ball can follow. At a convex edge, the result is `s` less the material
+between the ball's sweep and the edge. At a concave edge, the result is `s` with the space between
+the ball's sweep and the edge filled. Where the two faces are planes, or surfaces of revolution
 meeting round a circle, the section across the edge is the circle of `radius` tangent to both faces'
 traces. `s` is left as it was.
 
@@ -803,13 +809,14 @@ face it meets with their tangent planes. The pieces, tunnels and voids of the re
 
 `fillet_variable(s: Solid, edge: Point3, from: Point3, r_from: Length, r_to: Length) -> Solid`
 
-Rounds one edge as `fillet` does, but by a ball whose radius changes evenly with length along the
-edge (`law`, default `linear`), from `r_from` at the end nearest `from` to `r_to` at the other end.
-Both radii must be positive, the ball must fit all along the edge, and `from` must be nearer one end
-of the edge than the other. A closed edge has no end, so there the radii must be equal, and the
-blend is `fillet`'s round at that radius. The ball touches each face along the line where the foot
-of the ball's centre falls, and the blend meets each face there tangentially. The surface of the
-blend between those two lines is open within limits. The blend has no crease. A ball reaches no
+Rounds one edge's chain as `fillet` does, but by a ball whose radius changes evenly with length
+along the chain (`law`, default `linear`), from `r_from` at the chain's end nearest `from` to `r_to`
+at the other end. Where the chain is the one edge, as it most often is, its ends are the edge's.
+Both radii must be positive, the ball must fit all along the chain, and `from` must be nearer one
+end of the chain than the other. A closed chain has no end, so there the radii must be equal, and
+the blend is `fillet`'s round at that radius. The ball touches each face along the line where the
+foot of the ball's centre falls, and the blend meets each face there tangentially. The surface of
+the blend between those two lines is open within limits. The blend has no crease. A ball reaches no
 farther along the edge than its radius. So at each point along the edge, the result lies between the
 edge filleted at the least radius and the edge filleted at the greatest radius that the ball has
 within a distance of the larger of `r_from` and `r_to` from that point.
@@ -979,7 +986,9 @@ curvature. Where a contact lies at exactly that distance, the cut's lines meet t
 of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full radius.
 Where three or more chamfers meet at a corner in one call, their planes run on to the point where
 they meet or are cut flat across the corner short of it; either is a result (`corner`, default
-either). Chamfered one call after another, they run to the point. `s` is left as it was.
+`either`). Where three meet, the flat is the plane through the three points where the chamfers'
+contact lines cross, one on each of the corner's three faces. Chamfered one call after another, they
+run to the point. `s` is left as it was.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1164,7 +1173,8 @@ the surface of the open face, and the cavity has a sharp corner inside each conc
 Where a wall reaches the opening only through a convex round, the moved wall runs straight on to the
 surface of the open face, past the round's moved face, and the cavity ends where it passes outside
 `s`, so the opening widens there. With no faces named, the walls close round a void. `thickness`
-must be positive, and the walls must not cross: a shell thicker than the part is refused.
+must be positive, and the walls must not cross: a shell thicker than half the part's narrowest
+width, or than its floor where the open face is its top, is refused.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1280,7 +1290,7 @@ The inputs every kernel must refuse:
 | A radius too large for the faces its ball must fit on                 | Every fillet                                  | Yes    |
 | A chamfer contact lying past its curved edge's centre of curvature    | `chamfer`, `chamfer_two`, `chamfer_distances` | No     |
 | One radius of several, or a variable fillet's ball, that is too large | `fillet_radii`, `fillet_variable`             | Yes    |
-| A shell thicker than the part                                         | `shell`                                       | Yes    |
+| A shell thicker than half the part's narrowest width                  | `shell`                                       | Yes    |
 | A face pushed through the part, or past the face it meets             | `offset_faces`                                | Yes    |
 | A side, radius or height of zero, or a side or radius below it        | `box`, `cylinder`, `sphere`, `extrude`        | Yes    |
 | A radius or distance below zero                                       | `fillet`, `chamfer`                           | Yes    |
