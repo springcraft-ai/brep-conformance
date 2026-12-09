@@ -199,7 +199,8 @@ impl Bent {
     }
 
     /// One arc's run, by Pappus: removed `S·(R − x̄)·φ`; the top loses `φ·r(R − r/2)`, the wall
-    /// `φ·R·r`, and the round has `φ·r((R − r)π/2 + r)`.
+    /// `φ·R·r`, and the round has `φ·r((R − r)π/2 + r)`. A face that cuts the run at an end loses
+    /// the section `S` besides, which the caller takes.
     fn run(&self, radius: f64, phi: f64) -> (f64, f64) {
         let r = self.r;
         let (s, xb) = section(r);
@@ -220,7 +221,10 @@ impl Bent {
         let (v1, a1) = self.run(self.big, self.turn - self.start);
         let (v2, a2) = self.run(self.small, self.sweep);
         let (vc, ac) = corner(self.r, self.kink, self.inward);
-        (v0 - v1 - v2 - vc, a0 + a1 + a2 + ac)
+        // Each rim's far end meets an unnamed edge alone, runs on and is cut flush by the radial
+        // wall there, which loses the section.
+        let (s, _) = section(self.r);
+        (v0 - v1 - v2 - vc, a0 + a1 + a2 + ac - 2.0 * s)
     }
 
     /// The big arc's rim alone named: it runs on past the kink, a torus about the origin, and is
@@ -304,7 +308,9 @@ impl Bent {
             0.0,
             span,
         );
-        (v0 - v1 - more, a0 + a1 - top + round - wall)
+        // The rim's start is cut flush by the radial wall there, which loses the section.
+        let (s, _) = section(r);
+        (v0 - v1 - more, a0 + a1 - top + round - wall - s)
     }
 
     /// What the round removes, as primitives.
@@ -489,10 +495,10 @@ mod tests {
     #[test]
     fn the_spec_s_worked_figures() {
         let cases = [
-            (1e-8, true, 3293.1293107143, 1510.1861107536),
-            (1e-8, false, 3293.1293287134, 1510.1861143550),
-            (5e-4, true, 3292.6793437002, 1510.0960865349),
-            (5e-4, false, 3293.5792957275, 1510.2761573237),
+            (1e-8, true, 3293.1293107143, 1509.7569070804),
+            (1e-8, false, 3293.1293287134, 1509.7569106818),
+            (5e-4, true, 3292.6793437002, 1509.6668828617),
+            (5e-4, false, 3293.5792957275, 1509.8469536505),
         ];
         for (k, inward, v, a) in cases {
             let (gv, ga) = worked(k, inward).both();
@@ -500,13 +506,110 @@ mod tests {
             assert!((ga - a).abs() < 1e-8, "{k} {inward}: {ga} {a}");
         }
         for (inward, v, a) in [
-            (true, 3293.4138950915094, 1511.5074449410242),
-            (false, 3294.312297524153, 1511.6917082065684),
+            (true, 3293.4138950915094, 1511.2928431044),
+            (false, 3294.312297524153, 1511.4771063700),
         ] {
             let (gv, ga) = worked(5e-4, inward).big_alone();
             assert!((gv - v).abs() < 1e-7, "{inward}: {gv} {v}");
             assert!((ga - a).abs() < 1e-7, "{inward}: {ga} {a}");
         }
+    }
+
+    /// The worked plate's area face by face, at a kink of 1e-8 where the corner's own terms are
+    /// under 1e-8: the plan and the top's flat by their outlines, the rounds and the arc walls by
+    /// their lengths, and each radial end wall from the drawn shape, the part of the band `r` by
+    /// `r` under the top's outer edge that the result holds counted on a grid just inside it.
+    #[test]
+    fn the_worked_plate_s_area_face_by_face() {
+        let b = worked(1e-8, true);
+        let (h, r) = (b.h, b.r);
+        let (_, c2, a2) = b.joint();
+        let base = b.plate();
+        let want = Shape::bool(Op::Difference, base, b.removal(true));
+        let flat = |inset: f64| {
+            Profile {
+                loops: vec![vec![
+                    Seg::Line {
+                        a: [0.0, 0.0],
+                        b: [
+                            (b.big - inset) * b.start.pcos(),
+                            (b.big - inset) * b.start.psin(),
+                        ],
+                    },
+                    Seg::Arc {
+                        center: [0.0, 0.0],
+                        radius: b.big - inset,
+                        start: b.start,
+                        sweep: b.turn - b.start,
+                    },
+                    Seg::Line {
+                        a: [
+                            (b.big - inset) * b.turn.pcos(),
+                            (b.big - inset) * b.turn.psin(),
+                        ],
+                        b: [
+                            c2[0] + (b.small - inset) * a2.pcos(),
+                            c2[1] + (b.small - inset) * a2.psin(),
+                        ],
+                    },
+                    Seg::Arc {
+                        center: c2,
+                        radius: b.small - inset,
+                        start: a2,
+                        sweep: b.sweep,
+                    },
+                    Seg::Line {
+                        a: [
+                            c2[0] + (b.small - inset) * (a2 + b.sweep).pcos(),
+                            c2[1] + (b.small - inset) * (a2 + b.sweep).psin(),
+                        ],
+                        b: c2,
+                    },
+                    Seg::Line {
+                        a: c2,
+                        b: [0.0, 0.0],
+                    },
+                ]],
+            }
+            .area()
+        };
+        let rounds: f64 = [(b.big, b.turn - b.start), (b.small, b.sweep)]
+            .iter()
+            .map(|&(big, phi)| phi * r * ((big - r) * FRAC_PI_2 + r))
+            .sum();
+        let arcs = (h - r) * (b.big * (b.turn - b.start) + b.small * b.sweep);
+        // An end wall: its full rectangle less the band's corner square, plus what the result
+        // holds of that square, sampled at midpoints just inside the wall.
+        let n = 400;
+        let end = |o: [f64; 2], along: [f64; 2], into: [f64; 2], len: f64| {
+            let mut kept = 0;
+            for i in 0..n {
+                for j in 0..n {
+                    let (u, z) = (
+                        (i as f64 + 0.5) / n as f64 * r,
+                        (j as f64 + 0.5) / n as f64 * r,
+                    );
+                    let t = len - r + u;
+                    let p = [
+                        o[0] + t * along[0] + 1e-9 * into[0],
+                        o[1] + t * along[1] + 1e-9 * into[1],
+                        h - r + z,
+                    ];
+                    kept += crate::oracle::contains(&want, p) as usize;
+                }
+            }
+            len * h - r * r + kept as f64 / (n * n) as f64 * r * r
+        };
+        let (ss, cs) = b.start.psin_cos();
+        let (se, ce) = (a2 + b.sweep).psin_cos();
+        let walls = end([0.0, 0.0], [cs, ss], [-ss, cs], b.big)
+            + end(c2, [ce, se], [se, -ce], b.small)
+            + c2[0].hypot(c2[1]) * h;
+        let faces = flat(0.0) + flat(r) + rounds + arcs + walls;
+        let (_, area) = b.both();
+        // The grid counts the quarter disc to about 1e-4 of r² at each end; the sections the end
+        // walls lose are 0.43 together.
+        assert!((faces - area).abs() < 1e-3, "{faces} {area}");
     }
 
     /// The crossing between two arcs taken directly: in polar coordinates about the kink, over
