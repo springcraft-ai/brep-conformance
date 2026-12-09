@@ -347,16 +347,6 @@ impl Drafted {
         self.r * (1.0 + SQRT_2)
     }
 
-    /// How far each corner's zone runs in from the pocket's walls, past the ball about the turn.
-    fn far(&self) -> f64 {
-        self.inset() + self.reach()
-    }
-
-    /// The top of each corner's zone.
-    fn top(&self) -> f64 {
-        self.r + self.reach()
-    }
-
     /// The fill along a run: between the floor, the drafted wall and the ball's arc,
     /// `kite − sector = r·d − (π/2 − α)r²/2`.
     pub(super) fn spandrel(&self) -> f64 {
@@ -466,33 +456,28 @@ impl Drafted {
             .unwrap()
     }
 
-    /// Each corner's zone, from below the block up past the ball about its turn, `far` in from
-    /// the walls, with its corner's sign along x and y.
-    fn zones(&self, top: f64) -> Vec<Primitive> {
-        let (a, b, e) = (self.a, self.b, self.far());
-        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+    /// The turns of the path of centres, the corners of `F` at height `r`.
+    pub(super) fn turns(&self) -> [Vec3; 4] {
+        let (a, b, r, d) = (self.a, self.b, self.r, self.inset());
+        [[d, d, r], [a - d, d, r], [a - d, b - d, r], [d, b - d, r]]
+    }
+
+    /// The contract's window at each turn: the ball of radius `r(1 + 1/sin(α/2))` about it, the
+    /// path's branches meeting at α = 90°.
+    fn zone(&self) -> Shape {
+        let big = self.reach();
+        self.turns()
             .into_iter()
-            .map(|(sx, sy)| {
-                let (x0, x1) = if sx < 0.0 {
-                    (-5.0, e)
-                } else {
-                    (a - e, a + 5.0)
-                };
-                let (y0, y1) = if sy < 0.0 {
-                    (-5.0, e)
-                } else {
-                    (b - e, b + 5.0)
-                };
-                axis_box([x0, y0, -5.0], [x1, y1, top])
-            })
-            .collect()
+            .map(|c| Shape::from(sphere(c, big)))
+            .reduce(|s, q| Shape::bool(Op::Union, s, q))
+            .unwrap()
     }
 
     /// What the balls on the floor reach: the box over `F` and, about its edges and corners, the
     /// rods and balls the centres run along at height `r`.
     fn reach_shape(&self) -> Shape {
         let (a, b, r, d) = (self.a, self.b, self.r, self.inset());
-        let f = [[d, d, r], [a - d, d, r], [a - d, b - d, r], [d, b - d, r]];
+        let f = self.turns();
         let mut out: Shape = axis_box([d, d, 0.0], [a - d, b - d, 2.0 * r]).into();
         for k in 0..4 {
             out = Shape::bool(Op::Union, out, rod(f[k], f[(k + 1) % 4], r));
@@ -501,22 +486,20 @@ impl Drafted {
         out
     }
 
-    /// In each zone, the pocket's space below height `r` that no ball resting on the floor reaches:
-    /// what the outer limit fills.
+    /// In each window, the pocket's space below height `r` that no ball resting on the floor
+    /// reaches: what the outer limit fills.
     pub(super) fn unreached(&self) -> Shape {
-        let space = self.space();
-        let reach = self.reach_shape();
-        self.zones(self.r)
-            .into_iter()
-            .map(|z| {
-                Shape::bool(
-                    Op::Difference,
-                    Shape::bool(Op::Intersection, z, space.clone()),
-                    reach.clone(),
-                )
-            })
-            .reduce(|s, p| Shape::bool(Op::Union, s, p))
-            .unwrap()
+        let (a, b, r) = (self.a, self.b, self.r);
+        let low = Shape::bool(
+            Op::Intersection,
+            axis_box([-10.0, -10.0, -1.0], [a + 10.0, b + 10.0, r]),
+            self.space(),
+        );
+        Shape::bool(
+            Op::Difference,
+            Shape::bool(Op::Intersection, self.zone(), low),
+            self.reach_shape(),
+        )
     }
 
     /// The pocket's space below `z`.
@@ -526,44 +509,191 @@ impl Drafted {
             - (4.0 - PI) * square_grown(rho, t, z)
     }
 
-    /// The pocket's space in one corner's zone below `z`: at each height the zone's square
-    /// `far + z·tan α` on a side less the corner's `(1 − π/4)(rho + z·tan α)²`.
-    fn corner_space(&self, z: f64) -> f64 {
-        let t = self.tan();
-        square_grown(self.far(), t, z) - (1.0 - FRAC_PI_4) * square_grown(self.rho, t, z)
+    /// The window's radius at height `z`, about the turn's upright.
+    fn disc(&self, z: f64) -> f64 {
+        let big = self.reach();
+        (big * big - (z - self.r) * (z - self.r)).max(0.0).sqrt()
     }
 
-    /// The unreached space in one corner's zone: the corner's space below `r` less what the balls
-    /// reach there, at each height the square `R + s` on a side less `(1 − π/4)s²`, `s² = 2rz −
-    /// z²`, `∫ s = πr²/4`, `∫ s² = 2r³/3`.
-    pub(super) fn corner_unreached(&self) -> f64 {
-        let (r, big) = (self.r, self.reach());
-        self.corner_space(r) - (big * big * r + big * PI * r * r / 2.0 + PI * r.ppowi(3) / 6.0)
+    /// The pocket's space in one window between heights `z0` and `z1`, slice by slice, each slice
+    /// split where the window's circle meets a wall's foot line, passes where a wall meets the
+    /// cone, or meets the cone's circle: there the slice changes how it is bounded.
+    fn space_in_window(&self, z0: f64, z1: f64) -> f64 {
+        let (r, d, rho, t, big) = (self.r, self.inset(), self.rho, self.tan(), self.reach());
+        let apart = SQRT_2 * (d - rho);
+        // Each event is where the circle's radius² `R² − (z − r)²` meets `(p + q·z)² + c`.
+        let events = [
+            (d, t, 0.0),
+            (d, t, (d - rho) * (d - rho)),
+            (apart - rho, -t, 0.0),
+            (apart + rho, t, 0.0),
+        ];
+        let mut cuts = vec![z0, z1];
+        for (p, q, c) in events {
+            let (qa, qb, qc) = (
+                1.0 + q * q,
+                2.0 * p * q - 2.0 * r,
+                r * r - big * big + p * p + c,
+            );
+            let disc = qb * qb - 4.0 * qa * qc;
+            if disc > 0.0 {
+                for k in [-1.0, 1.0] {
+                    let z = (-qb + k * disc.sqrt()) / (2.0 * qa);
+                    if z > z0 && z < z1 {
+                        cuts.push(z);
+                    }
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        let slice = |z: f64| {
+            let g = z * t;
+            polar_area(d, self.disc(z), Corner { c: rho, k: rho + g })
+        };
+        cuts.windows(2).map(|w| ends(slice, w[0], w[1])).sum()
     }
 
-    /// `(least, most, outside)`: the block less the pocket with the runs' fill outside the zones,
-    /// that with the unreached space in each zone filled, and the result outside the zones, where
-    /// it is exact.
+    /// What the balls on the floor reach in one window: at height `z ≤ r` the turn's quadrant of
+    /// `F` swelled by `s = √(r² − (r − z)²)`, within the window's circle, which holds the swelled
+    /// corner whole.
+    fn reach_in_window(&self) -> f64 {
+        let (r, d) = (self.r, self.inset());
+        let slice = |z: f64| {
+            let s = (r * r - (r - z) * (r - z)).max(0.0).sqrt();
+            polar_area(d, self.disc(z), Corner { c: d, k: s })
+        };
+        ends(slice, 0.0, r)
+    }
+
+    /// One run's fill within one window: over the fill's section, the window's chord along the
+    /// run from the turn's plane on, `√(K − (u − d)²)` with `K = R² − (z − r)²`, closed across the
+    /// section and integrated up it.
+    fn strip_in_window(&self) -> f64 {
+        let (r, d, t, big) = (self.r, self.inset(), self.tan(), self.reach());
+        let (sin, _) = self.alpha.psin_cos();
+        let slice = |z: f64| {
+            let k = big * big - (z - r) * (z - r);
+            let root = k.sqrt();
+            let g = |v: f64| 0.5 * (v * (k - v * v).max(0.0).sqrt() + k * (v / root).pasin());
+            let wall = -z * t - d;
+            let arc = -(r * r - (r - z) * (r - z)).max(0.0).sqrt();
+            g(arc) - g(wall)
+        };
+        ends(slice, 0.0, r * (1.0 - sin))
+    }
+
+    /// `(least, most, outside)`: the block less the pocket with the runs' fill outside the
+    /// windows, that with the unreached space below height `r` in each window filled, and the
+    /// result outside the windows, where it is exact.
     pub(super) fn volumes(&self) -> (f64, f64, f64) {
-        let (a, b, h, e, top) = (self.a, self.b, self.h, self.far(), self.top());
+        let (a, b, h, r, d, big) = (self.a, self.b, self.h, self.r, self.inset(), self.reach());
         let block = (a + 8.0) * (b + 8.0) * (h + 4.0);
-        let runs = self.spandrel() * (2.0 * (a - 2.0 * e) + 2.0 * (b - 2.0 * e));
+        let runs = self.spandrel() * (2.0 * (a - 2.0 * d) + 2.0 * (b - 2.0 * d))
+            - 8.0 * self.strip_in_window();
         let least = block - self.space_volume(h) + runs;
-        let most = least + 4.0 * self.corner_unreached();
-        let outside = block
-            - 4.0 * (e + 4.0) * (e + 4.0) * (top + 4.0)
-            - (self.space_volume(h) - 4.0 * self.corner_space(top))
-            + runs;
+        let low = self.space_in_window(0.0, r);
+        let most = least + 4.0 * (low - self.reach_in_window());
+        let window = 4.0 * PI * big.ppowi(3) / 3.0;
+        let space = low + self.space_in_window(r, r + big);
+        let outside = block - 4.0 * window - (self.space_volume(h) - 4.0 * space) + runs;
         (least, most, outside)
     }
+}
+
+/// ∫ f over [a, b] in `x = m − h·cos t`, which takes out a square root at either end.
+fn ends(f: impl Fn(f64) -> f64, a: f64, b: f64) -> f64 {
+    let (m, h) = ((a + b) / 2.0, (b - a) / 2.0);
+    crate::swept::integrate(|t| f(m - h * t.pcos()) * h * t.psin(), 0.0, PI)
+}
+
+/// A slice's region about a corner: beyond the lines `x = c − k` and `y = c − k` and, where both
+/// `x` and `y` are below `c`, within `k` of `(c, c)`. The pocket's slice at height `z` near its
+/// corner is one (`c = rho`, `k = rho + z·tan α`), and so is what the balls reach there
+/// (`c = d`, `k = s`).
+#[derive(Clone, Copy, Debug)]
+struct Corner {
+    c: f64,
+    k: f64,
+}
+
+impl Corner {
+    /// How far the region runs from `(m, m)`, inside it, along the bearing `t`.
+    fn exit(&self, m: f64, t: f64) -> f64 {
+        let (sin, cos) = t.psin_cos();
+        let edge = self.c - self.k;
+        let mut far = f64::INFINITY;
+        if cos < 0.0 {
+            far = far.min((m - edge) / -cos);
+        }
+        if sin < 0.0 {
+            far = far.min((m - edge) / -sin);
+        }
+        if far.is_finite() && m + far * cos < self.c && m + far * sin < self.c {
+            let w = m - self.c;
+            let along = w * (cos + sin);
+            far = -along
+                + (along * along - 2.0 * w * w + self.k * self.k)
+                    .max(0.0)
+                    .sqrt();
+        }
+        far
+    }
+
+    /// The bearings from `(m, m)` where the region's boundary changes from line to arc or
+    /// crosses the circle of radius `b` about `(m, m)`.
+    fn bearings(&self, m: f64, b: f64, out: &mut Vec<f64>) {
+        let edge = self.c - self.k;
+        let mut at = |x: f64, y: f64| out.push((y - m).patan2(x - m));
+        at(self.c, edge);
+        at(edge, self.c);
+        let q = m - edge;
+        if q < b {
+            let h = (b * b - q * q).sqrt();
+            at(edge, m + h);
+            at(edge, m - h);
+            at(m + h, edge);
+            at(m - h, edge);
+        }
+        let w = SQRT_2 * (m - self.c).abs();
+        if w > 1e-12 && w < b + self.k && w > (b - self.k).abs() {
+            let a = (b * b - self.k * self.k + w * w) / (2.0 * w);
+            let h = (b * b - a * a).max(0.0).sqrt();
+            let u = (self.c - m) / w;
+            at(m + a * u - h * u, m + a * u + h * u);
+            at(m + a * u + h * u, m + a * u - h * u);
+        }
+    }
+}
+
+/// The area of `region` within `b` of `(m, m)`, a point inside it, in polar coordinates about that
+/// point: `∫ min(b, exit)²/2 dθ`, split wherever either changes.
+fn polar_area(m: f64, b: f64, region: Corner) -> f64 {
+    let mut cuts = vec![-PI, -FRAC_PI_2, 0.0, FRAC_PI_2, PI];
+    region.bearings(m, b, &mut cuts);
+    cuts.retain(|t| (-PI..=PI).contains(t));
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    cuts.windows(2)
+        .map(|w| {
+            crate::swept::integrate(
+                |t| {
+                    let e = region.exit(m, t).min(b);
+                    0.5 * e * e
+                },
+                w[0],
+                w[1],
+            )
+        })
+        .sum()
 }
 
 /// `fillets/pocket-floor-loop` past drafted corners: a pocket whose walls draft outward by 3° to
 /// 10°, its upright corners cones, its floor loop rounded in one call by a ball larger than the
 /// cones' foot: the ball's inset from the walls exceeds the cones' radius, so the chain turns more
-/// tightly than the ball at each corner. The runs are exact; within each corner's zone the result
-/// lies between the solid and the solid with the pocket's space below the ball's centre that no
-/// ball resting on the floor reaches filled (sound).
+/// tightly than the ball at each corner. Outside the contract's window at each turn, the ball of
+/// radius `r(1 + √2)` about it, the result is exact; within it, it lies between the solid and the
+/// solid with the pocket's space below the balls' centres that no ball resting on the floor
+/// reaches filled (sound).
 pub(super) fn pocket_floor_past_drafted_corners(rng: &mut Rng) -> Drawn {
     let r = rng.range(1.0, 2.0);
     let alpha = rng.range(3.0, 10.0).to_radians();
@@ -577,20 +707,23 @@ pub(super) fn pocket_floor_past_drafted_corners(rng: &mut Rng) -> Drawn {
     };
     let d = p.inset();
     p.rho = d * rng.range(0.2, 0.8);
-    let e = p.far();
+    let e = d + p.reach();
     p.a = 2.0 * e + rng.range(3.0, 8.0);
     p.b = 2.0 * e + rng.range(2.0, 6.0);
-    p.h = p.top() + rng.range(1.5, 3.0);
+    p.h = r + p.reach() + rng.range(1.5, 3.0);
     let base = Shape::bool(Op::Difference, p.block(), p.space());
-    let runs = p.strips(e);
-    let inner = Shape::bool(Op::Union, base.clone(), runs.clone());
-    let outer = Shape::bool(Op::Union, inner.clone(), p.unreached());
-    let zone = p
-        .zones(p.top())
-        .into_iter()
-        .map(Shape::from)
-        .reduce(|s, q| Shape::bool(Op::Union, s, q))
-        .unwrap();
+    let zone = p.zone();
+    let runs = p.strips(d);
+    let inner = Shape::bool(
+        Op::Union,
+        base.clone(),
+        Shape::bool(Op::Difference, runs.clone(), zone.clone()),
+    );
+    let outer = Shape::bool(
+        Op::Union,
+        Shape::bool(Op::Union, base.clone(), runs),
+        p.unreached(),
+    );
     let (least, most, outside) = p.volumes();
     let (s, c) = alpha.psin_cos();
     let x = p.a / 2.0;
@@ -900,21 +1033,55 @@ mod tests {
             r,
         };
         p.rho = p.inset() * rng.range(0.2, 0.8);
-        let e = p.far();
+        let e = p.inset() + p.reach();
         p.a = 2.0 * e + rng.range(3.0, 8.0);
         p.b = 2.0 * e + rng.range(2.0, 6.0);
-        p.h = p.top() + rng.range(1.5, 3.0);
+        p.h = r + p.reach() + rng.range(1.5, 3.0);
         p
     }
 
-    /// The pocket's space in the zone of the corner at the origin at height `z`, less what the
-    /// balls on the floor reach there if `less_reach`, as `∫ length dx` across the zone: the space
-    /// runs from the cone's arc or the drafted wall up to the zone's edge, and the reach from its
-    /// own rounded corner or edge, `F`'s corner `(d, d)` swelled by `s = √(r² − (r − z)²)`.
-    fn corner_slice(p: &Drafted, z: f64, less_reach: bool) -> f64 {
-        let (rho, d, e, r) = (p.rho, p.inset(), p.far(), p.r);
+    /// Adaptive Simpson's rule, which takes kinks and square-root ends by halving.
+    fn simpson(f: &dyn Fn(f64) -> f64, a: f64, b: f64, tol: f64) -> f64 {
+        fn step(
+            f: &dyn Fn(f64) -> f64,
+            [a, b]: [f64; 2],
+            [fa, fm, fb]: [f64; 3],
+            whole: f64,
+            tol: f64,
+            depth: u32,
+        ) -> f64 {
+            let m = 0.5 * (a + b);
+            let (flm, frm) = (f(0.5 * (a + m)), f(0.5 * (m + b)));
+            let left = (m - a) / 6.0 * (fa + 4.0 * flm + fm);
+            let right = (b - m) / 6.0 * (fm + 4.0 * frm + fb);
+            if depth == 0 || (left + right - whole).abs() <= 15.0 * tol {
+                return left + right + (left + right - whole) / 15.0;
+            }
+            step(f, [a, m], [fa, flm, fm], left, tol / 2.0, depth - 1)
+                + step(f, [m, b], [fm, frm, fb], right, tol / 2.0, depth - 1)
+        }
+        if b <= a {
+            return 0.0;
+        }
+        let (fa, fm, fb) = (f(a), f(0.5 * (a + b)), f(b));
+        let whole = (b - a) / 6.0 * (fa + 4.0 * fm + fb);
+        step(f, [a, b], [fa, fm, fb], whole, tol, 40)
+    }
+
+    /// The pocket's space within the window at the corner by the origin at height `z`, less what
+    /// the balls on the floor reach there if `less_reach`, as `∫ length dx` across the window's
+    /// circle: from the cone's arc, the drafted wall's foot or the circle up to the circle, and
+    /// the reach from `F`'s corner `(d, d)` swelled by `s = √(r² − (r − z)²)`.
+    fn window_slice(p: &Drafted, z: f64, less_reach: bool) -> f64 {
+        let (rho, d, r, big) = (p.rho, p.inset(), p.r, p.reach());
+        let b2 = big * big - (z - r) * (z - r);
+        if b2 <= 0.0 {
+            return 0.0;
+        }
+        let b = b2.sqrt();
         let g = z * p.tan();
         let round = rho + g;
+        let half = |x: f64| (b2 - (x - d) * (x - d)).max(0.0).sqrt();
         let from_space = |x: f64| {
             if x < rho {
                 rho - (round * round - (rho - x) * (rho - x)).max(0.0).sqrt()
@@ -922,11 +1089,7 @@ mod tests {
                 -g
             }
         };
-        let s = if less_reach && z <= r {
-            (r * r - (r - z) * (r - z)).max(0.0).sqrt()
-        } else {
-            0.0
-        };
+        let s = (r * r - (r - z) * (r - z)).max(0.0).sqrt();
         let from_reach = |x: f64| {
             if x < d {
                 d - (s * s - (d - x) * (d - x)).max(0.0).sqrt()
@@ -935,29 +1098,31 @@ mod tests {
             }
         };
         let length = |x: f64| {
-            let mut l = e - from_space(x);
-            if less_reach && x >= d - s {
-                l -= e - from_reach(x);
+            let w = half(x);
+            let top = d + w;
+            if less_reach {
+                if x < d - s {
+                    return 0.0;
+                }
+                top - from_reach(x).max(d - w)
+            } else {
+                (top - from_space(x).max(d - w)).max(0.0)
             }
-            l
         };
-        let mut knots = vec![-g, rho, e];
-        if less_reach {
-            knots.extend([d - s, d]);
-        }
-        knots.sort_by(f64::total_cmp);
-        knots.windows(2).map(|k| ends(length, k[0], k[1])).sum()
+        let lo = if less_reach { d - s } else { (-g).max(d - b) };
+        simpson(&length, lo, d + b, 1e-13)
     }
 
-    /// The drafted pocket's figures against its slices: the space's volume as the rounded
+    /// The drafted pocket's figures against their slices: the space's volume as the rounded
     /// rectangle's area integrated up the pocket, the run's fill as its width integrated up the
-    /// wall, and in a corner's zone the space and the unreached space by slices taken across it.
+    /// wall, and in a window the space, the reach and the run's fill by Cartesian slices taken
+    /// across it, against the polar ones of the draw.
     #[test]
     fn a_drafted_pocket_s_volumes_meet_their_slices() {
         let mut rng = Rng::new(41);
-        for _ in 0..6 {
+        for _ in 0..4 {
             let p = drafted(&mut rng);
-            let (a, b, rho, t, r, d) = (p.a, p.b, p.rho, p.tan(), p.r, p.inset());
+            let (a, b, rho, t, r, d, big) = (p.a, p.b, p.rho, p.tan(), p.r, p.inset(), p.reach());
             let plan = |z: f64| {
                 let g = z * t;
                 Profile {
@@ -968,29 +1133,43 @@ mod tests {
             let got = integrate(plan, 0.0, p.h);
             let want = p.space_volume(p.h);
             assert!((got - want).abs() < 1e-11 * want, "{p:?}: {got} {want}");
-            // The fill's width at height z: from the drafted wall out to the ball's arc.
             let (sin, _) = p.alpha.psin_cos();
             let width = |z: f64| d - (r * r - (r - z) * (r - z)).sqrt() + z * t;
             let got = ends(width, 0.0, r * (1.0 - sin));
             assert!((got - p.spandrel()).abs() < 1e-12, "{p:?}: {got}");
-            let top = p.top();
-            let got = integrate(|z| corner_slice(&p, z, false), 0.0, top);
-            let want = p.corner_space(top);
-            assert!((got - want).abs() < 1e-10 * want, "{p:?}: {got} {want}");
-            // Split where the reach's rounded corner passes the cone's foot in plan.
-            let knee = r - (r * r - (d - rho) * (d - rho)).sqrt();
-            let slice = |z: f64| corner_slice(&p, z, true);
-            let got = ends(slice, 0.0, knee) + ends(slice, knee, r);
-            let want = p.corner_unreached();
-            assert!((got - want).abs() < 1e-10, "{p:?}: {got} {want}");
-            assert!(want > 0.0);
+            let space = |z: f64| window_slice(&p, z, false);
+            let got = simpson(&space, 0.0, r, 1e-11);
+            let want = p.space_in_window(0.0, r);
+            assert!((got - want).abs() < 1e-8 * want, "{p:?}: {got} {want}");
+            let got = simpson(&space, r, r + big, 1e-11);
+            let want = p.space_in_window(r, r + big);
+            assert!((got - want).abs() < 1e-8 * want, "{p:?}: {got} {want}");
+            let got = simpson(&|z| window_slice(&p, z, true), 0.0, r, 1e-11);
+            let want = p.reach_in_window();
+            assert!((got - want).abs() < 1e-8 * want, "{p:?}: {got} {want}");
+            // The run's fill along y = 0 from x = d on: its section's chord in the window.
+            let chord = |z: f64| {
+                let k = big * big - (z - r) * (z - r);
+                let arc = d - (r * r - (r - z) * (r - z)).max(0.0).sqrt();
+                simpson(
+                    &|u: f64| (k - (u - d) * (u - d)).max(0.0).sqrt(),
+                    -z * t,
+                    arc,
+                    1e-13,
+                )
+            };
+            let got = simpson(&chord, 0.0, r * (1.0 - sin), 1e-11);
+            let want = p.strip_in_window();
+            assert!((got - want).abs() < 1e-8 * want, "{p:?}: {got} {want}");
+            let (least, most, outside) = p.volumes();
+            assert!(outside < least && least < most, "{least} {most} {outside}");
         }
     }
 
     /// The fill along a run, from its section: inside the kite of the wall's foot, the two
-    /// contacts and the ball's centre, and outside the ball.
+    /// contacts and the ball's centre, outside the ball, and `d` in from either end of the run.
     fn in_strips(p: &Drafted, q: Vec3) -> bool {
-        let (a, b, r, d, e) = (p.a, p.b, p.r, p.inset(), p.far());
+        let (a, b, r, d) = (p.a, p.b, p.r, p.inset());
         let (s, c) = p.alpha.psin_cos();
         let kite = Profile {
             loops: vec![super::super::plane::sharp(&[
@@ -1008,7 +1187,7 @@ mod tests {
         ]
         .iter()
         .any(|&(along, u, len)| {
-            (e..=len - e).contains(&along)
+            (d..=len - d).contains(&along)
                 && kite.contains([u, q[2]])
                 && (u - d).hypot(q[2] - r) > r
         })
@@ -1016,27 +1195,37 @@ mod tests {
 
     type Holds<'a> = Box<dyn Fn(Vec3) -> bool + 'a>;
 
-    /// The drafted pocket's shapes hold what their definitions say: the space, the runs' fill and,
-    /// in the zones, the unreached space below the balls' centres.
+    /// The drafted pocket's shapes hold what their definitions say: the space, the runs' fill,
+    /// the windows and, in them, the unreached space below the balls' centres.
     #[test]
     fn a_drafted_pocket_s_shapes_are_their_definitions() {
         let mut rng = Rng::new(43);
-        let mut held = [0; 3];
+        let mut held = [0; 4];
         for _ in 0..4 {
             let p = drafted(&mut rng);
-            let (space, strips, unreached) = (p.space(), p.strips(p.far()), p.unreached());
+            let (space, strips, zone, unreached) =
+                (p.space(), p.strips(p.inset()), p.zone(), p.unreached());
             let d = p.inset();
             let f = ([d, d], [p.a - d, p.b - d]);
-            let e = p.far();
-            let in_zone = |q: Vec3| {
-                (q[0] <= e || q[0] >= p.a - e) && (q[1] <= e || q[1] >= p.b - e) && q[2] <= p.r
+            let big = p.reach();
+            let in_window = |q: Vec3| {
+                p.turns().iter().any(|c| {
+                    (q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) + (q[2] - c[2]).powi(2)
+                        <= big * big
+                })
             };
-            let predicates: [(&Shape, Holds); 3] = [
+            let predicates: [(&Shape, Holds); 4] = [
                 (&space, Box::new(|q| p.in_space(q))),
                 (&strips, Box::new(|q| in_strips(&p, q))),
+                (&zone, Box::new(in_window)),
                 (
                     &unreached,
-                    Box::new(|q| in_zone(q) && p.in_space(q) && !reached(f.0, f.1, p.r, p.r, q)),
+                    Box::new(|q| {
+                        in_window(q)
+                            && q[2] <= p.r
+                            && p.in_space(q)
+                            && !reached(f.0, f.1, p.r, p.r, q)
+                    }),
                 ),
             ];
             let mut sampler = Rng::new(9);
