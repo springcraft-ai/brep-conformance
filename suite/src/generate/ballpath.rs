@@ -81,6 +81,9 @@ pub(super) enum Surf {
     Cyl { o: Vec3, a: Vec3, r: f64 },
     /// The sphere of radius `r` about `o`.
     Ball { o: Vec3, r: f64 },
+    /// The ring whose tube of radius `r` runs round the circle of radius `big` about the line
+    /// through `o` along unit `a`, in the plane through `o` square to it.
+    Ring { o: Vec3, a: Vec3, big: f64, r: f64 },
 }
 
 impl Surf {
@@ -92,6 +95,13 @@ impl Surf {
                 sub(q, mul(a, dot(q, a)))
             }
             Surf::Ball { o, .. } => sub(p, o),
+            Surf::Ring { o, a, big, .. } => {
+                let q = sub(p, o);
+                let h = dot(q, a);
+                let radial = sub(q, mul(a, h));
+                let rho = norm(radial);
+                add(mul(radial, (rho - big) / rho), mul(a, h))
+            }
         }
     }
 
@@ -99,7 +109,9 @@ impl Surf {
     pub(super) fn f(&self, p: Vec3) -> f64 {
         match *self {
             Surf::Plane { o, n } => dot(sub(p, o), n),
-            Surf::Cyl { r, .. } | Surf::Ball { r, .. } => norm(self.off(p)) - r,
+            Surf::Cyl { r, .. } | Surf::Ball { r, .. } | Surf::Ring { r, .. } => {
+                norm(self.off(p)) - r
+            }
         }
     }
 
@@ -115,6 +127,29 @@ impl Surf {
     fn hess(&self, p: Vec3) -> M3 {
         match *self {
             Surf::Plane { .. } => [[0.0; 3]; 3],
+            Surf::Ring { o, a, big, .. } => {
+                // The distance d = √((ρ − R)² + h²) from the circle, in the frame of ρ's
+                // direction e, the axis a and the turn about it.
+                let q = sub(p, o);
+                let h = dot(q, a);
+                let radial = sub(q, mul(a, h));
+                let rho = norm(radial);
+                let e = mul(radial, 1.0 / rho);
+                let u = rho - big;
+                let d = (u * u + h * h).sqrt();
+                let d3 = d * d * d;
+                let mut m = [[0.0; 3]; 3];
+                for (i, row) in m.iter_mut().enumerate() {
+                    for (j, v) in row.iter_mut().enumerate() {
+                        let id = if i == j { 1.0 } else { 0.0 };
+                        let turn = id - e[i] * e[j] - a[i] * a[j];
+                        *v = h * h / d3 * e[i] * e[j] + u * u / d3 * a[i] * a[j]
+                            - u * h / d3 * (e[i] * a[j] + a[i] * e[j])
+                            + u / (d * rho) * turn;
+                    }
+                }
+                m
+            }
             Surf::Cyl { a, .. } | Surf::Ball { o: a, .. } => {
                 let q = self.off(p);
                 let l = norm(q);
@@ -153,6 +188,34 @@ impl Surf {
             Surf::Ball { o, r } => {
                 let q = sub(from, o);
                 quadratic(1.0, 2.0 * dot(q, u), dot(q, q) - r * r)
+            }
+            Surf::Ring { o, big, r, .. } => {
+                // The quartic's roots by marching: the distance from the tube's surface bounds
+                // the step, so no crossing is passed over, and each change of sign is halved
+                // down. A ray that only grazes the tube is not seen.
+                let far = norm(sub(from, o)) + big + r;
+                let g = |l: f64| self.f(add(from, mul(u, l)));
+                let mut out = Vec::new();
+                let (mut l, mut v) = (0.0, g(0.0));
+                while l < far {
+                    let step = v.abs().max(1e-4);
+                    let w = g(l + step);
+                    if (w > 0.0) != (v > 0.0) {
+                        let (mut lo, mut hi) = (l, l + step);
+                        for _ in 0..100 {
+                            let mid = 0.5 * (lo + hi);
+                            if (g(mid) > 0.0) == (v > 0.0) {
+                                lo = mid;
+                            } else {
+                                hi = mid;
+                            }
+                        }
+                        out.push(0.5 * (lo + hi));
+                    }
+                    l += step;
+                    v = w;
+                }
+                out
             }
         }
     }
@@ -414,6 +477,24 @@ impl Path {
     /// directions to its contacts, its tangent the path's direction scaled by the mean of the
     /// chords on either side, so that the cubic Hermite interpolant runs on across a change of
     /// parameter between pieces.
+    /// The spine of a one-piece open path, `per` samples evenly in its parameter, each tangent
+    /// the centre's own derivative per sample: the cubic then keeps to the path to the fourth
+    /// power of the step, at its ends as well as between.
+    pub(super) fn spine_in_t(&self, per: usize) -> crate::swept::Spine {
+        assert_eq!(self.pieces.len(), 1);
+        let p = self.pieces[0];
+        let dt = (p.t1 - p.t0) / per as f64;
+        let pts: Vec<Centre> = (0..=per)
+            .map(|i| self.at(0, p.t0 + dt * i as f64))
+            .collect();
+        crate::swept::Spine {
+            points: pts.iter().map(|c| c.c).collect(),
+            tangents: pts.iter().map(|c| mul(c.dc, dt)).collect(),
+            sides: pts.iter().map(|c| [c.d1, c.d2]).collect(),
+            closed: false,
+        }
+    }
+
     pub(super) fn spine(&self, per: usize, closed: bool) -> crate::swept::Spine {
         let mut pts: Vec<Centre> = Vec::new();
         for (k, p) in self.pieces.iter().enumerate() {
@@ -1117,6 +1198,87 @@ pub(super) fn adaptive(f: &dyn Fn(f64) -> f64, a: f64, b: f64, tol: f64) -> f64 
     adaptive_n(&|x| [f(x)], a, b, tol)[0]
 }
 
+/// The area of the result's face on the patch `at(u, v)`, u in [0, w], v in [0, h], with the
+/// element `element(v)` per unit of u and v and the outward normal `n(u, v)`: where the suite's
+/// membership holds a hair inside and not a hair outside. By rows, each sampled and bisected
+/// where that changes; across rows by the trapezoid rule, halved where a row's length changes
+/// much, so that a jump, where an edge runs along the rows, is found to a hair.
+#[cfg(test)]
+pub(super) fn face_patch(
+    t: &crate::swept::Truth,
+    at: &dyn Fn(f64, f64) -> Vec3,
+    n: &dyn Fn(f64, f64) -> Vec3,
+    element: &dyn Fn(f64) -> f64,
+    [w, h]: [f64; 2],
+) -> f64 {
+    let on = |u: f64, v: f64| {
+        let (p, d) = (at(u, v), mul(n(u, v), 1e-9));
+        t.contains(sub(p, d)) && !t.contains(add(p, d))
+    };
+    region(&on, &|_, v| element(v), [w, h])
+}
+
+/// The measure of where `on(u, v)` holds, u in [0, w], v in [0, h], with the element
+/// `element(u, v)`, smooth along each row: by rows, as `face_patch`, each run of a row held
+/// integrated in u by one Gauss–Kronrod rule.
+#[cfg(test)]
+pub(super) fn region(
+    on: &dyn Fn(f64, f64) -> bool,
+    element: &dyn Fn(f64, f64) -> f64,
+    [w, h]: [f64; 2],
+) -> f64 {
+    let cols = 200;
+    let row = |v: f64| {
+        let mut length = 0.0;
+        let mut last = on(0.0, v);
+        let mut from = last.then_some(0.0);
+        for i in 1..=cols {
+            let (mut lo, mut hi) = ((i - 1) as f64 / cols as f64 * w, i as f64 / cols as f64 * w);
+            let now = on(hi, v);
+            if now != last {
+                for _ in 0..50 {
+                    let mid = 0.5 * (lo + hi);
+                    if on(mid, v) == last {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let cut = 0.5 * (lo + hi);
+                if now {
+                    from = Some(cut);
+                } else if let Some(f) = from.take() {
+                    length += kronrod(&|u| [element(u, v)], f, cut).0[0];
+                }
+                last = now;
+            }
+        }
+        if let Some(f) = from {
+            length += kronrod(&|u| [element(u, v)], f, w).0[0];
+        }
+        length
+    };
+    fn across(row: &dyn Fn(f64) -> f64, a: f64, b: f64, la: f64, lb: f64, depth: u32) -> f64 {
+        let m = 0.5 * (a + b);
+        let lm = row(m);
+        // Where the middle row lies on the line between the ends the rows are smooth here.
+        if depth == 0 || (lm - (la + lb) / 2.0).abs() * (b - a) < 1e-7 {
+            return (b - a) * (la + 2.0 * lm + lb) / 4.0;
+        }
+        across(row, a, m, la, lm, depth - 1) + across(row, m, b, lm, lb, depth - 1)
+    }
+    let rows = 200;
+    let mut area = 0.0;
+    let mut last = row(0.0);
+    for j in 1..=rows {
+        let (a, b) = ((j - 1) as f64 / rows as f64 * h, j as f64 / rows as f64 * h);
+        let next = row(b);
+        area += across(&row, a, b, last, next, 40);
+        last = next;
+    }
+    area
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1219,5 +1381,64 @@ mod tests {
         let xbar = r * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
         let want = PI * (big + xbar) * a;
         assert!((v - want).abs() < 1e-11, "{v} {want}");
+    }
+
+    /// The ring's gradient and Hessian against central differences of its distance, and its
+    /// hits against the distance's sign along the ray.
+    #[test]
+    fn the_ring_s_derivatives_and_hits_are_its_distance_s() {
+        let ring = Surf::Ring {
+            o: [1.0, -0.5, 2.0],
+            a: unit([0.3, -0.2, 1.0]),
+            big: 2.2,
+            r: 0.8,
+        };
+        let h = 1e-5;
+        for p in [
+            [3.0, 0.4, 2.5],
+            [-0.2, 1.7, 1.1],
+            [1.5, -2.6, 2.9],
+            [2.9, 0.9, 1.2],
+        ] {
+            let at = |k: usize, s: f64| {
+                let mut q = p;
+                q[k] += s;
+                q
+            };
+            let (g, m) = (ring.grad(p), ring.hess(p));
+            for k in 0..3 {
+                let fd = (ring.f(at(k, h)) - ring.f(at(k, -h))) / (2.0 * h);
+                assert!((fd - g[k]).abs() < 1e-8, "{p:?} {k}: {fd} against {}", g[k]);
+                let gp = ring.grad(at(k, h));
+                let gm = ring.grad(at(k, -h));
+                for j in 0..3 {
+                    let fd = (gp[j] - gm[j]) / (2.0 * h);
+                    assert!(
+                        (fd - m[j][k]).abs() < 1e-7,
+                        "{p:?} {j}{k}: {fd} against {}",
+                        m[j][k]
+                    );
+                }
+            }
+            let u = unit([0.4, 0.7, -0.3]);
+            let o = sub(p, mul(u, 3.0));
+            let hits = ring.hits(o, u);
+            let mut want = Vec::new();
+            let n = 60000;
+            for i in 0..n {
+                let (a, b) = (8.0 * i as f64 / n as f64, 8.0 * (i + 1) as f64 / n as f64);
+                let (fa, fb) = (ring.f(add(o, mul(u, a))), ring.f(add(o, mul(u, b))));
+                if (fa > 0.0) != (fb > 0.0) {
+                    want.push(
+                        crate::swept::brent(|l| ring.f(add(o, mul(u, l))), a, b, 1e-15).unwrap(),
+                    );
+                }
+            }
+            let got: Vec<f64> = hits.into_iter().filter(|&l| l <= 8.0).collect();
+            assert_eq!(got.len(), want.len(), "{p:?}: {got:?} against {want:?}");
+            for (g, w) in got.iter().zip(&want) {
+                assert!((g - w).abs() < 1e-9, "{p:?}: {got:?} against {want:?}");
+            }
+        }
     }
 }

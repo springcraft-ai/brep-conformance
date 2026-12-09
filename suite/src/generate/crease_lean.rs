@@ -639,73 +639,14 @@ mod tests {
     use crate::generate::ballpath::{norm, sub};
     use crate::swept::mesh_area;
 
-    /// The area of the result's face on the patch `at(u, v)`, u in [0, w], v in [0, h], with the
-    /// element `element` and the outward normal `n(u, v)`: where the suite's membership holds a
-    /// hair inside and not a hair outside, by rows, each sampled and bisected where that changes.
     fn patch(
         t: &crate::swept::Truth,
         at: &dyn Fn(f64, f64) -> Vec3,
         n: &dyn Fn(f64, f64) -> Vec3,
         element: f64,
-        [w, h]: [f64; 2],
+        size: [f64; 2],
     ) -> f64 {
-        let cols = 200;
-        let on = |u: f64, v: f64| {
-            let (p, d) = (at(u, v), mul(n(u, v), 1e-9));
-            t.contains(sub(p, d)) && !t.contains(add(p, d))
-        };
-        // The length of the face along the row at v.
-        let row = |v: f64| {
-            let mut length = 0.0;
-            let mut last = on(0.0, v);
-            let mut from = last.then_some(0.0);
-            for i in 1..=cols {
-                let (mut lo, mut hi) =
-                    ((i - 1) as f64 / cols as f64 * w, i as f64 / cols as f64 * w);
-                let now = on(hi, v);
-                if now != last {
-                    for _ in 0..50 {
-                        let mid = 0.5 * (lo + hi);
-                        if on(mid, v) == last {
-                            lo = mid;
-                        } else {
-                            hi = mid;
-                        }
-                    }
-                    let cut = 0.5 * (lo + hi);
-                    if now {
-                        from = Some(cut);
-                    } else if let Some(f) = from.take() {
-                        length += cut - f;
-                    }
-                    last = now;
-                }
-            }
-            if let Some(f) = from {
-                length += w - f;
-            }
-            length
-        };
-        // Across rows by the trapezoid rule, halved where the length changes much, so that a
-        // jump, where an edge runs along the rows, is found to a hair.
-        fn across(row: &dyn Fn(f64) -> f64, a: f64, b: f64, la: f64, lb: f64, depth: u32) -> f64 {
-            if depth == 0 || (la - lb).abs() < 1e-3 {
-                return (b - a) * (la + lb) / 2.0;
-            }
-            let m = 0.5 * (a + b);
-            let lm = row(m);
-            across(row, a, m, la, lm, depth - 1) + across(row, m, b, lm, lb, depth - 1)
-        }
-        let rows = 200;
-        let mut area = 0.0;
-        let mut last = row(0.0);
-        for j in 1..=rows {
-            let (a, b) = ((j - 1) as f64 / rows as f64 * h, j as f64 / rows as f64 * h);
-            let next = row(b);
-            area += across(&row, a, b, last, next, 40);
-            last = next;
-        }
-        area * element
+        ballpath::face_patch(t, at, n, &|_| element, size)
     }
 
     /// The point on three planes `n·p = b`, by Cramer's rule.
