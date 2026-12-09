@@ -9,12 +9,15 @@ use crate::portable::Portable;
 use crate::profile::{Profile, Seg, chamfered, circle, rounded};
 
 mod asked;
+mod ballpath;
 mod bends;
 mod blends;
 mod bodies;
+mod bored;
 mod bowed;
 mod chains;
 mod conics;
+mod crease_run;
 mod crossed;
 mod curved;
 mod cuts;
@@ -39,8 +42,10 @@ mod ride;
 mod rims;
 mod robust;
 mod rolling;
+mod skew_eaves;
 mod slant;
 mod splines;
+mod sunk_post;
 mod tight;
 mod vane;
 // Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
@@ -947,6 +952,13 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: two_calls::second_round_wider_than_the_first,
+    },
+    // A round run down a crease whose ball cannot touch the earlier rounds from inside.
+    Family {
+        name: "fillet-down-the-crease-too-big",
+        version: 1,
+        count: 4,
+        draw: crease_run::down_the_crease_too_big,
     },
 ];
 
@@ -3436,6 +3448,31 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: knot_cut::cut_across_a_knot_then_blended,
+    },
+    // Rounds whose contacts cross tangent edges, run down creases and meet trimmed: exact.
+    Family {
+        name: "fillet-rim-of-a-bore-across-a-tangent-edge",
+        version: 1,
+        count: 4,
+        draw: bored::rim_across_a_tangent_edge,
+    },
+    Family {
+        name: "fillet-down-the-crease-of-two-earlier-rounds",
+        version: 1,
+        count: 8,
+        draw: crease_run::down_the_crease,
+    },
+    Family {
+        name: "fillet-eave-askew-over-a-rounded-rim",
+        version: 1,
+        count: 4,
+        draw: skew_eaves::eave_askew_over_a_rounded_rim,
+    },
+    Family {
+        name: "fillet-post-sunk-into-a-leaning-wall",
+        version: 1,
+        count: 3,
+        draw: sunk_post::post_sunk_into_a_leaning_wall,
     },
 ];
 
