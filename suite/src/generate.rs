@@ -27,6 +27,7 @@ mod hair;
 mod hard;
 mod kinds;
 mod knot_cut;
+mod lens_tips;
 mod limits;
 mod matrix;
 mod pairs;
@@ -1824,6 +1825,13 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         version: 2,
         count: 20,
         draw: faces::faces_past_closing,
+    },
+    // A lens prism's upright tip edges rounded alone, the rounds cut by the caps' planes.
+    FeatureFamily {
+        name: "fillet-lens-tip-edges-alone",
+        version: 1,
+        count: 8,
+        draw: lens_tips::tip_edges_alone,
     },
 ];
 
@@ -9403,13 +9411,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "2794b251c7f6e7f3" {
+        if got != "7e3245d68a3ba017" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "2794b251c7f6e7f3");
+        assert_eq!(got, "7e3245d68a3ba017");
     }
 
     #[test]
