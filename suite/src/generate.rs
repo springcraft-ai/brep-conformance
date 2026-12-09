@@ -3338,6 +3338,12 @@ pub const FAMILIES: &[Family] = &[
         count: 8,
         draw: eaves::rim_onto_a_lone_eave,
     },
+    Family {
+        name: "fillet-pocket-floor-past-drafted-corners",
+        version: 1,
+        count: 8,
+        draw: floor_loops::pocket_floor_past_drafted_corners,
+    },
 ];
 
 /// Families whose operands always touch without sharing volume.
@@ -9416,13 +9422,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c71805ef779a52f8" {
+        if got != "79987bec6687f18c" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c71805ef779a52f8");
+        assert_eq!(got, "79987bec6687f18c");
     }
 
     #[test]
