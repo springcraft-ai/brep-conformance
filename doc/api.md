@@ -711,15 +711,15 @@ A fillet swallows a face too narrow for its ball. Take a narrow face `N` between
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
 A small enough ball rolls along each edge in turn, touching `A` and `N` along the first edge and `N`
 and `B` along the second, and leaves a strip of `N` between two fillets. Where the two contacts on
-`N` would cross, no strip is left. If a ball on the fillet's side can rest against `A` and `B` at
-once, it bridges over `N`, as follows; if none can, as where `A` and `B` are parallel and closer
-than twice `radius`, the ball does not fit. Resting against `A` and `B` at once, the ball bridges
-over `N`. The ball then rolls touching `A` and `B` alone, and makes one fillet from `A` to `B`. For
-this, `A` and `B` are each continued past the edge shared with `N`, as if `N` were not there. `N`
-lies wholly in the material the ball's sweep removes, so none of `N` is left. The result is the same
-as the result of `fillet` on the solid in which `A` and `B` run on to meet in a single edge, with
-that edge named. For example, a corner chamfered by a hair, with both edges of the chamfer filleted,
-gives the same result as the sharp corner filleted.
+`N` would cross, no strip is left. Where `A` and `B`, continued past `N`, meet in an edge of the
+fillet's convexity and the ball fits that edge, the ball bridges over `N`, resting against `A` and
+`B` at once. Otherwise the ball does not fit, as where `A` and `B` are parallel and closer than
+twice `radius`, or open away from each other past `N`. The ball then rolls touching `A` and `B`
+alone, and makes one fillet from `A` to `B`. For this, `A` and `B` are each continued past the edge
+shared with `N`, as if `N` were not there. `N` lies wholly in the material the ball's sweep removes,
+so none of `N` is left. The result is the same as the result of `fillet` on the solid in which `A`
+and `B` run on to meet in a single edge, with that edge named. For example, a corner chamfered by a
+hair, with both edges of the chamfer filleted, gives the same result as the sharp corner filleted.
 
 Where a fillet reaches a vertex, the edges that meet there set the corner:
 
