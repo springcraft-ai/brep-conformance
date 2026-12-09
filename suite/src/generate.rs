@@ -44,6 +44,10 @@ mod drafted_l;
 mod pivot;
 mod two_calls;
 mod valley_walls;
+// Pocket floor loops, a rim over eaves round a house, slight kinks.
+mod eaves;
+mod floor_loops;
+mod kinks;
 
 pub use paths::{DIRS, test_path};
 
@@ -3351,6 +3355,49 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: drafted_l::drafted_l_rounded_all_over,
+    },
+    // Pocket floor loops, a rim over eaves round a house, slight kinks.
+    Family {
+        name: "fillet-pocket-floor-loop-sharp",
+        version: 1,
+        count: 12,
+        draw: floor_loops::pocket_floor_loop_sharp,
+    },
+    Family {
+        name: "fillet-runs-on-past-a-narrow-chamfer",
+        version: 1,
+        count: 8,
+        draw: floor_loops::runs_on_past_a_narrow_chamfer,
+    },
+    Family {
+        name: "fillet-eaves-under-a-rolled-rim",
+        version: 1,
+        count: 12,
+        draw: eaves::eaves_under_a_rolled_rim,
+    },
+    Family {
+        name: "fillet-slight-kinks-between-arcs",
+        version: 1,
+        count: 15,
+        draw: kinks::kinked_arcs,
+    },
+    Family {
+        name: "fillet-slight-corners-of-a-top-loop",
+        version: 1,
+        count: 8,
+        draw: kinks::slight_corners,
+    },
+    Family {
+        name: "fillet-rim-onto-a-lone-eave",
+        version: 1,
+        count: 8,
+        draw: eaves::rim_onto_a_lone_eave,
+    },
+    Family {
+        name: "fillet-pocket-floor-past-drafted-corners",
+        version: 1,
+        count: 8,
+        draw: floor_loops::pocket_floor_past_drafted_corners,
     },
 ];
 
