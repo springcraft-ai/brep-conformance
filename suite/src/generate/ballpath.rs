@@ -654,13 +654,25 @@ pub(super) type Span = (f64, f64, u32, f64, f64);
 
 /// The section square to the path where each ray keeps one span: its area and first moment about
 /// the centre, and how fast both grow as the movable bounds are pushed out.
-pub(super) fn section_span(c: &Centre, cast: &dyn Fn(Vec3, Vec3) -> Span, tol: f64) -> [f64; 8] {
+pub(super) fn section_span(
+    c: &Centre,
+    cast: &dyn Fn(Vec3, Vec3) -> Span,
+    events: &dyn Fn(&Centre, Vec3) -> Vec<f64>,
+    tol: f64,
+) -> [f64; 8] {
     let (e2, th) = frame(c.d1, c.d2);
     let dir = |t: f64| {
         let (s, co) = t.psin_cos();
         add(mul(c.d1, co), mul(e2, s))
     };
-    let cuts = breaks(&|t: f64| cast(c.c, dir(t)).2, 0.0, th);
+    let mut cuts = breaks(&|t: f64| cast(c.c, dir(t)).2, 0.0, th);
+    for e in events(c, e2) {
+        let e = e.rem_euclid(std::f64::consts::TAU);
+        if e > 0.0 && e < th {
+            cuts.push(e);
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
     let f = |t: f64| {
         let u = dir(t);
         let (lo, hi, _, dlo, dhi) = cast(c.c, u);
@@ -694,13 +706,21 @@ pub(super) fn section_span(c: &Centre, cast: &dyn Fn(Vec3, Vec3) -> Span, tol: f
 
 /// The volume the spans sweep along every piece of `path`, by the tube formula, and how fast it
 /// grows as the movable bounds are pushed out: that rate is the area of the faces the bounds cut.
-pub(super) fn volume_span(path: &Path, cast: &dyn Fn(Vec3, Vec3) -> Span, tol: f64) -> [f64; 2] {
+///
+/// `events` gives angles in the section, from the first contact toward the second, where a
+/// stretch may begin or end too briefly for a grid to see: they are cut there as well.
+pub(super) fn volume_span(
+    path: &Path,
+    cast: &dyn Fn(Vec3, Vec3) -> Span,
+    events: &dyn Fn(&Centre, Vec3) -> Vec<f64>,
+    tol: f64,
+) -> [f64; 2] {
     let mut out = [0.0; 2];
     for k in 0..path.pieces.len() {
         let v = adaptive_n(
             &|t| {
                 let c = path.at(k, t);
-                let s = section_span(&c, cast, tol * 1e-2);
+                let s = section_span(&c, cast, events, tol * 1e-2);
                 let speed = norm(c.dc);
                 let tube = |a: f64, m: [f64; 3]| a * speed - dot(m, c.ddc) / speed;
                 [
@@ -718,10 +738,87 @@ pub(super) fn volume_span(path: &Path, cast: &dyn Fn(Vec3, Vec3) -> Span, tol: f
     out
 }
 
+/// What a ray from a centre keeps of a region that other solids cut into: stretches past the
+/// centre, and a number that changes where any of their ends passes to another face or bound.
+pub(super) type Spans = (Vec<[f64; 2]>, u32);
+
+/// The volume the kept stretches sweep along every piece of `path`, by the tube formula.
+pub(super) fn volume_sets(path: &Path, cast: &dyn Fn(Vec3, Vec3) -> Spans, tol: f64) -> f64 {
+    let mut out = 0.0;
+    for k in 0..path.pieces.len() {
+        out += adaptive(
+            &|t| {
+                let c = path.at(k, t);
+                let (e2, th) = frame(c.d1, c.d2);
+                let dir = |a: f64| {
+                    let (s, co) = a.psin_cos();
+                    add(mul(c.d1, co), mul(e2, s))
+                };
+                let cuts = breaks(&|a: f64| cast(c.c, dir(a)).1, 0.0, th);
+                let f = |a: f64| {
+                    let u = dir(a);
+                    let (spans, _) = cast(c.c, u);
+                    let (mut area, mut m) = (0.0, 0.0);
+                    for [lo, hi] in spans {
+                        if hi > lo {
+                            area += (hi * hi - lo * lo) / 2.0;
+                            m += (hi * hi * hi - lo * lo * lo) / 3.0;
+                        }
+                    }
+                    [area, m * u[0], m * u[1], m * u[2]]
+                };
+                let mut s = [0.0; 4];
+                for w in cuts.windows(2) {
+                    let v = adaptive_n(&f, w[0], w[1], tol * 1e-2);
+                    for (o, x) in s.iter_mut().zip(v) {
+                        *o += x;
+                    }
+                }
+                let speed = norm(c.dc);
+                s[0] * speed - dot([s[1], s[2], s[3]], c.ddc) / speed
+            },
+            path.pieces[k].t0,
+            path.pieces[k].t1,
+            tol,
+        );
+    }
+    out
+}
+
+/// `[lo, hi]` less each of `cuts`, as stretches.
+pub(super) fn less(lo: f64, hi: f64, cuts: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out = vec![[lo, hi]];
+    for &[a, b] in cuts {
+        if b <= a {
+            continue;
+        }
+        out = out
+            .into_iter()
+            .flat_map(|[x, y]| {
+                let mut v = Vec::new();
+                if a > x {
+                    v.push([x, a.min(y)]);
+                }
+                if b < y {
+                    v.push([b.max(x), y]);
+                }
+                v.into_iter().filter(|w| w[1] > w[0])
+            })
+            .collect();
+    }
+    out
+}
+
 /// The area of the ball's surface between its contacts along `path`, kept only where `keep`
 /// holds: each arc's kept stretches found by halving, then the element integrated over them in
 /// closed form.
-pub(super) fn round_area_kept(path: &Path, r: f64, keep: &dyn Fn(Vec3) -> bool, tol: f64) -> f64 {
+pub(super) fn round_area_kept(
+    path: &Path,
+    r: f64,
+    keep: &dyn Fn(Vec3) -> bool,
+    events: &dyn Fn(&Centre, Vec3) -> Vec<f64>,
+    tol: f64,
+) -> f64 {
     path.over(
         |k, t| {
             let c = path.at(k, t);
@@ -730,7 +827,14 @@ pub(super) fn round_area_kept(path: &Path, r: f64, keep: &dyn Fn(Vec3) -> bool, 
                 let (s, co) = a.psin_cos();
                 add(c.c, mul(add(mul(c.d1, co), mul(e2, s)), r))
             };
-            let cuts = breaks(&|a: f64| u32::from(keep(at(a))), 0.0, th);
+            let mut cuts = breaks(&|a: f64| u32::from(keep(at(a))), 0.0, th);
+            for e in events(&c, e2) {
+                let e = e.rem_euclid(std::f64::consts::TAU);
+                if e > 0.0 && e < th {
+                    cuts.push(e);
+                }
+            }
+            cuts.sort_by(f64::total_cmp);
             let speed = norm(c.dc);
             // ∫ r(|c′| − r u(a)·c″/|c′|) da, with ∫ u = sin a d1 − cos a e2.
             let prim = |a: f64| {

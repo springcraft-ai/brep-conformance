@@ -16,6 +16,7 @@ mod bodies;
 mod bored;
 mod chains;
 mod conics;
+mod crease_run;
 mod curved;
 mod cuts;
 mod drawing;
@@ -929,6 +930,13 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: posts::hole_rims_past_their_limit,
+    },
+    // A round run down a crease whose ball cannot touch the earlier rounds from inside.
+    Family {
+        name: "fillet-down-the-crease-too-big",
+        version: 1,
+        count: 4,
+        draw: crease_run::down_the_crease_too_big,
     },
 ];
 
@@ -3305,6 +3313,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: bored::rim_across_a_tangent_edge,
+    },
+    Family {
+        name: "fillet-down-the-crease-of-two-earlier-rounds",
+        version: 1,
+        count: 8,
+        draw: crease_run::down_the_crease,
     },
 ];
 
@@ -9384,13 +9398,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c187cb72cf60098b" {
+        if got != "bb6561d398500562" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c187cb72cf60098b");
+        assert_eq!(got, "bb6561d398500562");
     }
 
     #[test]
