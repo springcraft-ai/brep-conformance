@@ -312,7 +312,7 @@ fn box_corner(l1: f64, l2: f64, h: f64, first: (Act, f64), second: Option<(Act, 
             Step::Act(blend(act1, vec![a_pt], s1, vec![])),
             Step::Act(blend(act2, vec![b_pt], s2, vec![])),
         ],
-        limit: act1 == Act::Fillet && act2 == Act::Fillet && s1 == s2,
+        limit: act1 == Act::Fillet && act2 == Act::Fillet && (s1 == s2 || inside_the_band(s1 - s2)),
     }
 }
 
@@ -478,16 +478,27 @@ fn finish(d: Draw, turn: Option<Rigid>, variant: &'static str) -> Drawn {
 /// Two fillets at a sharp corner, in one call and in two in either order (the first round on
 /// either wall), at equal and unequal radii: a box's top corner, a pocket's rim corner and a
 /// boss's foot corner. On the box the second radius is at most the first's: the second ball rolls
-/// round the first round's end, inside it, which it fits up to the first's radius (there at the
-/// limit, its centre standing still); larger, the corner is open within limits and not drawn.
+/// round the first round's end, inside it, which it fits up to the first's radius. At that radius,
+/// or a millionth under it with the first at most 1 so that the gap lies within `10·ε`, it is at
+/// the limit, its centre all but standing still. Past it no ball fits, and
+/// [`second_round_wider_than_the_first`] draws that as a refusal.
 pub(super) fn two_calls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
     let kind = r.next_u64() % 3;
     let one = r.next_u64().is_multiple_of(3);
     let turned = r.next_u64().is_multiple_of(2);
-    let r1 = r.range(1.2, 2.0);
-    let r2 = match r.next_u64() % 3 {
-        0 => r1,
-        _ => r1 * r.range(0.55, 0.9),
+    let (r1, r2) = match r.next_u64() % 4 {
+        0 => {
+            let r1 = r.range(1.2, 2.0);
+            (r1, r1)
+        }
+        1 => {
+            let r1 = r.range(0.8, 1.0);
+            (r1, r1 * (1.0 - 1e-6))
+        }
+        _ => {
+            let r1 = r.range(1.2, 2.0);
+            (r1, r1 * r.range(0.55, 0.9))
+        }
     };
     let second = (!one).then_some((Act::Fillet, r2));
     let variant = "fillets/two-calls-at-a-sharp-corner";
@@ -533,6 +544,51 @@ pub(super) fn fillet_and_chamfer_at_a_sharp_corner(r: &mut Rng) -> Drawn {
             finish(d, turned.then(|| quarter(40.0, 40.0)), variant)
         }
     }
+}
+
+/// A box's two top edges at a corner rounded in two calls, the second wider than the first: by a
+/// millionth (the first over 1, so the gap lies past `10·ε`) or by 5% to 50%. The second edge's
+/// chain runs on over the first round's end, where its ball must touch the first round, of
+/// radius `r1`, from inside, and no ball wider than `r1` can: api.md's refusal "A radius too large
+/// for the faces its ball must fit on", which every fillet must refuse.
+pub(super) fn second_round_wider_than_the_first(r: &mut Rng) -> Drawn {
+    let turned = r.next_u64().is_multiple_of(2);
+    let (l1, l2, h) = (r.range(9.0, 14.0), r.range(9.0, 14.0), r.range(6.0, 9.0));
+    let r1 = r.range(1.2, 2.0);
+    let r2 = if r.next_u64().is_multiple_of(2) {
+        r1 * (1.0 + 1e-6)
+    } else {
+        r1 * r.range(1.05, 1.5)
+    };
+    let base: Shape = axis_box([0.0; 3], [l1, l2, h]).into();
+    let steps = vec![
+        Step::Act(blend(Act::Fillet, vec![[l1 * 0.4, 0.0, h]], r1, vec![])),
+        Step::Act(blend(
+            Act::Fillet,
+            vec![[l1, (r1 + l2) / 2.0, h]],
+            r2,
+            vec![],
+        )),
+    ];
+    let d = Draw {
+        base: base.clone(),
+        want: base,
+        volume: 0.0,
+        area: 0.0,
+        steps,
+        limit: false,
+    };
+    let (base, _, e) = finish(
+        d,
+        turned.then(|| quarter(l1, l2)),
+        "fillets/two-calls-at-a-sharp-corner",
+    );
+    let exact = Exact {
+        chain: e.chain,
+        variant: e.variant,
+        ..Default::default()
+    };
+    (base.clone(), base, exact)
 }
 
 #[cfg(test)]
@@ -801,5 +857,20 @@ mod tests {
             lens.insert(e.chain.unwrap().len());
         }
         assert_eq!(lens.into_iter().collect::<Vec<_>>(), vec![1, 2]);
+    }
+
+    /// Every refusal draw's second radius lies past the first's by more than `10·ε`.
+    #[test]
+    fn the_refusals_lie_past_the_limit() {
+        let mut rng = Rng::new(37);
+        for _ in 0..40 {
+            let (_, _, e) = second_round_wider_than_the_first(&mut rng);
+            let steps = e.chain.unwrap();
+            let size = |k: usize| match &steps[k] {
+                Step::Act(f) => f.size,
+                _ => unreachable!(),
+            };
+            assert!(size(1) - size(0) > 10.0 * crate::run::TOLERANCE);
+        }
     }
 }
