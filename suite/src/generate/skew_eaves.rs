@@ -648,7 +648,9 @@ impl Eaves {
         let rim = self.rim;
         let spandrel = rim * rim * (1.0 - std::f64::consts::FRAC_PI_4);
         let section = 2.0 * HALF * (TOP - UNDER) - 2.0 * spandrel;
-        let perimeter = 2.0 * (2.0 * HALF - 2.0 * rim)
+        // The section's outline: the underside's flat, the two sides above the rims, the top and
+        // the two rims' quarter arcs.
+        let perimeter = (2.0 * HALF - 2.0 * rim)
             + 2.0 * (TOP - UNDER - rim)
             + 2.0 * HALF
             + std::f64::consts::PI * rim;
@@ -801,10 +803,10 @@ impl Eaves {
 /// the divergence theorem, the rate the fill grows, a second parameter for the strips and the
 /// round's own tangents.
 const EAVE_FIGURES: [[f64; 2]; 4] = [
-    [683.9985425932198, 791.4897700896294],
-    [682.7891619697821, 791.5472499146073],
-    [685.4047689810909, 791.9446478465102],
-    [680.8569011607412, 789.7066795094071],
+    [683.9985425932198, 615.4897700896294],
+    [682.7891619697821, 615.5472499146073],
+    [685.4047689810909, 615.9446478465101],
+    [680.8569011607412, 613.7066795094071],
 ];
 
 /// The houses drawn: corners at z = 3 (clockwise from above), the eaves' and rim's radii, the
@@ -1090,6 +1092,7 @@ pub(super) fn eave_askew_chamfered(r: &mut Rng) -> Drawn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
     /// Where the arc of the ball between its contacts is cut, the end planes' crossings among
     /// them.
@@ -1487,6 +1490,159 @@ mod tests {
             assert!((v - fv).abs() < 1e-9 * v, "{k}: {v} against {fv}");
             assert!((a - fa).abs() < 1e-9 * a, "{k}: {a} against {fa}");
         }
+    }
+
+    /// The area of the result's face in the plane window `o + u·e1 + v·e2`, u in [0, w], v in
+    /// [0, h], whose outward normal is `n`: where the suite's membership holds a hair inside and
+    /// not a hair outside, by rows, each sampled and bisected where that changes.
+    fn face_window(
+        t: &crate::swept::Truth,
+        o: Vec3,
+        e1: Vec3,
+        e2: Vec3,
+        [w, h]: [f64; 2],
+        n: Vec3,
+    ) -> f64 {
+        let (rows, cols) = (400, 400);
+        let on = |u: f64, v: f64| {
+            let p = add(add(o, mul(e1, u)), mul(e2, v));
+            t.contains(sub(p, mul(n, 1e-9))) && !t.contains(add(p, mul(n, 1e-9)))
+        };
+        let mut area = 0.0;
+        for j in 0..rows {
+            let v = (j as f64 + 0.5) / rows as f64 * h;
+            let mut last = on(0.0, v);
+            let mut from = if last { Some(0.0) } else { None };
+            for i in 1..=cols {
+                let (mut lo, mut hi) =
+                    ((i - 1) as f64 / cols as f64 * w, i as f64 / cols as f64 * w);
+                let now = on(hi, v);
+                if now != last {
+                    for _ in 0..50 {
+                        let mid = 0.5 * (lo + hi);
+                        if on(mid, v) == last {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    let cut = 0.5 * (lo + hi);
+                    if now {
+                        from = Some(cut);
+                    } else if let Some(f) = from.take() {
+                        area += (cut - f) * h / rows as f64;
+                    }
+                    last = now;
+                }
+            }
+            if let Some(f) = from {
+                area += (w - f) * h / rows as f64;
+            }
+        }
+        area
+    }
+
+    /// The flat faces of the parallel house measured one by one on the suite's own membership,
+    /// against their closed forms, and the result's area put together from them and the curved
+    /// faces in closed form: the far rim whole, the near rim less the arc 0.5·φ the fill covers,
+    /// and the round's arc 0.8·θ, each 6 long.
+    #[test]
+    fn the_parallel_area_is_the_sum_of_its_faces_measured_one_by_one() {
+        let h = &houses()[1];
+        let path = h.path();
+        let t = h.truth(&path);
+        let [ax, ay, az] = h.axes();
+        let neg = |v: Vec3| mul(v, -1.0);
+        let k: [f64; 2] = [-5.5 - 0.5 * 0.5 / 1.3, 3.5 - 0.5 * 1.2 / 1.3];
+        let phi = (0.5f64 / 1.3).asin();
+        let th = (k[1] - 2.3).atan2(k[0] + 6.0);
+        let section = h.filled(&path) / 6.0;
+        let rim_section = 2.0 * HALF * (TOP - UNDER) - 2.0 * 0.25 * (1.0 - FRAC_PI_4);
+        let mut faces: Vec<(Vec3, Vec3, Vec3, [f64; 2], Vec3, f64)> = vec![
+            // The floor, 6 by 6.
+            (
+                [-9.0, -8.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [14.0, 16.0],
+                [0.0, 0.0, -1.0],
+                36.0,
+            ),
+            // The underside's flat, 11 by 16, less the ceiling and the 0.3 by 6 the fill covers.
+            (
+                h.world([-HALF, -LONG, UNDER]),
+                ax,
+                ay,
+                [12.0, 16.0],
+                neg(az),
+                176.0 - 36.0 - 1.8,
+            ),
+            (
+                h.world([-HALF, -LONG, TOP]),
+                ax,
+                ay,
+                [12.0, 16.0],
+                az,
+                192.0,
+            ),
+            // The sides above the rims, 2.5 by 16.
+            (
+                h.world([-HALF, -LONG, UNDER]),
+                ay,
+                az,
+                [16.0, 3.0],
+                neg(ax),
+                40.0,
+            ),
+            (h.world([HALF, -LONG, UNDER]), ay, az, [16.0, 3.0], ax, 40.0),
+            (
+                h.world([-HALF, -LONG, UNDER]),
+                ax,
+                az,
+                [12.0, 3.0],
+                neg(ay),
+                rim_section,
+            ),
+            (
+                h.world([-HALF, LONG, UNDER]),
+                ax,
+                az,
+                [12.0, 3.0],
+                ay,
+                rim_section,
+            ),
+        ];
+        // The walls, 6 by 3 up to the underside: the near one less its 0.7 by 6 strip, the two
+        // beside it with the fill's ends.
+        for (i, want) in [18.0 - 4.2, 18.0 + section, 18.0, 18.0 + section]
+            .into_iter()
+            .enumerate()
+        {
+            let (o, n) = h.wall(i);
+            let e1 = unit(cross(n, [0.0, 0.0, 1.0]));
+            let e2 = [0.0, 0.0, 1.0];
+            faces.push((
+                sub(sub(o, mul(e1, 9.0)), mul(e2, 3.6)),
+                e1,
+                e2,
+                [18.0, 5.0],
+                n,
+                want,
+            ));
+        }
+        let mut flat = 0.0;
+        for (o, e1, e2, size, n, want) in faces {
+            let got = face_window(&t, o, e1, e2, size, n);
+            assert!(
+                (got - want).abs() < 0.05,
+                "{o:?} {e1:?} {e2:?}: {got} against {want}"
+            );
+            flat += want;
+        }
+        let rims = 2.0 * FRAC_PI_2 * 0.5 * 16.0 - 0.5 * phi * 6.0;
+        let want = flat + rims + 0.8 * th * 6.0;
+        let (_, a) = h.measures();
+        assert!((a - want).abs() < 1e-10, "{a} against {want}");
     }
 
     #[test]
