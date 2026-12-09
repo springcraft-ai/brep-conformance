@@ -3,27 +3,99 @@
 Every release of the suite, newest first. [doc/versioning.md](doc/versioning.md) says what each
 number promises and what an entry records.
 
-## 2.0.2 (unreleased)
+## 3.0.0 (2026-12-09)
 
-Verdicts and scores on 2.0.1 stand, except on the three tests below, where a case can only move from
-failed to passed. Case times do not compare with 2.0.1's.
+Results on 2.0.1 do not compare with results on 3.0.0: the scoring changes, 121 tests are added, and
+a kernel's time is a different statistic. Every case that 2.0.1 ran keeps its id.
+
+### Scoring
+
+- Contract 3.0.0. [api.md](doc/api.md) settles what several functions must give where it was open or
+  loose, and the tests judge those results:
+  - `fillet`'s corners are a rule: a round ending at one named edge runs on and is cut by the face
+    at its end; rounds of one convexity roll round a sharp edge of the other and are trimmed against
+    one of the same convexity.
+  - The ball rides the edge where a face it touches ends, where it can reach that edge from its own
+    side; otherwise the round runs straight on and is cut. The fit rule allows this, and says when a
+    ball does not fit beside a narrow face.
+  - A blend's chain runs on through a vertex where the next edge leaves within `chain_angle` (5°) of
+    the direction the last edge arrived, with the same convexity.
+  - `fillet_g2` off planes, chamfers off planes and turned circles, `loft_through` with holes,
+    `thicken`, `shell`, `offset_faces`, `section`, `normal`, `raycast`, `transform` and solids that
+    touch themselves are stated where they were open.
+  - Each convention on which kernels differ is named as a setting where its default is stated. Every
+    kernel is scored at the defaults.
+- A refusal is required only where a function's construction breaks. A limit is a band: an input
+  within `10·ε` of it may be built or refused, and a build there is judged against the shape as sent
+  or at the limit, whichever it meets at the tighter tier.
+- New clauses B43 (a round base gives the same result wherever its seam lies), B44 (the same act on
+  a solid made afresh gives the same result, to the bit) and B45 (edges apart, blended one at a time
+  or in another order, give the one call's solid).
+- Normals (B30, B31, Q6) and principal curvatures (B37) are judged at every tier, at 10 rad, and 10
+  relative, per mm of the tolerance. At 1e-7 mm the bounds are as before; a value a little off now
+  counts at a looser tier instead of failing.
+- A point of the exact boundary (B41) holds at a tier when the kernel calls it on, or calls the
+  points that far to either side in and out. Feature results ask B41 at up to 64 points of their
+  exact boundary.
+- A sample point within `10·ε` of the exact boundary is excused in B9, B15, B22, B25, B32, B34 and
+  B36, since `classify` may call it on.
+- B15 also asks at 4096 points about a blend, where a uniform sample rarely falls.
+- Ten blend tests that checked only volume now check an exact area too.
+
+### Tests added
+
+121 tests and 1557 cases, 5104 cases in all:
+
+| Directory        | Tests | Cases |
+| ---------------- | ----: | ----: |
+| `fillets/`       |    56 |   865 |
+| `booleans/`      |    18 |   215 |
+| `modify/`        |    13 |   212 |
+| `constructions/` |    12 |   141 |
+| `chamfers/`      |     8 |    69 |
+| `queries/`       |     5 |    39 |
+| `step/`          |     9 |    16 |
+
+The blend tests take a ball onto, across and down earlier rounds, ride rims over curved and bowed
+faces, end rounds where their faces touch, cut across a spline's repeated knot, run rounds and
+chamfers on past slight kinks and stop them at real corners, and require a second round wider than
+the one it runs across to be refused.
+
+Six refusal tests are replaced so that every input the suite must see refused lies `100·ε` or more
+past its limit: `chamfers/rejects-distance-of-zero-or-less`,
+`chamfers/rejects-distance-too-big-for-its-faces`,
+`chamfers/rejects-one-of-several-distances-too-big`,
+`chamfers/rejects-two-distance-cut-deeper-than-a-face`, `fillets/rejects-radius-of-zero-or-less` and
+`modify/rejects-shell-as-thick-as-the-part`.
 
 ### Tests fixed
 
 - `queries/hidden-lines-of-a-cylinder`, `queries/hidden-lines-of-a-drilled-box` and
   `queries/hidden-lines-of-a-sphere`: B38 could measure a drawing's vertex just short of a whole
-  circle's seam by its distance round the circle to the seam, about `r·2π·(1 − t)`, instead of 0.
-  An exact drawing with a vertex there failed. The search for the nearest point now runs across the
+  circle's seam by its distance round the circle to the seam, about `r·2π·(1 − t)`, instead of 0. An
+  exact drawing with a vertex there failed. The search for the nearest point now runs across the
   seam. Results move from failed to passed only.
 
 ### Timing
 
-- The runner sends each request to the adapter in one write. It wrote the request into the
-  adapter's unbuffered input pipe as it formatted it, a system call for each number, comma and
-  bracket, inside the call's timed span. A call carrying thousands of points spent most of its
-  time there: B9's classification of 4096 points took about 50 ms where the kernel's answer took
-  under 1 ms. Every case is timed lower, most of all those that send many points, so case times do
-  not compare with 2.0.1's. No verdict changes.
+- A kernel's time is the geometric mean of the times of its cases that pass at 1e-7, each counted as
+  at least 1 µs, in place of their median: a few slow cases no longer hide the rest, and every case
+  weighs the same. The flat report's summary gives it as `time_geomean_ms`, beside `time_median_ms`.
+  A test's time stays the median of its cases. The site shows reports from earlier versions with
+  their median.
+- The runner sends each request to the adapter in one write. It wrote the request into the adapter's
+  unbuffered input pipe as it formatted it, a system call for each number, comma and bracket, inside
+  the call's timed span. A call carrying thousands of points spent most of its time there: B9's
+  classification of 4096 points took about 50 ms where the kernel's answer took under 1 ms. Every
+  case is timed lower, most of all those that send many points.
+
+### Reporting
+
+- A crash is drawn apart from a failure, on the site and on the report page: its own mark, its own
+  band and key, and its own list of cases.
+- The report page ranks kernels by pass rate at 1e-7, then by time, then by name, as the site does,
+  and gives each kernel's time on its card. A case's time there leaves out the STEP round trip, as
+  the contract says.
 
 ## 2.0.1 (2026-11-22)
 
