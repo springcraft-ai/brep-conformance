@@ -493,8 +493,8 @@ Carries a profile along a smooth space curve, like a bent pipe or a twisted rib.
 points. The path starts at the origin heading along z, with the profile in the xy plane square to
 it. `twist` may be any angle, either way round. The profile's plane stays square to the path. The
 profile's axes follow the path's rotation-minimizing frame, which never turns about the tangent
-(`frame`, default `minimal`). The axes also turn by `twist` more by the end of the path, evenly in
-arc length. Every profile point must be closer to the path than the path's least radius of
+(`path_frame`, default `minimal`). The axes also turn by `twist` more by the end of the path, evenly
+in arc length. Every profile point must be closer to the path than the path's least radius of
 curvature, and the sweep must never meet itself.
 
 Let `T` be the tangent, and let `K₁`, `K₂` be the curvature along the profile's turned axes. A
@@ -655,8 +655,8 @@ function, and so of the kernel. An adapter passes on the edge the point names an
 
 Some functions have **settings**: conventions on which kernels differ, each named in code where this
 text states its default, as `chain_angle` is above. Besides the blends' settings, `shell` and
-`thicken` have `join` and `sweep_path` has `frame`. A kernel is scored at the defaults. The protocol
-does not yet carry the settings; the other values each one takes are listed in issue
+`thicken` have `join` and `sweep_path` has `path_frame`. A kernel is scored at the defaults. The
+protocol does not yet carry the settings; the other values each one takes are listed in issue
 [#169](https://github.com/springcraft-ai/brep-conformance/issues/169).
 
 | Function                                  | Fields                                | Returns |
@@ -697,27 +697,29 @@ result.
 when its contact with each face stays on that face, except where the fillet runs on past a smooth
 edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
 described below. Those exceptions hold where a face ends partway along the run, as at a hole's rim.
-Where a contact lies off its face all along the named edge, as on a box's edge filleted wider than
-one of its faces, the ball does not fit. Where the edge curves so tightly that a contact would lie
-farther from the edge, toward the edge's centre of curvature, than the edge's radius of curvature,
-the ball still fits: the fillet would cross itself there, and is as described below for a chain that
-turns more tightly than the ball can follow. At a convex edge, the result is `s` less the material
-between the ball's sweep and the edge. At a concave edge, the result is `s` with the space between
-the ball's sweep and the edge filled. Where the two faces are planes, or surfaces of revolution
-meeting round a circle, the section across the edge is the circle of `radius` tangent to both faces'
-traces. `s` is left as it was.
+Where a contact lies off its face all along the named edge, and the ball cannot ride the edge where
+that face ends, as on a box's edge filleted wider than one of its faces, the ball does not fit.
+Where the edge curves so tightly that a contact would lie farther from the edge, toward the edge's
+centre of curvature, than the edge's radius of curvature, the ball still fits: the fillet would
+cross itself there, and is as described below for a chain that turns more tightly than the ball can
+follow. At a convex edge, the result is `s` less the material between the ball's sweep and the edge.
+At a concave edge, the result is `s` with the space between the ball's sweep and the edge filled.
+Where the two faces are planes, or surfaces of revolution meeting round a circle, the section across
+the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it was.
 
 A fillet swallows a face too narrow for its ball. Take a narrow face `N` between two faces `A` and
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
 A small enough ball rolls along each edge in turn, touching `A` and `N` along the first edge and `N`
-and `B` along the second, and leaves a strip of `N` between two fillets. A ball too big for that
-cannot touch `N` at all. Resting against `A` and `B` at once, the ball bridges over `N`. The ball
-then rolls touching `A` and `B` alone, and makes one fillet from `A` to `B`. For this, `A` and `B`
-are each continued past the edge shared with `N`, as if `N` were not there. `N` lies wholly in the
-material the ball's sweep removes, so none of `N` is left. The result is the same as the result of
-`fillet` on the solid in which `A` and `B` run on to meet in a single edge, with that edge named.
-For example, a corner chamfered by a hair, with both edges of the chamfer filleted, gives the same
-result as the sharp corner filleted.
+and `B` along the second, and leaves a strip of `N` between two fillets. Where the two contacts on
+`N` would cross, no strip is left. If a ball on the fillet's side can rest against `A` and `B` at
+once, it bridges over `N`, as follows; if none can, as where `A` and `B` are parallel and closer
+than twice `radius`, the ball does not fit. Resting against `A` and `B` at once, the ball bridges
+over `N`. The ball then rolls touching `A` and `B` alone, and makes one fillet from `A` to `B`. For
+this, `A` and `B` are each continued past the edge shared with `N`, as if `N` were not there. `N`
+lies wholly in the material the ball's sweep removes, so none of `N` is left. The result is the same
+as the result of `fillet` on the solid in which `A` and `B` run on to meet in a single edge, with
+that edge named. For example, a corner chamfered by a hair, with both edges of the chamfer filleted,
+gives the same result as the sharp corner filleted.
 
 Where a fillet reaches a vertex, the edges that meet there set the corner:
 
@@ -986,9 +988,9 @@ curvature. Where a contact lies at exactly that distance, the cut's lines meet t
 of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full radius.
 Where three or more chamfers meet at a corner in one call, their planes run on to the point where
 they meet or are cut flat across the corner short of it; either is a result (`corner`, default
-`either`). Where three meet, the flat is the plane through the three points where the chamfers'
-contact lines cross, one on each of the corner's three faces. Chamfered one call after another, they
-run to the point. `s` is left as it was.
+`either`). Where three meet, all convex or all concave, the flat is the plane through the three
+points where the chamfers' contact lines cross, one on each of the corner's three faces. Chamfered
+one call after another, they run to the point. `s` is left as it was.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1004,10 +1006,10 @@ run to the point. `s` is left as it was.
 Bevels one edge unevenly. The cut runs through two lines: the line `d1` back from the edge along the
 face that `face` names, and the line `d2` back from the edge along the other face that meets there.
 Each distance is the straight distance from the edge, as for `chamfer`. Between planes, the section
-the cut takes off is the triangle on those two lines. The cut is ruled and ends as `chamfer`'s does,
-and each of its two contacts is held to `chamfer`'s limit at the edge's centre of curvature. A
-chamfer given by a distance and an angle from the named face is a `chamfer_two` with
-`d2 = d1·tan(angle)`.
+the cut takes off is the triangle on those two lines. Along a chain, `d1` stays on the side of the
+face that `face` names, across each kink. The cut is ruled and ends as `chamfer`'s does, and each of
+its two contacts is held to `chamfer`'s limit at the edge's centre of curvature. A chamfer given by
+a distance and an angle from the named face is a `chamfer_two` with `d2 = d1·tan(angle)`.
 
 Both distances must be positive, each cut should be on its face (a cut that runs off it may be
 refused, or cut as if the face ran on), and `face` must name one of the two faces that meet at the
@@ -1173,8 +1175,8 @@ the surface of the open face, and the cavity has a sharp corner inside each conc
 Where a wall reaches the opening only through a convex round, the moved wall runs straight on to the
 surface of the open face, past the round's moved face, and the cavity ends where it passes outside
 `s`, so the opening widens there. With no faces named, the walls close round a void. `thickness`
-must be positive, and the walls must not cross: a shell thicker than half the part's narrowest
-width, or than its floor where the open face is its top, is refused.
+must be positive, and the walls must not cross: a shell so thick that its cavity would have no
+interior is refused.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1290,7 +1292,7 @@ The inputs every kernel must refuse:
 | A radius too large for the faces its ball must fit on                 | Every fillet                                  | Yes    |
 | A chamfer contact lying past its curved edge's centre of curvature    | `chamfer`, `chamfer_two`, `chamfer_distances` | No     |
 | One radius of several, or a variable fillet's ball, that is too large | `fillet_radii`, `fillet_variable`             | Yes    |
-| A shell thicker than half the part's narrowest width                  | `shell`                                       | Yes    |
+| A shell so thick that its cavity has no interior                      | `shell`                                       | Yes    |
 | A face pushed through the part, or past the face it meets             | `offset_faces`                                | Yes    |
 | A side, radius or height of zero, or a side or radius below it        | `box`, `cylinder`, `sphere`, `extrude`        | Yes    |
 | A radius or distance below zero                                       | `fillet`, `chamfer`                           | Yes    |

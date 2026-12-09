@@ -473,7 +473,8 @@ In a kernel's `hello`, `configuration` states every setting the adapter gives th
 the kernel's default, such as a tolerance, a mode of integration or a mesh's angular deflection. An
 adapter that sets nothing states nothing. These are the kernel's own settings. The settings api.md
 names, such as `chain_angle`, are part of the functions' definitions: every case is scored at the
-defaults api.md gives them.
+defaults api.md gives them, until the protocol carries the settings
+([#169](https://github.com/springcraft-ai/brep-conformance/issues/169)).
 
 A kernel's `hello` leaves out the functions the kernel does not offer, and the suite does not ask
 for them. A case that needs such a function is `unsupported`. In the other cases, the checks that
