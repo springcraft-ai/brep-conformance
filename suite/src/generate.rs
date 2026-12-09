@@ -18,6 +18,7 @@ mod chains;
 mod conics;
 mod crease_lean;
 mod crease_run;
+mod crowned_bar;
 mod curved;
 mod cuts;
 mod drawing;
@@ -940,6 +941,13 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: crease_run::down_the_crease_too_big,
+    },
+    // The crowned bar's side rounds past the end's round they must run on across.
+    Family {
+        name: "fillet-crowned-bar-side-rounds-too-big",
+        version: 1,
+        count: 4,
+        draw: crowned_bar::crowned_bar_too_big,
     },
 ];
 
@@ -3340,6 +3348,18 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: crease_lean::down_the_crease_leaning,
+    },
+    Family {
+        name: "fillet-crowned-bar-on-a-hub-in-one-call",
+        version: 1,
+        count: 4,
+        draw: crowned_bar::crowned_bar_one_call,
+    },
+    Family {
+        name: "fillet-crowned-bar-on-a-hub-in-two-calls",
+        version: 1,
+        count: 8,
+        draw: crowned_bar::crowned_bar_two_calls,
     },
 ];
 
@@ -9419,13 +9439,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "5057c7fde1312c12" {
+        if got != "00ca3f6badb76d44" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "5057c7fde1312c12");
+        assert_eq!(got, "00ca3f6badb76d44");
     }
 
     #[test]
