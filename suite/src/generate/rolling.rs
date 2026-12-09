@@ -12,7 +12,7 @@ fn turned(p: [f64; 2], phi: f64) -> Vec3 {
     [p[0] * phi.pcos(), p[0] * phi.psin(), p[1]]
 }
 
-fn one_loop(lp: Vec<Seg>) -> Profile {
+pub(super) fn one_loop(lp: Vec<Seg>) -> Profile {
     Profile { loops: vec![lp] }
 }
 
@@ -24,7 +24,7 @@ fn revolved(lp: Vec<Seg>) -> Primitive {
     }
 }
 
-fn extruded(lp: Vec<Seg>, h: f64) -> Primitive {
+pub(super) fn extruded(lp: Vec<Seg>, h: f64) -> Primitive {
     Primitive::Extrude {
         frame: Frame::at([0.0; 3]),
         profile: one_loop(lp),
@@ -1290,7 +1290,7 @@ pub(super) fn rides_a_rim_inside_turned(r: &mut Rng) -> FeatureDraw {
 /// The balls of radius `r` about a disc of radius `eps` square to z at `centre`: turned, the
 /// meridian's rectangle `eps` wide and `2r` high and the half disc beside it. With `eps` under
 /// `r` this is a spindle torus's outer part, which no torus primitive is; at zero, a ball.
-fn balls_about_a_disc(centre: Vec3, eps: f64, r: f64) -> Primitive {
+pub(super) fn balls_about_a_disc(centre: Vec3, eps: f64, r: f64) -> Primitive {
     if eps == 0.0 {
         return sphere(centre, r);
     }
@@ -1534,15 +1534,15 @@ pub(super) fn chamfered_top_loop(r: &mut Rng) -> FeatureDraw {
     )
 }
 
-fn dot3(a: Vec3, b: Vec3) -> f64 {
+pub(super) fn dot3(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn sub3(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn sub3(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn unit_3(v: Vec3) -> Vec3 {
+pub(super) fn unit_3(v: Vec3) -> Vec3 {
     let l = dot3(v, v).sqrt();
     [v[0] / l, v[1] / l, v[2] / l]
 }
@@ -1550,13 +1550,13 @@ fn unit_3(v: Vec3) -> Vec3 {
 /// A convex polyhedron as the half-spaces `n·x ≤ c`, `n` unit: its corners, and each face's
 /// corners in order counter-clockwise seen from outside, with the face's plane; a face that has
 /// shrunk to an edge or a point is left out.
-struct Polytope {
-    corners: Vec<Vec3>,
-    faces: Vec<(usize, Vec<usize>)>,
+pub(super) struct Polytope {
+    pub(super) corners: Vec<Vec3>,
+    pub(super) faces: Vec<(usize, Vec<usize>)>,
 }
 
 impl Polytope {
-    fn of(planes: &[(Vec3, f64)]) -> Polytope {
+    pub(super) fn of(planes: &[(Vec3, f64)]) -> Polytope {
         let size = planes.iter().map(|p| p.1.abs()).fold(1.0, f64::max);
         let tol = 1e-9 * size;
         let mut corners: Vec<Vec3> = Vec::new();
@@ -1612,7 +1612,7 @@ impl Polytope {
     }
 
     /// Each edge once: its two corners and the planes of the two faces that meet there.
-    fn edges(&self) -> Vec<(usize, usize, usize, usize)> {
+    pub(super) fn edges(&self) -> Vec<(usize, usize, usize, usize)> {
         let mut out = Vec::new();
         for (fi, (pa, ring)) in self.faces.iter().enumerate() {
             for k in 0..ring.len() {
@@ -1629,7 +1629,7 @@ impl Polytope {
     }
 
     /// Volume and area, by the divergence theorem over the faces.
-    fn measure(&self, planes: &[(Vec3, f64)]) -> (f64, f64) {
+    pub(super) fn measure(&self, planes: &[(Vec3, f64)]) -> (f64, f64) {
         let (mut v, mut s) = (0.0, 0.0);
         for (f, ring) in &self.faces {
             let p0 = self.corners[ring[0]];

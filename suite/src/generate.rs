@@ -40,6 +40,7 @@ mod splines;
 mod tight;
 mod vane;
 // Blends made in several calls at sharp and limiting corners, valley rounds run into walls.
+mod pivot;
 mod two_calls;
 
 pub use paths::{DIRS, test_path};
@@ -3311,6 +3312,24 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: two_calls::fillet_and_chamfer_at_a_sharp_corner,
+    },
+    Family {
+        name: "fillet-corners-rounded-by-a-call-then-the-top-loop",
+        version: 1,
+        count: 6,
+        draw: pivot::corners_rounded_by_a_call_then_the_top_loop,
+    },
+    Family {
+        name: "fillet-drafted-box-rims-at-the-corner-radius",
+        version: 1,
+        count: 6,
+        draw: pivot::drafted_box_rims_at_the_corner_radius,
+    },
+    Family {
+        name: "fillet-tilted-floor-rim-at-the-corner-radius",
+        version: 1,
+        count: 4,
+        draw: pivot::tilted_floor_rim_at_the_corner_radius,
     },
 ];
 
@@ -9390,13 +9409,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "80ac445e5bbd5420" {
+        if got != "b1912009edc90ec0" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "80ac445e5bbd5420");
+        assert_eq!(got, "b1912009edc90ec0");
     }
 
     #[test]

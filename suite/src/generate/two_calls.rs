@@ -150,7 +150,11 @@ fn chamfer_run(corner: Vec3, along: Vec3, u1: Vec3, u2: Vec3, len: f64, d: f64) 
 /// The quarter turn about the upright through the middle of a plan `w × d` from the origin: the
 /// same corner drawn facing another way.
 fn quarter(w: f64, d: f64) -> Rigid {
-    Rigid::about([w / 2.0, d / 2.0, 0.0], [0.0, 0.0, 1.0], FRAC_PI_2)
+    // Exact, so that the case's numbers are the same on every platform.
+    Rigid {
+        r: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        t: [(w + d) / 2.0, (d - w) / 2.0, 0.0],
+    }
 }
 
 /// What one draw at a box's corner gives: the base, the result, its volume and area, the steps.
