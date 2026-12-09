@@ -39,7 +39,8 @@ mod slant;
 mod splines;
 mod tight;
 mod vane;
-// Blends made in several calls at sharp and limiting corners, valley rounds run into walls.
+// Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
+mod drafted_l;
 mod pivot;
 mod two_calls;
 mod valley_walls;
@@ -3301,7 +3302,7 @@ pub const FAMILIES: &[Family] = &[
         count: 4,
         draw: tight::pocket_floor_loop_tight,
     },
-    // Blends made in several calls at sharp and limiting corners, valley rounds run into walls.
+    // Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
     Family {
         name: "fillet-two-calls-at-a-sharp-corner",
         version: 1,
@@ -3337,6 +3338,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: valley_walls::foot_into_end_walls,
+    },
+    Family {
+        name: "fillet-drafted-l-rounded-all-over",
+        version: 1,
+        count: 6,
+        draw: drafted_l::drafted_l_rounded_all_over,
     },
 ];
 
@@ -9416,13 +9423,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "c761139b68c4ceef" {
+        if got != "f74f50b39017deef" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "c761139b68c4ceef");
+        assert_eq!(got, "f74f50b39017deef");
     }
 
     #[test]
