@@ -80,10 +80,10 @@ impl Crossed {
     }
 
     /// The strips the round takes from `w` and from `t`, from π to `hi`: on `w` at angle θ the
-    /// contact stands at `z = −ρ sin θ` and the edge at `−A sin θ`, so `A·r·∫(−sin θ) dθ`, and `t`
-    /// mirrors it.
+    /// contact stands at `z = −ρ sin θ` and the edge at `−A sin θ`, `−r sin θ` apart (sin θ is
+    /// negative past π), so `A·r·∫(−sin θ) dθ = A·r(cos hi + 1)`, and `t` mirrors it.
     pub(super) fn strips(&self, hi: f64) -> f64 {
-        2.0 * A * self.r * (-hi.pcos() - 1.0)
+        2.0 * A * self.r * (hi.pcos() + 1.0)
     }
 
     /// The ball's sweep from `lo` to `hi`, taking or filling.
@@ -532,6 +532,29 @@ mod tests {
             4.102_241_919,
             1e-9,
         );
+    }
+
+    /// The strips the round takes from the cylinders, by quadrature over the unrolled face `w`:
+    /// at each angle about `w`'s axis, the ruling from the edge to the contact, which is the foot
+    /// on `w` of the ball's centre (its angle about the axis and its own z). Both strips are
+    /// positive and grow with the edge's length.
+    #[test]
+    fn the_strips_are_the_rulings_between_edge_and_contact() {
+        for r in [1.0, 2.0, 2.5] {
+            let c = Crossed { r };
+            for hi in [1.5 * PI, TAU] {
+                let ruling = |psi: f64| {
+                    let (p, ..) = c.spine(psi);
+                    let th = p[1].patan2(p[0] - A);
+                    let edge = -A * th.psin();
+                    (p[2] - edge).abs()
+                };
+                // The centre's angle about the axis is its own parameter, so dθ = dψ.
+                let quad = A * swept::integrate(ruling, PI, hi);
+                near("strip", c.strips(hi), 2.0 * quad, 1e-12);
+                assert!(c.strips(hi) > 0.0);
+            }
+        }
     }
 
     /// The bases in closed form, and the convex and concave solids filling the block between
