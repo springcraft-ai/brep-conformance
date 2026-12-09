@@ -286,14 +286,19 @@ impl Crease {
         (v, a)
     }
 
-    /// The result's volume and area, box or room.
+    /// The result's volume and area, box or room. Where a round ends on a flat face, the face
+    /// loses the round's spandrel in the box and gains it in the room: the first call's two
+    /// rounds at the far faces x = 20 and y = 20, and the second's at the bottom of the box, or
+    /// at the room's top, which `second` counts as lost.
     pub(super) fn measures(&self, concave: bool) -> (f64, f64) {
         let (v1, a1) = Self::first();
         let (v2, a2) = self.second();
+        let spandrel = |r: f64| r * r * (1.0 - FRAC_PI_4);
         if concave {
-            (4064.0 + v1 + v2, 2496.0 + a1 + a2)
+            let ends = 2.0 * spandrel(R) + 2.0 * spandrel(self.rr);
+            (4064.0 + v1 + v2, 2496.0 + a1 + a2 + ends)
         } else {
-            (4000.0 - v1 - v2, 1600.0 + a1 + a2)
+            (4000.0 - v1 - v2, 1600.0 + a1 + a2 - 2.0 * spandrel(R))
         }
     }
 }
@@ -387,14 +392,14 @@ pub(super) fn down_the_crease_too_big(r: &mut Rng) -> Drawn {
 /// `Crease::measures`; the tests compute them again and check them by a second method.
 const FIGURES: [[(f64, f64); 3]; 2] = [
     [
-        (3964.435582487386, 1560.749493051202),
-        (3958.418883049244, 1555.654865654788),
-        (3958.418866962737, 1555.65485471872),
+        (3964.435582487386, 1559.032678358382),
+        (3958.41888304924, 1553.938050961976),
+        (3958.418866962737, 1553.9380400259),
     ],
     [
-        (4099.564417512614, 2456.749493051202),
-        (4105.581116950757, 2451.654865654788),
-        (4105.581133037263, 2451.65485471872),
+        (4099.564417512614, 2458.895511417228),
+        (4105.58111695076, 2455.08849160681),
+        (4105.581133037263, 2455.088484104361),
     ],
 ];
 
@@ -471,6 +476,186 @@ mod tests {
             (round - meshed).abs() < 1e-8 * round,
             "{round} against {meshed}"
         );
+    }
+
+    /// The area of the plane window `o + u·e1 + v·e2`, u in [0, w], v in [0, h], that the
+    /// result's material lies against on the side `n`: by rows, each found by sampling the
+    /// suite's membership a hair off the plane and bisecting where it changes.
+    fn window(
+        t: &crate::swept::Truth,
+        off: f64,
+        o: Vec3,
+        e1: Vec3,
+        e2: Vec3,
+        [w, h]: [f64; 2],
+        n: Vec3,
+    ) -> f64 {
+        let (rows, cols) = (400, 200);
+        let at = |u: f64, v: f64| add(add(add(o, mul(e1, u)), mul(e2, v)), mul(n, off));
+        let mut area = 0.0;
+        for j in 0..rows {
+            let v = (j as f64 + 0.5) / rows as f64 * h;
+            let inside = |u: f64| t.contains(at(u, v));
+            let mut cuts = Vec::new();
+            let mut last = inside(0.0);
+            let start = last;
+            for i in 1..=cols {
+                let (mut lo, mut hi) =
+                    ((i - 1) as f64 / cols as f64 * w, i as f64 / cols as f64 * w);
+                let now = inside(hi);
+                if now != last {
+                    for _ in 0..50 {
+                        let mid = 0.5 * (lo + hi);
+                        if inside(mid) == last {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    cuts.push(0.5 * (lo + hi));
+                    last = now;
+                }
+            }
+            let mut edges = vec![0.0];
+            edges.extend(cuts);
+            edges.push(w);
+            let length: f64 = edges
+                .windows(2)
+                .enumerate()
+                .filter(|(k, _)| (k % 2 == 0) == start)
+                .map(|(_, e)| e[1] - e[0])
+                .sum();
+            area += length * h / rows as f64;
+        }
+        area
+    }
+
+    /// The flat faces measured one by one on the suite's own membership, against their closed
+    /// forms, and the result's area put together again from them: the planes' strips, the far
+    /// faces' spandrels and the end of the second round, then the curved faces.
+    #[test]
+    fn the_area_is_the_sum_of_its_faces_measured_one_by_one() {
+        let sp = |r: f64| r * r * (1.0 - FRAC_PI_4);
+        for concave in [false, true] {
+            for rr in [RADII[0], R] {
+                let c = Crease { rr };
+                let t = c.truth(concave);
+                let into = if concave { -1.0 } else { 1.0 };
+                let (bottom, top) = if concave { (TALL, 0.0) } else { (0.0, TALL) };
+                // The windows, their closed forms and what the base had there.
+                let ex = [1.0, 0.0, 0.0];
+                let ey = [0.0, 1.0, 0.0];
+                let ez = [0.0, 0.0, 1.0];
+                let wall = SIDE * TALL - SIDE * R - rr * C;
+                let faces = [
+                    (
+                        [0.0, 0.0, top],
+                        ex,
+                        ey,
+                        [SIDE, SIDE],
+                        [0.0, 0.0, -into],
+                        SIDE * SIDE - (2.0 * SIDE * R - R * R),
+                        SIDE * SIDE,
+                    ),
+                    (
+                        [0.0; 3],
+                        ex,
+                        ez,
+                        [SIDE, TALL],
+                        [0.0, 1.0, 0.0],
+                        wall,
+                        SIDE * TALL,
+                    ),
+                    (
+                        [0.0; 3],
+                        ey,
+                        ez,
+                        [SIDE, TALL],
+                        [1.0, 0.0, 0.0],
+                        wall,
+                        SIDE * TALL,
+                    ),
+                    (
+                        [SIDE, 0.0, 0.0],
+                        ey,
+                        ez,
+                        [SIDE, TALL],
+                        [-1.0, 0.0, 0.0],
+                        if concave { sp(R) } else { SIDE * TALL - sp(R) },
+                        if concave { 0.0 } else { SIDE * TALL },
+                    ),
+                    (
+                        [0.0, SIDE, 0.0],
+                        ex,
+                        ez,
+                        [SIDE, TALL],
+                        [0.0, -1.0, 0.0],
+                        if concave { sp(R) } else { SIDE * TALL - sp(R) },
+                        if concave { 0.0 } else { SIDE * TALL },
+                    ),
+                    (
+                        [0.0, 0.0, bottom],
+                        ex,
+                        ey,
+                        [SIDE, SIDE],
+                        [0.0, 0.0, into],
+                        if concave {
+                            sp(rr)
+                        } else {
+                            SIDE * SIDE - sp(rr)
+                        },
+                        if concave { 0.0 } else { SIDE * SIDE },
+                    ),
+                ];
+                let mut area = if concave { 2496.0 } else { 0.0 };
+                for (k, (o, e1, e2, size, n, want, had)) in faces.into_iter().enumerate() {
+                    // The room's floor and walls are probed on their empty side: the face is
+                    // what the fills leave of the window.
+                    let got = window(
+                        &t,
+                        if o[2] == bottom && e2 == ey {
+                            1e-7
+                        } else {
+                            1e-9
+                        },
+                        o,
+                        e1,
+                        e2,
+                        size,
+                        n,
+                    );
+                    let got = if concave && k < 3 {
+                        size[0] * size[1] - got
+                    } else {
+                        got
+                    };
+                    assert!(
+                        (got - want).abs() < 5e-3,
+                        "{concave} {rr} {o:?} {e1:?} {e2:?}: {got} against {want}"
+                    );
+                    area += want - if concave { had } else { 0.0 };
+                }
+                // The faces the windows leave out: the box's are all in them; the room's keep
+                // their area. The curved faces: the earlier rounds less what the second takes,
+                // R·r′ each, and the second round itself.
+                let earlier = SIDE * FRAC_PI_2 * R - R * R * (FRAC_PI_2 - 1.0) - R * rr;
+                let second = if rr == R {
+                    FRAC_PI_2 * R * C + PI * R * R / 2.0
+                } else {
+                    let path = c.path();
+                    let p1 = &path.pieces[1];
+                    let crease = Path::new(path.pieces[1..].to_vec(), path.at(1, p1.t0).c);
+                    FRAC_PI_2 * rr * C + ballpath::round_area(&crease, rr, 1e-13)
+                };
+                area += 2.0 * earlier + second;
+                let (_, a) = c.measures(concave);
+                eprintln!("{concave} {rr}: faces {area:.10} measures {a:.10}");
+                assert!(
+                    (area - a).abs() < 1e-9,
+                    "{concave} {rr}: {area} against {a}"
+                );
+            }
+        }
     }
 
     #[test]
