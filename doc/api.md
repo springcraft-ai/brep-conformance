@@ -772,7 +772,8 @@ A fillet leaves no crease, except where an unnamed sharp edge carries on between
 it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away
 from those creases, where the boundary of the result is not the boundary of `s`, the boundary of the
 result has a tangent plane, and shares that tangent plane with each face it meets. A fillet changes
-nothing farther from the named edges than the ball's contacts with their faces. Where a motion
+nothing farther from the named edges than the ball's contacts with their faces, except where the
+corner table above runs it on past the end of a named edge to the face at its end. Where a motion
 leaves `s` and the named edges as they were round a blend, the motion also leaves the result as it
 was there, within a thousandth of the radius.
 
