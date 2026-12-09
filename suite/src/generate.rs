@@ -38,6 +38,7 @@ mod ride;
 mod rims;
 mod robust;
 mod rolling;
+mod skew_eaves;
 mod slant;
 mod splines;
 mod tight;
@@ -3319,6 +3320,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: crease_run::down_the_crease,
+    },
+    Family {
+        name: "fillet-eave-askew-over-a-rounded-rim",
+        version: 1,
+        count: 4,
+        draw: skew_eaves::eave_askew_over_a_rounded_rim,
     },
 ];
 
@@ -9398,13 +9405,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "bb6561d398500562" {
+        if got != "218165df90514b47" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "bb6561d398500562");
+        assert_eq!(got, "218165df90514b47");
     }
 
     #[test]

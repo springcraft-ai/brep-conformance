@@ -390,9 +390,24 @@ impl Path {
 
     /// `Σ ∫ f(k, t) dt` over every piece.
     pub(super) fn over(&self, f: impl Fn(usize, f64) -> f64, tol: f64) -> f64 {
-        (0..self.pieces.len())
-            .map(|k| adaptive(&|t| f(k, t), self.pieces[k].t0, self.pieces[k].t1, tol))
-            .sum()
+        self.over_cut(f, &[], tol)
+    }
+
+    /// As `over`, the integral along each piece cut at `knots`, where `f` may jump.
+    pub(super) fn over_cut(&self, f: impl Fn(usize, f64) -> f64, knots: &[f64], tol: f64) -> f64 {
+        let mut sum = 0.0;
+        for (k, p) in self.pieces.iter().enumerate() {
+            let mut at = vec![p.t0, p.t1];
+            at.extend(knots.iter().filter(|&&t| (t - p.t0) * (t - p.t1) < 0.0));
+            at.sort_by(f64::total_cmp);
+            if p.t1 < p.t0 {
+                at.reverse();
+            }
+            for w in fine(&at).windows(2) {
+                sum += adaptive(&|t| f(k, t), w[0], w[1], tol);
+            }
+        }
+        sum
     }
 
     /// The spine the suite's membership test sweeps: `per` samples a piece, each with the
@@ -708,32 +723,63 @@ pub(super) fn section_span(
 /// grows as the movable bounds are pushed out: that rate is the area of the faces the bounds cut.
 ///
 /// `events` gives angles in the section, from the first contact toward the second, where a
-/// stretch may begin or end too briefly for a grid to see: they are cut there as well.
+/// stretch may begin or end too briefly for a grid to see: they are cut there as well. `knots`
+/// are the parameters along the path where the section may jump, as where a bound square to the
+/// path passes its centre: the integral along the path is cut there.
 pub(super) fn volume_span(
     path: &Path,
     cast: &dyn Fn(Vec3, Vec3) -> Span,
     events: &dyn Fn(&Centre, Vec3) -> Vec<f64>,
+    knots: &[f64],
     tol: f64,
 ) -> [f64; 2] {
     let mut out = [0.0; 2];
     for k in 0..path.pieces.len() {
-        let v = adaptive_n(
-            &|t| {
-                let c = path.at(k, t);
-                let s = section_span(&c, cast, events, tol * 1e-2);
-                let speed = norm(c.dc);
-                let tube = |a: f64, m: [f64; 3]| a * speed - dot(m, c.ddc) / speed;
-                [
-                    tube(s[0], [s[1], s[2], s[3]]),
-                    tube(s[4], [s[5], s[6], s[7]]),
-                ]
-            },
-            path.pieces[k].t0,
-            path.pieces[k].t1,
-            tol,
+        let (t0, t1) = (path.pieces[k].t0, path.pieces[k].t1);
+        let mut at = vec![t0, t1];
+        at.extend(
+            knots
+                .iter()
+                .filter(|&&t| (t - t0) * (t - t1) < 0.0)
+                .copied(),
         );
-        out[0] += v[0];
-        out[1] += v[1];
+        at.sort_by(f64::total_cmp);
+        if t1 < t0 {
+            at.reverse();
+        }
+        for w in fine(&at).windows(2) {
+            let v = adaptive_n(
+                &|t| {
+                    let c = path.at(k, t);
+                    let s = section_span(&c, cast, events, tol * 1e-2);
+                    let speed = norm(c.dc);
+                    let tube = |a: f64, m: [f64; 3]| a * speed - dot(m, c.ddc) / speed;
+                    [
+                        tube(s[0], [s[1], s[2], s[3]]),
+                        tube(s[4], [s[5], s[6], s[7]]),
+                    ]
+                },
+                w[0],
+                w[1],
+                tol,
+            );
+            out[0] += v[0];
+            out[1] += v[1];
+        }
+    }
+    out
+}
+
+/// The knots `at`, in order, with each stretch between them split evenly into pieces no longer
+/// than a quarter: a feature narrower than the space between a long panel's nodes, as where a
+/// bound begins to cut, is then seen by some node and refined.
+fn fine(at: &[f64]) -> Vec<f64> {
+    let mut out = vec![at[0]];
+    for w in at.windows(2) {
+        let n = ((w[1] - w[0]).abs() / 0.25).ceil().max(1.0);
+        for i in 1..=n as usize {
+            out.push(w[0] + (w[1] - w[0]) * i as f64 / n);
+        }
     }
     out
 }
@@ -817,9 +863,10 @@ pub(super) fn round_area_kept(
     r: f64,
     keep: &dyn Fn(Vec3) -> bool,
     events: &dyn Fn(&Centre, Vec3) -> Vec<f64>,
+    knots: &[f64],
     tol: f64,
 ) -> f64 {
-    path.over(
+    path.over_cut(
         |k, t| {
             let c = path.at(k, t);
             let (e2, th) = frame(c.d1, c.d2);
@@ -847,6 +894,7 @@ pub(super) fn round_area_kept(
                 .map(|w| prim(w[1]) - prim(w[0]))
                 .sum()
         },
+        knots,
         tol,
     )
 }
