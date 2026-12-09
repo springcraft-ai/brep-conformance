@@ -3381,6 +3381,7 @@ pub const FAMILIES: &[Family] = &[
         draw: drafted_l::drafted_l_rounded_all_over,
     },
     // Pocket floor loops, a rim over eaves round a house, slight kinks.
+    // Pocket floor loops, a rim over eaves round a house, slight kinks (cover-b).
     Family {
         name: "fillet-pocket-floor-loop-sharp",
         version: 1,
@@ -3480,6 +3481,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 4,
         draw: crease_lean::down_the_crease_leaning,
+    // The chamfer twin of the eave askew over a rounded rim (cover-b).
+    Family {
+        name: "chamfer-eave-askew-over-a-rounded-rim",
+        version: 1,
+        count: 6,
+        draw: skew_eaves::eave_askew_chamfered,
     },
 ];
 

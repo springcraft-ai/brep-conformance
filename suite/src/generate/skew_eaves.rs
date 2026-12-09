@@ -887,6 +887,208 @@ pub(super) fn eave_askew_over_a_rounded_rim(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
+/// The near eave chamfered instead of rounded: the cut through the two lines `d` back from the
+/// edge, one down the wall and one out along the roof's underside, each square to the edge. A
+/// concave edge's chamfer adds the triangular prism between the wall, the underside and the cut,
+/// run on past the wall's ends and cut by the next walls' planes, as `chamfer` ends at one named
+/// edge. Every face is a plane, so the prism is a triangle along the edge between two end planes:
+/// its three lateral edges parallel, its volume the triangle's area times their mean length.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Bevel {
+    /// The edge's two ends (on the end planes) and its unit direction.
+    pub e: [Vec3; 2],
+    pub u: Vec3,
+    /// The unit directions down the wall and out along the underside, square to the edge.
+    pub down: Vec3,
+    pub out: Vec3,
+    pub d: f64,
+}
+
+impl Eaves {
+    /// The near eave's chamfer of `d`.
+    pub(super) fn bevel(&self, d: f64) -> Bevel {
+        let (_, top) = self.house_corners();
+        let u = self.along();
+        let (_, n0) = self.wall(0);
+        let az = self.axes()[2];
+        let mut down = unit(cross(u, n0));
+        if dot(down, az) > 0.0 {
+            down = mul(down, -1.0);
+        }
+        let mut out = unit(cross(u, az));
+        if dot(out, n0) < 0.0 {
+            out = mul(out, -1.0);
+        }
+        Bevel {
+            e: [top[0], top[1]],
+            u,
+            down,
+            out,
+            d,
+        }
+    }
+}
+
+impl Bevel {
+    /// The lateral line `d` along `dir` from the edge, cut by the two end planes: its ends.
+    fn line(&self, h: &Eaves, dir: Vec3) -> [Vec3; 2] {
+        let p = add(self.e[0], mul(dir, self.d));
+        let ends = h.ends();
+        ends.map(|(o, n)| add(p, mul(self.u, dot(sub(o, p), n) / dot(self.u, n))))
+    }
+
+    /// The edge's line and the lines down the wall and out along the underside, each cut by the
+    /// end planes.
+    pub(super) fn lines(&self, h: &Eaves) -> [[Vec3; 2]; 3] {
+        [self.e, self.line(h, self.down), self.line(h, self.out)]
+    }
+
+    /// The underside's strip the prism lies against, split at the rim's tangent line: the part on
+    /// the flat, which the prism covers, and the part past it, which the prism's top leaves bare
+    /// under the rim's round or out past the roof. In the roof's own `x', y'`, by clipping the
+    /// strip's quadrilateral at `x' = tangent`.
+    pub(super) fn top_split(&self, h: &Eaves) -> (f64, f64) {
+        let [e, _, o] = self.lines(h);
+        let quad: Vec<[f64; 2]> = [e[0], e[1], o[1], o[0]]
+            .iter()
+            .map(|&p| {
+                let l = h.local(p);
+                [l[0], l[1]]
+            })
+            .collect();
+        let t = h.tangent();
+        let clip = |keep: &dyn Fn([f64; 2]) -> bool| {
+            let mut poly = Vec::new();
+            for i in 0..quad.len() {
+                let (a, b) = (quad[i], quad[(i + 1) % quad.len()]);
+                if keep(a) {
+                    poly.push(a);
+                }
+                if keep(a) != keep(b) {
+                    let f = (t - a[0]) / (b[0] - a[0]);
+                    poly.push([t, a[1] + f * (b[1] - a[1])]);
+                }
+            }
+            let mut twice = 0.0;
+            for i in 0..poly.len() {
+                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                twice += a[0] * b[1] - a[1] * b[0];
+            }
+            0.5 * twice.abs()
+        };
+        (clip(&|p| p[0] >= t), clip(&|p| p[0] < t))
+    }
+
+    /// The prism's volume, and the change in area it makes: the wall's strip and the flat's part
+    /// of the underside's strip covered, the bare part of its top, the cut's face and the two end
+    /// triangles added.
+    pub(super) fn measures(&self, h: &Eaves) -> (f64, f64) {
+        let [e, w, o] = self.lines(h);
+        let len = |l: [Vec3; 2]| norm(sub(l[1], l[0]));
+        let (le, lw, lo) = (len(e), len(w), len(o));
+        let section = 0.5 * self.d * self.d * norm(cross(self.down, self.out));
+        let volume = section * (le + lw + lo) / 3.0;
+        let width = norm(sub(mul(self.down, self.d), mul(self.out, self.d)));
+        let (covered, bare) = self.top_split(h);
+        let tri = |k: usize| 0.5 * norm(cross(sub(w[k], e[k]), sub(o[k], e[k])));
+        let area =
+            -self.d * (le + lw) / 2.0 - covered + bare + width * (lw + lo) / 2.0 + tri(0) + tri(1);
+        (volume, area)
+    }
+
+    /// The prism as a shape: past the wall, under the underside, on the edge's side of the cut and
+    /// on the house's side of both end planes.
+    pub(super) fn prism(&self, h: &Eaves) -> Shape {
+        let [e, w, o] = self.lines(h);
+        let (p0, n0) = h.wall(0);
+        let az = h.axes()[2];
+        let mut m = unit(cross(self.u, sub(o[0], w[0])));
+        if dot(m, sub(e[0], w[0])) < 0.0 {
+            m = mul(m, -1.0);
+        }
+        let side = |p: Vec3, n: Vec3| -> Shape {
+            let y = unit(cross(n, self.u));
+            let y = if norm(y) > 0.5 {
+                y
+            } else {
+                unit(cross(n, [0.0, 0.0, 1.0]))
+            };
+            halfspace(p, n, y).into()
+        };
+        let [(o3, n3), (o1, n1)] = h.ends();
+        [
+            side(h.pivot(), mul(az, -1.0)),
+            side(w[0], m),
+            side(o3, mul(n3, -1.0)),
+            side(o1, mul(n1, -1.0)),
+        ]
+        .into_iter()
+        .fold(side(p0, n0), |a, b| Shape::bool(Op::Intersection, a, b))
+    }
+}
+
+/// The houses the chamfer is drawn on: the rounded eave's four, where the cut's line out along
+/// the underside runs off the flat onto the rim's round (or, parallel, lies on it all along), and
+/// two where the wall stands clear of the tangent line by more than the distance, so that the
+/// cut stays on its faces: upright and parallel, and under the tilted roof with the walls leaning.
+pub(super) fn bevel_houses() -> Vec<(Eaves, bool)> {
+    let mut out: Vec<(Eaves, bool)> = houses().into_iter().map(|h| (h, true)).collect();
+    let deg = |d: f64| d.to_radians();
+    let rect = |x: f64| [[x, -3.0], [x, 3.0], [x + 6.0, 3.0], [x + 6.0, -3.0]];
+    out.push((
+        Eaves {
+            r: 0.8,
+            rim: 0.5,
+            tilt: 0.0,
+            corners: rect(-4.4),
+            lean: [0.0; 4],
+        },
+        false,
+    ));
+    out.push((
+        Eaves {
+            r: 0.8,
+            rim: 0.5,
+            tilt: deg(5.5),
+            corners: rect(-4.4),
+            lean: [deg(4.0), deg(-4.0), deg(4.0), deg(-4.0)],
+        },
+        false,
+    ));
+    out
+}
+
+/// `chamfers/eave-askew-over-a-rounded-rim`: the near eave of each house under the roof whose
+/// lower long edges are rounded, chamfered 0.8 instead of rounded. Where the cut's line out along
+/// the underside runs off the flat onto the rim's round, api.md lets a kernel refuse the cut or
+/// cut as if the faces ran on: a refusal passes, and a build must be the base with the prism cut
+/// as if the underside ran on flat. Where the wall stands clear, the cut stays on its faces and
+/// must be built. Run on past the wall's ends and cut by the next walls' planes. Volume and area
+/// exact.
+pub(super) fn eave_askew_chamfered(r: &mut Rng) -> Drawn {
+    let all = bevel_houses();
+    let (h, runs_off) = &all[(r.next_u64() % all.len() as u64) as usize];
+    let bevel = h.bevel(0.8);
+    let (v0, a0) = h.base_measures();
+    let (dv, da) = bevel.measures(h);
+    let base = h.base();
+    let want = Shape::bool(Op::Union, base.clone(), bevel.prism(h));
+    let exact = Exact {
+        result_volume: Some(v0 + dv),
+        result_area: Some(a0 + da),
+        chain: Some(vec![Step::Act(rolling::blend(
+            Act::Chamfer,
+            vec![h.eave_point(r.range(0.25, 0.75))],
+            bevel.d,
+            vec![],
+        ))]),
+        variant: Some("chamfers/eave-askew-over-a-rounded-rim"),
+        at_limit: runs_off.then_some(AtLimit::Formed),
+        ..Default::default()
+    };
+    (base, want, exact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1450,5 +1652,174 @@ mod tests {
             let (v, a) = h.measures();
             eprintln!("[{v:?}, {a:?}],");
         }
+    }
+}
+
+#[cfg(test)]
+mod bevel_tests {
+    use super::*;
+
+    /// The prism's six corners from its planes, each solved where three meet, not along its lines.
+    fn corners(h: &Eaves, b: &Bevel) -> [Vec3; 6] {
+        let solve = |p: [(Vec3, Vec3); 3]| {
+            // n_i · x = n_i · o_i, by Cramer's rule.
+            let [(o0, n0), (o1, n1), (o2, n2)] = p;
+            let (c0, c1, c2) = (dot(n0, o0), dot(n1, o1), dot(n2, o2));
+            let det = dot(n0, cross(n1, n2));
+            mul(
+                add(
+                    add(mul(cross(n1, n2), c0), mul(cross(n2, n0), c1)),
+                    mul(cross(n0, n1), c2),
+                ),
+                1.0 / det,
+            )
+        };
+        let wall = h.wall(0);
+        let under = (h.pivot(), h.axes()[2]);
+        // The cut's plane through the lines d down the wall and d out along the underside.
+        let pw = add(b.e[0], mul(b.down, b.d));
+        let po = add(b.e[0], mul(b.out, b.d));
+        let cut = (pw, cross(b.u, sub(po, pw)));
+        let [s, t] = h.ends();
+        [s, t]
+            .iter()
+            .flat_map(|&end| {
+                [
+                    solve([wall, under, end]),
+                    solve([wall, cut, end]),
+                    solve([under, cut, end]),
+                ]
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap()
+    }
+
+    /// The prism's volume and faces from its corners alone: each face's area by the cross
+    /// products of its polygon, the volume by the divergence theorem over the faces.
+    fn by_corners(c: &[Vec3; 6]) -> (f64, [f64; 5]) {
+        // Corners 0..3 at the start plane (edge, wall's line, underside's line), 3..6 at the end.
+        let faces: [Vec<usize>; 5] = [
+            vec![0, 1, 4, 3],
+            vec![0, 3, 5, 2],
+            vec![1, 2, 5, 4],
+            vec![0, 2, 1],
+            vec![3, 4, 5],
+        ];
+        let centre = mul(c.iter().fold([0.0; 3], |a, &b| add(a, b)), 1.0 / 6.0);
+        let mut vol = 0.0;
+        let mut areas = [0.0; 5];
+        for (k, f) in faces.iter().enumerate() {
+            let mut n = [0.0; 3];
+            for i in 1..f.len() - 1 {
+                n = add(n, cross(sub(c[f[i]], c[f[0]]), sub(c[f[i + 1]], c[f[0]])));
+            }
+            areas[k] = 0.5 * norm(n);
+            let s = if dot(sub(c[f[0]], centre), n) >= 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
+            vol += s * dot(sub(c[f[0]], centre), n) / 6.0;
+        }
+        (vol, areas)
+    }
+
+    /// Each house's prism by its corners: the volume, the wall's strip, the underside's strip,
+    /// the cut's face and the end triangles, against the draw's lateral lines; and the split of
+    /// the underside's strip at the tangent line by a grid over it.
+    #[test]
+    fn the_eave_s_bevel_meets_its_corners() {
+        for (h, runs_off) in bevel_houses() {
+            let b = h.bevel(0.8);
+            let (dv, da) = b.measures(&h);
+            let c = corners(&h, &b);
+            let (vol, [wall, under, cut, t0, t1]) = by_corners(&c);
+            assert!((vol - dv).abs() < 1e-12, "{h:?}: {vol} {dv}");
+            // The grid: the strip's quadrilateral in the roof's x', y', bilinear between its
+            // corners, its share past the tangent line.
+            let q = [c[0], c[3], c[5], c[2]].map(|p| h.local(p));
+            let n = 2000;
+            let mut past = 0.0;
+            let mut whole = 0.0;
+            for i in 0..n {
+                for j in 0..n {
+                    let (s, t) = ((i as f64 + 0.5) / n as f64, (j as f64 + 0.5) / n as f64);
+                    let at = |k: usize| {
+                        (1.0 - s) * (1.0 - t) * q[0][k]
+                            + s * (1.0 - t) * q[1][k]
+                            + s * t * q[2][k]
+                            + (1.0 - s) * t * q[3][k]
+                    };
+                    let dx = [
+                        (1.0 - t) * (q[1][0] - q[0][0]) + t * (q[2][0] - q[3][0]),
+                        (1.0 - t) * (q[1][1] - q[0][1]) + t * (q[2][1] - q[3][1]),
+                    ];
+                    let dy = [
+                        (1.0 - s) * (q[3][0] - q[0][0]) + s * (q[2][0] - q[1][0]),
+                        (1.0 - s) * (q[3][1] - q[0][1]) + s * (q[2][1] - q[1][1]),
+                    ];
+                    let jac = (dx[0] * dy[1] - dx[1] * dy[0]).abs();
+                    whole += jac;
+                    if at(0) < h.tangent() {
+                        past += jac;
+                    }
+                }
+            }
+            let cell = 1.0 / (n * n) as f64;
+            let (past, whole) = (past * cell, whole * cell);
+            assert!((whole - under).abs() < 1e-9, "{whole} {under}");
+            let (covered, bare) = b.top_split(&h);
+            assert!((covered + bare - under).abs() < 1e-12);
+            assert!((bare - past).abs() < 2e-3 * under, "{h:?}: {bare} {past}");
+            assert_eq!(bare > 1e-9, runs_off, "{h:?}: {bare}");
+            let got = -wall - covered + bare + cut + t0 + t1;
+            assert!((got - da).abs() < 1e-12, "{h:?}: {got} {da}");
+        }
+    }
+
+    /// The prism's shape is its planes: a point is in it where it is past the wall, under the
+    /// underside, on the edge's side of the cut and between the end planes.
+    #[test]
+    fn the_eave_s_bevel_shape_is_its_planes() {
+        let mut checked = 0;
+        for (h, _) in bevel_houses() {
+            let b = h.bevel(0.8);
+            let prism = b.prism(&h);
+            let [(o3, n3), (o1, n1)] = h.ends();
+            let (p0, n0) = h.wall(0);
+            let az = h.axes()[2];
+            let pw = add(b.e[0], mul(b.down, b.d));
+            let po = add(b.e[0], mul(b.out, b.d));
+            let held = |p: Vec3| {
+                let ex = sub(p, b.e[0]);
+                // In the section: the edge's side of the chord from the wall's line to the
+                // underside's.
+                let chord = cross(b.u, sub(po, pw));
+                let same = dot(chord, sub(p, pw)) * dot(chord, sub(b.e[0], pw)) >= 0.0;
+                dot(sub(p, p0), n0) >= 0.0
+                    && dot(ex, az) <= 0.0
+                    && same
+                    && dot(sub(p, o3), n3) <= 0.0
+                    && dot(sub(p, o1), n1) <= 0.0
+            };
+            let mut rng = Rng::new(3);
+            for _ in 0..20000 {
+                let p = [
+                    rng.range(-7.0, -3.5),
+                    rng.range(-5.0, 5.0),
+                    rng.range(1.5, 3.8),
+                ];
+                let steady = [[1e-6, 0.0, 0.0], [0.0, 1e-6, 0.0], [0.0, 0.0, 1e-6]]
+                    .iter()
+                    .flat_map(|o| [1.0, -1.0].map(|m| add(p, mul(*o, m))))
+                    .all(|q| held(q) == held(p));
+                if steady {
+                    assert_eq!(crate::oracle::contains(&prism, p), held(p), "{p:?} {h:?}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100000, "{checked}");
     }
 }
