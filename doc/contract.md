@@ -531,7 +531,9 @@ recipe: a kernel without the function is `unsupported` there, and only there.
 
 In a kernel's `hello`, `configuration` states every setting the adapter gives the kernel that is not
 the kernel's default, such as a tolerance, a mode of integration or a mesh's angular deflection. An
-adapter that sets nothing states nothing.
+adapter that sets nothing states nothing. These are the kernel's own settings. The settings api.md
+names, such as `chain_angle`, are part of the functions' definitions: every case is scored at the
+defaults api.md gives them.
 
 A kernel's `hello` leaves out the functions the kernel does not offer, and the suite does not ask
 for them. A case that needs such a function is `unsupported`. In the other cases, the checks that
