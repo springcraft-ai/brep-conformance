@@ -12,8 +12,10 @@ mod asked;
 mod bends;
 mod blends;
 mod bodies;
+mod bowed;
 mod chains;
 mod conics;
+mod crossed;
 mod curved;
 mod cuts;
 mod drawing;
@@ -24,6 +26,8 @@ mod flip;
 mod hair;
 mod hard;
 mod kinds;
+mod knot_cut;
+mod lens_tips;
 mod limits;
 mod matrix;
 mod pairs;
@@ -1838,6 +1842,13 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         count: 20,
         draw: faces::faces_past_closing,
     },
+    // A lens prism's upright tip edges rounded alone, the rounds cut by the caps' planes.
+    FeatureFamily {
+        name: "fillet-lens-tip-edges-alone",
+        version: 1,
+        count: 8,
+        draw: lens_tips::tip_edges_alone,
+    },
 ];
 
 /// SplitMix64 (G. L. Steele, D. Lea and C. H. Flood, "Fast splittable pseudorandom number
@@ -3398,6 +3409,33 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: floor_loops::pocket_floor_past_drafted_corners,
+    },
+    // A floor round riding a bore's rim in a wall bowed in plan, room and tub.
+    Family {
+        name: "fillet-rides-a-hole-rim-in-a-bowed-wall",
+        version: 1,
+        count: 12,
+        draw: bowed::rides_a_hole_rim_in_a_bowed_wall,
+    },
+    // A round dying out where two crossed cylinders touch at its edge's end.
+    Family {
+        name: "fillet-dies-out-where-its-faces-touch",
+        version: 1,
+        count: 12,
+        draw: crossed::round_dying_where_its_faces_touch,
+    },
+    Family {
+        name: "fillet-variable-dies-out-where-its-faces-touch",
+        version: 1,
+        count: 8,
+        draw: crossed::variable_round_dying_where_its_faces_touch,
+    },
+    // A cut across a spline top's C1 knot line, its traced edge then rounded or chamfered.
+    Family {
+        name: "fillet-cut-across-a-knot-then-blended",
+        version: 1,
+        count: 8,
+        draw: knot_cut::cut_across_a_knot_then_blended,
     },
 ];
 
