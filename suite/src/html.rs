@@ -529,9 +529,8 @@ fn card(run: &Value, s: &Stats) -> String {
     let (speed, label) = match crate::report::kernel_times(cases(run)).0.as_f64() {
         Some(ms) => (
             format!(
-                "<span class=\"speed\" tabindex=\"0\" aria-label=\"{0}, the geometric mean of the \
-                 times of the cases passed at 1e-7\" data-tip=\"Geometric mean of the times of the \
-                 cases passed at 1e-7\">{0}</span>",
+                "<span class=\"speed\" tabindex=\"0\" aria-label=\"{0}, geometric mean of passing \
+                 cases\" data-tip=\"Geometric mean of passing cases\">{0}</span>",
                 ms_text(ms)
             ),
             "<span>speed</span>",
@@ -1623,9 +1622,7 @@ mod tests {
         assert!(page.contains(r#""k":["beta","delta","gamma","alpha"]"#));
         // Each card gives the kernel's geometric mean: beta's cases all took 2 ms.
         assert!(page.contains("<h2>beta</h2>"));
-        assert!(page.contains(
-            "data-tip=\"Geometric mean of the times of the cases passed at 1e-7\">2.0 ms</span>"
-        ));
+        assert!(page.contains("data-tip=\"Geometric mean of passing cases\">2.0 ms</span>"));
     }
 
     #[test]
