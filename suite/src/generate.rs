@@ -21,6 +21,7 @@ mod crease_run;
 mod crossed;
 mod curved;
 mod cuts;
+mod deck_rod;
 mod drawing;
 mod edits;
 mod faces;
@@ -3377,6 +3378,13 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 3,
         draw: sunk_hole::post_hole_in_a_leaning_wall,
+    },
+    // A leaning rod's foot round crossing from a flat floor onto a cylindrical deck.
+    Family {
+        name: "fillet-foot-across-a-flat-onto-a-deck",
+        version: 1,
+        count: 3,
+        draw: deck_rod::foot_across_a_flat_onto_a_deck,
     },
 ];
 
@@ -9456,13 +9464,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "9beccbad96c4b6ff" {
+        if got != "314696df1d191a0e" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "9beccbad96c4b6ff");
+        assert_eq!(got, "314696df1d191a0e");
     }
 
     #[test]
