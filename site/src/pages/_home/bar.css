@@ -96,3 +96,8 @@ a.hm-bar__seg {
   font-size: 11px;
   color: var(--void-ink-2);
 }
+/* The speed's tip keeps each line whole: its figures read across, never broken mid-line. */
+.hm-tip--speed {
+  max-width: none;
+  white-space: nowrap;
+}

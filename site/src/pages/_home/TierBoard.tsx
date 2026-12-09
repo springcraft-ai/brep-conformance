@@ -63,7 +63,6 @@ function Speed({ r }: { r: BoardRow }) {
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null)
   if (!r.time) return <span className="hm-fig hm-fig--none">–</span>
   const t = r.time
-  const word = t.stat === 'geomean' ? 'GM' : 'P50'
   const what = `${t.stat === 'geomean' ? 'Geometric mean' : 'Median'} of passing cases`
   const [value, unit] = fmt.ms(t.headline).split(' ')
   const at = (el: HTMLElement) => {
@@ -74,7 +73,7 @@ function Speed({ r }: { r: BoardRow }) {
     <span
       className="hm-fig hm-speed"
       tabIndex={0}
-      aria-label={`${what}: ${fmt.ms(t.headline)}; P25 ${fmt.ms(t.q1)}, P50 ${fmt.ms(t.median)}, P75 ${fmt.ms(t.q3)}${t.step === null ? '' : `; STEP round trip ${word} ${fmt.ms(t.step)}, timed apart`}`}
+      aria-label={`${what}: ${fmt.ms(t.headline)}; P25 ${fmt.ms(t.q1)}, P50 ${fmt.ms(t.median)}, P75 ${fmt.ms(t.q3)}`}
       onMouseMove={e => setTip({ x: e.clientX, y: e.clientY })}
       onFocus={e => at(e.currentTarget)}
       onMouseLeave={() => setTip(null)}
@@ -83,16 +82,10 @@ function Speed({ r }: { r: BoardRow }) {
       <Count value={Number(value)} digits={decimals(value!)} />
       <small>{unit}</small>
       {tip && (
-        <span className="hm-tip" aria-hidden="true" style={tipAt(tip.x, tip.y)}>
+        <span className="hm-tip hm-tip--speed" aria-hidden="true" style={tipAt(tip.x, tip.y, 380)}>
           {what}: {fmt.ms(t.headline)}
           <small>
             P25 {fmt.ms(t.q1)} · P50 {fmt.ms(t.median)} · P75 {fmt.ms(t.q3)}
-            {t.step !== null && (
-              <>
-                <br />
-                STEP round trip {word} {fmt.ms(t.step)}, timed apart
-              </>
-            )}
           </small>
         </span>
       )}

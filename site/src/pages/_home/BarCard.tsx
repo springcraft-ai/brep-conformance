@@ -14,9 +14,10 @@ const MEANING: Partial<Record<Grade, string>> = {
   crash: 'the kernel crashed, or its worker died',
 }
 
-// The tip sits below and right of the pointer, as a cursor tip does, kept inside the window.
-export const tipAt = (x: number, y: number) => ({
-  left: Math.max(16, Math.min(x + 14, window.innerWidth - 300)),
+// The tip sits below and right of the pointer, as a cursor tip does, kept inside the window: `width`
+// is room enough for the widest tip it places.
+export const tipAt = (x: number, y: number, width = 300) => ({
+  left: Math.max(16, Math.min(x + 14, window.innerWidth - width)),
   top: y + 18,
 })
 
