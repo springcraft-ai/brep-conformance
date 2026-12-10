@@ -309,3 +309,13 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   from the result's own size, the right number of pieces, and a sample or boundary point on the
   feature.
 - **Release:** 3.0.1, with items 1, 2, 6 and 7.
+
+## 20. Small tests draw their kinds at random, so a kind can be missing
+
+- **Seen on:** `constructions/spline-prism-of-degree-one-and-two`, 9 cases over three kinds (degree
+  1 on even knots, degree 1 on uneven knots, degree 2), each drawn with chance ⅓. This run drew 5, 1
+  and 3, so uneven knots got one case, and another run could get none.
+- **Fix:** where a test's cases choose among a few kinds, take the kinds in turn (case k gets kind k
+  mod n) and draw only the sizes and placement at random, so every kind is covered in proportion.
+  Check the other small tests with `pick` over kinds (e.g. the void, spheroid and loft tests).
+- **Release:** 3.0.1, Tests fixed. Case ids change for the families touched.
