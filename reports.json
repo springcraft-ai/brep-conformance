@@ -314,6 +314,58 @@
           "seconds": 81
         }
       }
+    },
+    {
+      "run": "48445356729-1",
+      "suite": "3.0.0",
+      "scope": "all",
+      "reports": {
+        "anvil-brep": {
+          "file": "anvil-brep-a724ee8b3b6e347a.json",
+          "complete": true,
+          "seconds": 1355
+        },
+        "arris": {
+          "file": "arris-ada2951afefcc3b1.json",
+          "complete": true,
+          "seconds": 1042
+        },
+        "cad-kernel": {
+          "file": "cad-kernel-67ca64f475754f8e.json",
+          "complete": true,
+          "seconds": 980
+        },
+        "cadrs": {
+          "file": "cadrs-4c86664af5e13808.json",
+          "complete": true,
+          "seconds": 202
+        },
+        "kentron": {
+          "file": "kentron-7172f65b90870f8b.json",
+          "complete": true,
+          "seconds": 96
+        },
+        "next.BREP": {
+          "file": "next.BREP-20318052db079c8c.json",
+          "complete": true,
+          "seconds": 531
+        },
+        "opencascade": {
+          "file": "opencascade-c5ca18b1d4b83bc5.json",
+          "complete": true,
+          "seconds": 1193
+        },
+        "solidcraft": {
+          "file": "solidcraft-6bacd2b65da1aca2.json",
+          "complete": true,
+          "seconds": 3120
+        },
+        "springrep": {
+          "file": "springrep-566e811adf2bcf14.json",
+          "complete": true,
+          "seconds": 521
+        }
+      }
     }
   ],
   "leaderboard": {
@@ -343,6 +395,10 @@
         "cadrs": "46162495434-1",
         "springrep": "47588387792-1"
       }
+    },
+    "3.0.0": {
+      "run": "48445356729-1",
+      "kernels": {}
     }
   }
 }
