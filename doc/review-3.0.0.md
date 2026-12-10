@@ -436,3 +436,13 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   the tub with the bore (15, 16, 21, 25), drawn by coin flip, 8 to 4 in this run (item 20). kernel A
   passes every rod case and answers unsupported on every bore, which the shared name hides.
 - **Release:** 3.0.1, with items 16 and 23.
+
+## 26. `fillets/runs-on-past-a-narrow-chamfer` reads as if the round goes round the chamfer
+
+- **Seen on:** case 6: the floor rounds stop at the pocket's corner chamfers.
+- **Gap:** the test is right (each round runs on past its edge's end and is cut by the chamfer's
+  plane continued; a chamfer narrower than the round leaves fill against the end wall too), but
+  "runs on past" reads as the round carrying on round the chamfer.
+- **Fix:** rename, e.g. `fillets/ends-against-a-narrow-corner-chamfer`, and say in the description
+  that the round is cut by the chamfer's plane. Case ids and verdicts do not change.
+- **Release:** 3.0.1, with item 16.
