@@ -363,3 +363,21 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   for a hair outside it, either require the build (and its exact figures) or move the hair inside
   the margin (e.g. 2e-7 mm) if the point of the case is the limit itself.
 - **Release:** 3.0.1, Tests fixed.
+
+## 23. Fillet tests that are partly chamfers, and a chamfer test that is partly fillets
+
+- **Seen on:** `fillets/edge-of-a-slab-top`: cases 1, 2, 3 and 7 are chamfers, 4, 5, 6 and 8
+  fillets, each drawn by a coin flip.
+- **Gap:** 17 tests under `fillets/` draw a chamfer in some cases, in a few most of them
+  (`curved-slab-top-with-boss-and-hole` 10 of 12, `analytic-pairs-off-axis` 14 of 19), and
+  `chamfers/edge-ending-at-an-inner-corner` draws fillets in half. So a kernel's fillet score
+  carries its chamfers, and the reverse; and a test page's name does not say what a case does. The
+  others: `across-a-repeated-knot`, `elliptic-and-spline-rims`, `ends-on-a-spline-face`,
+  `hole-rims-after-a-cut`, `knife-edge-at-zero-degrees`, `loft-and-sweep-caps`, `posts-on-a-ball`,
+  `removes-a-hole-in-its-wedge`, `rim-blend-takes-the-whole-end`, `spline-against-spline`,
+  `spline-walls-at-a-sharp-corner`, `surface-pair-matrix`,
+  `turned-rim-on-a-sphere-spheroid-or-torus`, `turned-spline-rim`.
+- **Fix:** split each into a fillet test and a chamfer test of the same name, each in its own
+  section, from the same generator with the act fixed rather than drawn; each keeps its own case
+  count. Case ids change for the split families; the changelog says so. Goes with item 20.
+- **Release:** 3.0.1, Tests fixed.
