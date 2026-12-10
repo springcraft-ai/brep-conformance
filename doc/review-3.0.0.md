@@ -423,3 +423,13 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   - a check that did not run: said so, with why (item 21). Items 3, 4, 12, 17 and 21 are parts of
     this; it is the one place they come together.
 - **Release:** a reporting and site change; no verdict moves.
+
+## 25. `fillets/rides-a-hole-rim` holds its mirror, a solid rod, under the hole's name
+
+- **Seen on:** cases 2 and 3: a 12 × 12 × 9 block with a solid rod of the hole's size through its
+  face at x = 12, sticking out 5, and the block's bottom edge there rounded. It is the hole case
+  turned inside out (the round takes the same section the hole case fills), so its figures check the
+  hole case's, but the page shows a solid cylinder under a name about a hole.
+- **Fix:** split the mirror into its own test, e.g. `fillets/rides-a-rod-root`, and say in each
+  description which it is. If kept together, the case labels (item 16) say "hole" or "rod".
+- **Release:** 3.0.1, with items 16 and 23.
