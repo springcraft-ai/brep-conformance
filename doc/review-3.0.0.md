@@ -69,6 +69,10 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   B22, B25, B32, B34, B36) misplaces points, record them, up to some number, with the kernel's
   answer and the truth, and carry them in the flat report's checks for the viewer to mark (red where
   wrong).
+- **Also:** B30 and B31, the normal checks, belong here too. On `fillets/groove-mouth` kernel B and
+  kernel C fail only B31 (`normal` gives null at 1 or 2 of the 6 places where the round meets a face
+  smoothly), and the page shows a correct-looking solid. Mark each such place, with the normal
+  expected and the kernel's answer ("null: treated as a crease").
 - **Release:** a reporting change; no verdict moves.
 
 ## 5. A case's one-line reason names its last failing check, not its first
