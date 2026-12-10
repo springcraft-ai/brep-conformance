@@ -295,6 +295,9 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
 - **Fix:** when B1 or B23 fails, draw the mesh's open edges (used once) and overused edges (used
   more than twice) in red, and offer to zoom to them. The mesh the page already loads holds them; no
   report change is needed for the mesh's own edges.
+- **Also:** mark folded edges (neighbouring triangles turned more than 100° apart) the same way.
+  Seen on `fillets/crossing-an-earlier-round` case 1, where kernel D's drawing folds 66 edges where
+  its round meets the end face, and its checker finds nothing.
 - **Release:** a site change; no verdict moves.
 
 ## 18. The smooth lofts skip the checks that need no exact answer
