@@ -1076,10 +1076,14 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
     }
     // Q11 to Q13: across the blend the boundary has no crease; its curvature carries on, where
     // the blend is to carry it; and it is unchanged by what leaves the case unchanged.
-    if !sound.scans.is_empty() && offers(k, &["raycast", "normal"], &[]) {
-        for (clause, ok, detail) in scan_checks(k, &s, &sound.scans) {
-            check(clause, ok, detail);
+    let mut unasked = Vec::new();
+    match scans_run(k, &s, &sound.scans) {
+        Ok(found) => {
+            for (clause, ok, detail) in found {
+                check(clause, ok, detail);
+            }
         }
+        Err(not_run) => unasked = not_run,
     }
     // Q5: the result lies between the fillets at the corner's largest radius and its smallest.
     check(
@@ -1090,7 +1094,8 @@ fn run_sound<K: Kernel<Solid: Clone + 'static>>(
             m.volume, sound.least, sound.most
         ),
     );
-    let ok = checks.iter().all(|c| c["ok"] == json!(true));
+    checks.extend(unasked);
+    let ok = !checks.iter().any(|c| c["ok"] == json!(false));
     header(if ok { Outcome::Pass } else { Outcome::Fail }, ops, checks)
 }
 
@@ -1106,13 +1111,53 @@ fn united(s: &Shape) -> Vec<&Shape> {
     }
 }
 
+/// A check the case asks for and the kernel cannot be asked: recorded with why, with no verdict
+/// and no tier, so a case does not read as checked there.
+fn not_run(clause: &str, why: &str) -> Value {
+    json!({"clause": clause, "ok": null, "ran": false, "tier": null, "measures": [],
+           "counts": [], "detail": format!("not run: {why}")})
+}
+
+/// [`scan_checks`] where the kernel can be asked; where it cannot, the clauses the scans ask for,
+/// each recorded as not run.
+fn scans_run<K: Kernel>(
+    k: &mut K,
+    s: &K::Solid,
+    scans: &[crate::generate::Scan],
+) -> Result<Vec<(&'static str, bool, String)>, Vec<Value>> {
+    if scans.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lacking: Vec<&str> = ["raycast", "normal"]
+        .into_iter()
+        .filter(|f| !offers(k, &[f], &[]))
+        .collect();
+    let why = if lacking.is_empty() {
+        match scan_checks(k, s, scans) {
+            Ok(found) => return Ok(found),
+            Err(why) => why,
+        }
+    } else {
+        format!("the kernel has no {}", lacking.join(" and no "))
+    };
+    let mut clauses = vec!["Q11"];
+    if scans.iter().any(|sc| sc.curvature) {
+        clauses.push("Q12");
+    }
+    if scans.iter().any(|sc| !sc.same.is_empty()) {
+        clauses.push("Q13");
+    }
+    Err(clauses.into_iter().map(|c| not_run(c, &why)).collect())
+}
+
 /// What the scans across a result's blend find: Q11, no crease; Q12, where a scan asks, no jump
-/// in curvature; Q13, where a scan names motions, no difference under them.
+/// in curvature; Q13, where a scan names motions, no difference under them. Where the kernel's
+/// queries do not reach a scan, as a normal on an edge, why.
 fn scan_checks<K: Kernel>(
     k: &mut K,
     s: &K::Solid,
     scans: &[crate::generate::Scan],
-) -> Vec<(&'static str, bool, String)> {
+) -> Result<Vec<(&'static str, bool, String)>, String> {
     let mut all = crate::sound::Found::default();
     for scan in scans {
         match attempt(|| crate::sound::scan(k, s, scan)) {
@@ -1125,9 +1170,13 @@ fn scan_checks<K: Kernel>(
                 all.blind += f.blind;
                 all.seen += f.seen;
             }
-            // Scans the kernel's queries do not reach, as a normal on an edge, are left out.
-            Err(e) if e.outcome() == Outcome::Unsupported => return Vec::new(),
-            Err(e) => return vec![("Q11", false, e.message().to_string())],
+            Err(e) if e.outcome() == Outcome::Unsupported => {
+                return Err(format!(
+                    "the kernel's queries do not reach it: {}",
+                    e.message()
+                ));
+            }
+            Err(e) => return Ok(vec![("Q11", false, e.message().to_string())]),
         }
     }
     let at = |p: &[Vec3]| p.first().map_or(String::new(), |p| format!(" at {p:?}"));
@@ -1163,7 +1212,7 @@ fn scan_checks<K: Kernel>(
             ),
         ));
     }
-    out
+    Ok(out)
 }
 
 /// One act on a solid, as the feature it names asks.
@@ -4162,16 +4211,19 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
     let m = k.measure(&s);
     let ops = vec![json!({"op": "loft_through", "ms": ms, "outcome": "done",
                           "volume": m.volume, "area": m.area})];
+    let mut ops = ops;
     checks.push(record("Q1", true, ""));
     checks.push(record("Q2", valid(&m.issues), m.issues.join("; ")));
     if offers(k, &["betti"], &[]) {
         let b = attempt(|| k.betti(&s));
         checks.push(record(
             "Q3",
-            b.as_ref().is_ok_and(|&b| betti_same(b, [1, 0, 0])),
+            b.as_ref().is_ok_and(|&b| betti_same(b, loft_betti(l))),
             b.err().map(|e| e.message()).unwrap_or_default(),
         ));
     }
+    let mut worst = Outcome::Pass;
+    checks.extend(loft_crossed(k, c, l, &s, &mut ops, &mut worst));
     // Q7: each inner section's outline lies on the loft's boundary, and its cut is the profile.
     if offers(k, &["normal"], &[]) {
         let on = attempt(|| k.normal(&s, &l.outline));
@@ -4207,10 +4259,13 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
             ));
         }
     }
-    if !c.exact.scans.is_empty() && offers(k, &["raycast", "normal"], &[]) {
-        for (clause, ok, detail) in scan_checks(k, &s, &c.exact.scans) {
-            checks.push(record(clause, ok, detail));
+    match scans_run(k, &s, &c.exact.scans) {
+        Ok(found) => {
+            for (clause, ok, detail) in found {
+                checks.push(record(clause, ok, detail));
+            }
         }
+        Err(not_run) => checks.extend(not_run),
     }
     // B0: where the sections leave one answer, the loft is that solid.
     if let (true, Shape::Prim(p)) = (c.exact.loft_is_b, &c.b) {
@@ -4241,9 +4296,178 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
             }
         }
     }
-    let mut v = finish(c, Outcome::Pass, ops, checks);
+    let mut v = finish(c, worst, ops, checks);
     v["sound"] = json!(true);
     v
+}
+
+/// A loft's pieces, tunnels and voids: one piece, with a tunnel through each hole every section
+/// has.
+fn loft_betti(l: &LoftThrough) -> [u64; 3] {
+    let holes = l
+        .profiles
+        .first()
+        .map_or(0, |p| p.loops.len().saturating_sub(1));
+    [1, holes as u64, 0]
+}
+
+/// The checks of a loft that need no exact answer, as a pair case's: the loft crossed with a box
+/// through its axis up to half its height, B3 and B4 on the four booleans, B12 on the crossing
+/// moved, B17 on the union through STEP, and B20 on the crossing asked for twice. A step that does
+/// not finish sets `worst` and leaves out the checks that need it.
+fn loft_crossed<K: Kernel<Solid: Clone + 'static>>(
+    k: &mut K,
+    c: &Case,
+    l: &LoftThrough,
+    a: &K::Solid,
+    ops: &mut Vec<Value>,
+    worst: &mut Outcome,
+) -> Vec<Value> {
+    let top = l.heights.last().copied().unwrap_or(0.0);
+    // Past every section the suite lofts through, which reach 12 from the axis.
+    let reach = 20.0;
+    let f = l.frame;
+    let corner = [0, 1, 2].map(|j| f.origin[j] - f.y[j] * reach - f.z[j]);
+    let cut = Primitive::Box {
+        frame: crate::model::Frame {
+            origin: corner,
+            ..f
+        },
+        size: [reach, 2.0 * reach, top / 2.0 + 1.0],
+    };
+    let unsupported = lacks(k);
+    if !makes(&unsupported, &cut)
+        || ["union", "intersection", "difference"]
+            .iter()
+            .any(|w| unsupported.iter().any(|u| u == w))
+    {
+        return Vec::new();
+    }
+    let mut ran = |name: &str, f: &mut dyn FnMut() -> Result<Got, Refusal>| -> Option<Got> {
+        let t = Instant::now();
+        let r = attempt(f);
+        let mut o = json!({"op": name, "ms": t.elapsed().as_secs_f64() * 1e3});
+        match r {
+            Ok(g) => {
+                o["outcome"] = json!("done");
+                o["volume"] = json!(g.volume);
+                o["area"] = json!(g.area);
+                ops.push(o);
+                Some(g)
+            }
+            Err(e) => {
+                o["outcome"] = json!(e.outcome().word());
+                o["error"] = json!(e.message());
+                if !(is_round_trip(name) && e.outcome() == Outcome::Unsupported) {
+                    *worst = (*worst).max(e.outcome());
+                }
+                ops.push(o);
+                None
+            }
+        }
+    };
+    let Some(b) = attempt(|| construct(k, &cut)).ok() else {
+        return Vec::new();
+    };
+    let ma = ran("loft", &mut || Ok(got(k, a)));
+    let mb = ran("box", &mut || Ok(got(k, &b)));
+    let mut op = |name: &str, o: Op, x: &K::Solid, y: &K::Solid| {
+        ran(name, &mut || k.boolean(o, x, y).map(|s| got(k, &s)))
+    };
+    let u = op("loft ∪ box", Op::Union, a, &b);
+    let i = op("loft ∩ box", Op::Intersection, a, &b);
+    let dab = op("loft ∖ box", Op::Difference, a, &b);
+    let dba = op("box ∖ loft", Op::Difference, &b, a);
+    let again = op("loft ∩ box again", Op::Intersection, a, &b);
+    let moved = ran("moved loft ∩ moved box", &mut || {
+        let x = k.loft_through(&f.moved(&c.motion), &l.profiles, &l.heights)?;
+        let y = construct(k, &cut.moved(&c.motion))?;
+        k.intersection(&x, &y).map(|s| got(k, &s))
+    });
+    let step = !unsupported
+        .iter()
+        .any(|u| u == "write_step" || u == "read_step");
+    let rt = if step {
+        ran("loft ∪ box through STEP", &mut || {
+            let s = k.union(a, &b)?;
+            let text = k.write_step(&s)?;
+            let read = k.read_step(&text)?;
+            Ok(got(k, &read))
+        })
+    } else {
+        None
+    };
+    let mut checks = Vec::new();
+    let (Some(ma), Some(mb)) = (ma, mb) else {
+        return checks;
+    };
+    let vb = volume_bound(ma.area + mb.area, ma.volume + mb.volume);
+    if let (Some(u), Some(i)) = (&u, &i) {
+        let d = u.volume + i.volume - ma.volume - mb.volume;
+        checks.push(record(
+            "B3",
+            tiers(|| within(VOLUME, d, vb)),
+            format!("|loft ∪ box| + |loft ∩ box| − |loft| − |box| = {d:.3e}"),
+        ));
+    }
+    if let (Some(d1), Some(d2), Some(i)) = (&dab, &dba, &i) {
+        let e1 = d1.volume + i.volume - ma.volume;
+        let e2 = d2.volume + i.volume - mb.volume;
+        checks.push(record(
+            "B4",
+            tiers(|| within(VOLUME, e1, vb)),
+            format!("|loft ∖ box| + |loft ∩ box| − |loft| = {e1:.3e}"),
+        ));
+        checks.push(record(
+            "B4",
+            tiers(|| within(VOLUME, e2, vb)),
+            format!("|box ∖ loft| + |loft ∩ box| − |box| = {e2:.3e}"),
+        ));
+    }
+    // Moments are taken about the world origin, so their bounds grow with the farthest point.
+    let far = (0..3).map(|j| f.origin[j].powi(2)).sum::<f64>().sqrt()
+        + (reach * reach * 2.0 + (top + 1.0).powi(2)).sqrt()
+        + (0..3).map(|j| c.motion.t[j].powi(2)).sum::<f64>().sqrt();
+    let moments = |g: &Option<Got>| g.as_ref().and_then(|g| g.mass.as_ref().ok().copied());
+    if let (Some(mi), Some(mm)) = (moments(&i), moments(&moved)) {
+        let (d1, d2) = mm.gap(&mi.moved(&c.motion));
+        checks.push(record(
+            "B12",
+            tiers(|| within(FIRST, d1, vb * far) && within(SECOND, d2, vb * far * far)),
+            "moved loft ∩ moved box against loft ∩ box moved",
+        ));
+    }
+    if let (Some(u), Some(r)) = (&u, &rt)
+        && u.issues.is_empty()
+    {
+        let (dv, da) = (r.volume - u.volume, r.area - u.area);
+        let mut ok = tiers(|| {
+            r.issues.is_empty()
+                && within(VOLUME, dv, vb)
+                && within(AREA, da, area_bound_of(u.area, u.volume))
+        });
+        if let (Ok(mu), Ok(mr)) = (&u.mass, &r.mass) {
+            let (d1, d2) = mr.gap(mu);
+            ok &= tiers(|| within(FIRST, d1, vb * far) && within(SECOND, d2, vb * far * far));
+        }
+        checks.push(record(
+            "B17",
+            ok,
+            format!("loft ∪ box through STEP: {}", r.issues.join("; ")),
+        ));
+    }
+    if let (Some(x), Some(y)) = (&i, &again) {
+        let same = x.volume.to_bits() == y.volume.to_bits() && x.area.to_bits() == y.area.to_bits();
+        checks.push(record(
+            "B20",
+            same,
+            format!(
+                "loft ∩ box twice: volumes {} and {}, areas {} and {}",
+                x.volume, y.volume, x.area, y.area
+            ),
+        ));
+    }
+    checks
 }
 
 fn run_case<K: Kernel<Solid: Clone + 'static>>(
@@ -4513,6 +4737,12 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         .betti_difference
         .and_then(|_| attempt(|| k.difference(&a, &b)).ok())
         .and_then(|s| topo(k, &s));
+    let betti_i = c
+        .exact
+        .betti_intersection
+        .and_then(|_| attempt(|| k.intersection(&a, &b)).ok())
+        .and_then(|s| topo(k, &s));
+    let marked = marked_checks(k, c, &a, &b);
     // The intersection's section by a plane through its sample box, square to a direction drawn
     // from the case's motion, and its mesh.
     let inter = attempt(|| k.intersection(&a, &b)).ok();
@@ -4632,9 +4862,14 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
                 }
             }
         }
-        // B2: closed forms.
+        // B2: closed forms. An intersection far smaller than its operands is held to its own
+        // area, since the operands' bound would pass it missing.
         if let (Some(i), Some(want)) = (&i, c.exact.intersection_volume) {
-            let ok = tiers(|| meets(VOLUME, i.volume, want, vb));
+            let own = match (c.exact.small_intersection, c.exact.intersection_area) {
+                (true, Some(area)) => volume_bound(area, want),
+                _ => vb,
+            };
+            let ok = tiers(|| meets(VOLUME, i.volume, want, own));
             check(
                 "B2",
                 ok,
@@ -4848,6 +5083,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             ("b", c.exact.betti_b, betti_b),
             ("a ∪ b", c.exact.betti_union, betti_u),
             ("a ∖ b", c.exact.betti_difference, betti_d),
+            ("a ∩ b", c.exact.betti_intersection, betti_i),
         ] {
             if let (Some(w), Some(g)) = (want, gotten) {
                 // Where `a` pinches, its interior's numbers are as right as the closed set's.
@@ -5005,6 +5241,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             );
         }
     }
+    checks.extend(marked);
     if checks.iter().any(|c| !c.ok) {
         worst = worst.max(Outcome::Fail);
     }
@@ -5013,6 +5250,101 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         "id": c.id, "family": c.family, "outcome": worst.word(),
         "a": c.a.to_json(), "b": c.b.to_json(), "checks": checks, "ops": ops, "interop": interop,
     })
+}
+
+/// B9 and B41 at a case's marked points, each against the result of its operation: a point clear
+/// of the boundary placed as the exact result holds it, and a point of the boundary on it, or at a
+/// tier with the points that far to either side placed as the exact result holds them. A result
+/// the kernel does not finish is judged by the case's other checks.
+fn marked_checks<K: Kernel>(k: &mut K, c: &Case, a: &K::Solid, b: &K::Solid) -> Vec<Check> {
+    let mut checks = Vec::new();
+    let mut ops: Vec<(Op, bool)> = Vec::new();
+    for m in &c.exact.marked {
+        if !ops.contains(&(m.op, m.swap)) {
+            ops.push((m.op, m.swap));
+        }
+    }
+    for (op, swap) in ops {
+        let name = match (op, swap) {
+            (Op::Union, _) => "a ∪ b",
+            (Op::Intersection, _) => "a ∩ b",
+            (Op::Difference, false) => "a ∖ b",
+            (Op::Difference, true) => "b ∖ a",
+        };
+        let (x, y, ex, ey) = if swap {
+            (b, a, &c.b, &c.a)
+        } else {
+            (a, b, &c.a, &c.b)
+        };
+        let Ok(s) = attempt(|| k.boolean(op, x, y)) else {
+            continue;
+        };
+        let exact = Shape::bool(op, ex.clone(), ey.clone());
+        let holds = |p: Vec3| oracle::contains(&exact, p);
+        let marks: Vec<&crate::generate::Marked> = c
+            .exact
+            .marked
+            .iter()
+            .filter(|m| m.op == op && m.swap == swap)
+            .collect();
+        let clear: Vec<Vec3> = marks
+            .iter()
+            .filter(|m| m.across.is_none())
+            .map(|m| m.at)
+            .collect();
+        if !clear.is_empty() {
+            match placed(k, &s, &clear) {
+                Some(Ok(got)) => {
+                    let wrong: Vec<&Vec3> = clear
+                        .iter()
+                        .zip(&got)
+                        .filter(|(p, g)| holds(**p) != **g)
+                        .map(|(p, _)| p)
+                        .collect();
+                    checks.push(Check::taken(
+                        "B9",
+                        tally("marked points placed wrongly", wrong.len(), 0),
+                        &format!(
+                            "{name}: {} of {} marked points placed differently{}",
+                            wrong.len(),
+                            clear.len(),
+                            wrong.first().map_or(String::new(), |p| format!(": {p:?}"))
+                        ),
+                    ));
+                }
+                Some(Err(why)) => checks.push(Check::taken("B9", false, &why)),
+                None => {}
+            }
+        }
+        let on: Vec<(Vec3, Option<Vec3>)> = marks
+            .iter()
+            .filter(|m| m.across.is_some())
+            .map(|m| (m.at, m.across))
+            .collect();
+        if on.is_empty() {
+            continue;
+        }
+        let asked: Vec<Vec3> = on.iter().map(|x| x.0).collect();
+        match attempt(|| k.classify(&s, &asked)) {
+            Ok(sides) if sides.len() == on.len() => {
+                match boundary_tiers(k, &s, &on, &sides, holds) {
+                    Ok(at) => {
+                        let (ok, detail) = boundary_judged(&on, &sides, &at);
+                        checks.push(Check::taken("B41", ok, &format!("{name}: {detail}")));
+                    }
+                    Err(e) => checks.push(Check::taken("B41", false, &unplaced(&e.message()))),
+                }
+            }
+            Ok(sides) => checks.push(Check::taken(
+                "B41",
+                false,
+                &format!("{} answers for {} points", sides.len(), on.len()),
+            )),
+            Err(e) if e.outcome() == Outcome::Unsupported => {}
+            Err(e) => checks.push(Check::taken("B41", false, &unplaced(&e.message()))),
+        }
+    }
+    checks
 }
 
 /// Runs `cases` on `threads` threads, in case order.
@@ -5212,6 +5544,15 @@ pub fn run<K: Kernel<Solid: Clone + 'static>>(
 /// The words a check's or a case's tier takes, tightest first.
 pub const TIER_WORDS: [&str; 5] = ["1e-7", "1e-6", "1e-5", "1e-3", "fail"];
 
+/// The results of a case passed by a refusal, which measured nothing and so has no tier: of an
+/// input that must be refused, and of one where a refusal is allowed, as at a limit.
+pub const REFUSED_PASSES: [&str; 2] = ["refused-as-required", "refused-as-allowed"];
+
+/// Whether a case's result counts as passed: at the suite's tolerance, or by a due refusal.
+pub fn passed(result: &Value) -> bool {
+    *result == TIER_WORDS[0] || REFUSED_PASSES.iter().any(|r| result == r)
+}
+
 /// The version of what draws a test's shape files: part of each file's name, so a change here
 /// names new files. springrep-adapter's tests fail when springrep's `display` changes until it does.
 pub const ASSET_GENERATOR: &str = "10";
@@ -5253,16 +5594,39 @@ fn judge(v: &mut Value, c: &Case) {
             .position(|t| ch["tier"] == *t)
             .unwrap_or(4)
     };
-    let loosest = checks.iter().map(rank).max();
+    // A check the kernel could not be asked has no tier, and does not loosen the case's.
+    let loosest = checks
+        .iter()
+        .filter(|ch| ch["ran"] != false)
+        .map(rank)
+        .max();
+    // A refusal that passes measured nothing, so it has a result of its own and no tier.
+    let by_refusal = !checks.is_empty()
+        && checks.iter().all(|ch| {
+            ch["clause"] == "B18"
+                && ch["ok"] == true
+                && ch["detail"]
+                    .as_str()
+                    .is_some_and(|d| d.starts_with("refused"))
+        });
     let result = match (outcome.as_str(), loosest) {
+        ("pass", _) if by_refusal && c.refuse => REFUSED_PASSES[0],
+        ("pass", _) if by_refusal => REFUSED_PASSES[1],
         ("pass", _) => TIER_WORDS[0],
         ("fail", Some(r)) if r > 0 => TIER_WORDS[r],
         ("fail", _) => "fail",
         (other, _) => other,
     };
-    if result != TIER_WORDS[0] {
+    if result != TIER_WORDS[0] && !REFUSED_PASSES.contains(&result) {
         let failed: Vec<&Value> = checks.iter().filter(|ch| ch["ok"] == false).collect();
-        let why = match failed.iter().max_by_key(|ch| rank(ch)) {
+        // Every other check of an invalid solid follows from its invalidity, so B1 is named
+        // first; then the first failed check of the worst tier.
+        let worst = failed.iter().map(|ch| rank(ch)).max();
+        let first = failed
+            .iter()
+            .find(|ch| ch["clause"] == "B1")
+            .or_else(|| failed.iter().find(|ch| Some(rank(ch)) == worst));
+        let why = match first {
             Some(ch) if matches!(outcome.as_str(), "pass" | "fail") => format!(
                 "{}: {}",
                 ch["clause"].as_str().unwrap_or("?"),
@@ -5593,6 +5957,53 @@ mod tests {
         judge(&mut pass, &c);
         assert_eq!(pass["result"], "1e-7");
         assert!(pass["why"].is_null());
+
+        // A check that could not run neither passes nor loosens the case.
+        let unasked = json!({"clause": "Q11", "ok": null, "ran": false, "detail": "not run"});
+        let mut loose = json!({"outcome": "fail", "ops": [],
+                               "checks": [check("1e-5", true), unasked]});
+        judge(&mut loose, &c);
+        assert_eq!(loose["result"], "1e-5");
+    }
+
+    #[test]
+    fn a_cases_reason_names_validity_first_then_its_first_worst_check() {
+        let c = cases(1)
+            .into_iter()
+            .find(|c| !c.refuse && c.exact.sound.is_none())
+            .unwrap();
+        let check = |clause: &str, tier: &str| json!({"clause": clause, "ok": false, "tier": tier, "detail": "off", "measures": []});
+        let mut v = json!({"outcome": "fail", "ops": [], "checks": [
+            check("B2", "1e-5"), check("B9", "fail"), check("B23", "fail")]});
+        judge(&mut v, &c);
+        assert_eq!(v["why"], "B9: off");
+        let mut v = json!({"outcome": "fail", "ops": [], "checks": [
+            check("B2", "fail"), check("B1", "fail"), check("B23", "fail")]});
+        judge(&mut v, &c);
+        assert_eq!(v["why"], "B1: off");
+    }
+
+    #[test]
+    fn a_pass_by_refusal_has_a_result_of_its_own_and_no_tier() {
+        let all = cases(1);
+        let refused = |detail: &str| {
+            json!({"outcome": "pass", "ops": [], "checks": [
+                {"clause": "B18", "ok": true, "tier": "1e-7", "detail": detail}]})
+        };
+        let rejection = all.iter().find(|c| c.refuse).unwrap();
+        let mut v = refused("refused, invalid: crosses itself");
+        judge(&mut v, rejection);
+        assert_eq!(v["result"], "refused-as-required");
+        assert!(v["why"].is_null());
+        let limit = all.iter().find(|c| c.exact.at_limit.is_some()).unwrap();
+        let mut v = refused("refused at a limit, where either answer passes: failed: no");
+        judge(&mut v, limit);
+        assert_eq!(v["result"], "refused-as-allowed");
+        assert!(passed(&v["result"]));
+        // A rejection the kernel read and flagged invalid measured what it read.
+        let mut v = refused("read and found invalid: open shell");
+        judge(&mut v, rejection);
+        assert_eq!(v["result"], "1e-7");
     }
 
     #[test]
@@ -5946,6 +6357,146 @@ mod tests {
         ) -> Result<(), Refusal> {
             Err(Refusal::new(self.0, "could not loft"))
         }
+    }
+
+    /// A kernel that offers every function but casting a ray.
+    struct NoRays(Declines);
+
+    impl Kernel for NoRays {
+        type Solid = ();
+        fn supports(&self) -> Vec<String> {
+            let mut all = self.0.supports();
+            all.retain(|f| f != "raycast");
+            all
+        }
+        fn name(&self) -> String {
+            "no-rays".into()
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn tolerance(&self) -> f64 {
+            TOLERANCE
+        }
+        fn make(&mut self, p: &Primitive) -> Result<(), Refusal> {
+            self.0.make(p)
+        }
+        fn union(&mut self, a: &(), b: &()) -> Result<(), Refusal> {
+            self.0.union(a, b)
+        }
+        fn intersection(&mut self, a: &(), b: &()) -> Result<(), Refusal> {
+            self.0.intersection(a, b)
+        }
+        fn difference(&mut self, a: &(), b: &()) -> Result<(), Refusal> {
+            self.0.difference(a, b)
+        }
+        fn volume(&mut self, s: &()) -> Result<f64, Refusal> {
+            self.0.volume(s)
+        }
+        fn area(&mut self, s: &()) -> Result<f64, Refusal> {
+            self.0.area(s)
+        }
+        fn check(&mut self, s: &()) -> Result<Vec<String>, Refusal> {
+            self.0.check(s)
+        }
+        fn transform(&mut self, s: &(), m: [[f64; 4]; 3]) -> Result<(), Refusal> {
+            self.0.transform(s, m)
+        }
+        fn fillet(&mut self, s: &(), edges: &[Vec3], radius: f64) -> Result<(), Refusal> {
+            self.0.fillet(s, edges, radius)
+        }
+        fn chamfer(&mut self, s: &(), edges: &[Vec3], distance: f64) -> Result<(), Refusal> {
+            self.0.chamfer(s, edges, distance)
+        }
+    }
+
+    #[test]
+    fn a_scan_the_kernel_cannot_be_asked_is_recorded_as_not_run() {
+        let scans = cases(1)
+            .into_iter()
+            .filter_map(|c| c.exact.sound)
+            .find(|s| s.scans.iter().any(|sc| sc.curvature))
+            .unwrap()
+            .scans;
+        let mut k = NoRays(Declines(Kind::Failed));
+        let Err(not_run) = scans_run(&mut k, &(), &scans) else {
+            panic!("a kernel with no raycast was scanned");
+        };
+        let clauses: Vec<&Value> = not_run.iter().map(|v| &v["clause"]).collect();
+        assert_eq!(clauses[..2], [&json!("Q11"), &json!("Q12")]);
+        for v in &not_run {
+            assert_eq!(v["ran"], false);
+            assert!(v["ok"].is_null());
+            assert_eq!(v["detail"], "not run: the kernel has no raycast");
+        }
+        assert_eq!(scans_run(&mut k, &(), &[]).ok(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn every_marked_point_lies_where_its_case_says() {
+        let mut seen = [0; 2];
+        for c in cases(1) {
+            for m in &c.exact.marked {
+                let exact = if m.swap {
+                    Shape::bool(m.op, c.b.clone(), c.a.clone())
+                } else {
+                    Shape::bool(m.op, c.a.clone(), c.b.clone())
+                };
+                let holds = |p: Vec3| oracle::contains(&exact, p);
+                match m.across {
+                    None => {
+                        assert!(!oracle::near_boundary(holds, m.at, EXCUSED), "{}", c.id);
+                        seen[0] += 1;
+                    }
+                    Some(u) => {
+                        let off = |t: f64| [0, 1, 2].map(|k| m.at[k] + t * u[k]);
+                        assert!(holds(off(-TOLERANCE)) && !holds(off(TOLERANCE)), "{}", c.id);
+                        seen[1] += 1;
+                    }
+                }
+            }
+        }
+        assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+    }
+
+    #[test]
+    fn a_small_intersection_is_held_to_a_bound_that_tells_it_from_nothing() {
+        let mut seen = 0;
+        for c in cases(1).into_iter().filter(|c| c.exact.small_intersection) {
+            let (v, a) = (
+                c.exact.intersection_volume.unwrap(),
+                c.exact.intersection_area.unwrap(),
+            );
+            assert!(
+                v > 10.0 * volume_bound(a, v).now(),
+                "{}: {v} against {a}",
+                c.id
+            );
+            assert_eq!(c.exact.betti_intersection, Some([1, 0, 0]), "{}", c.id);
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn a_loft_through_holed_sections_has_a_tunnel_through_each_hole() {
+        let mut seen = Vec::new();
+        for c in cases(1) {
+            if c.family != "lofts-equal-holed-sections" {
+                continue;
+            }
+            let l = c.exact.loft.as_ref().unwrap();
+            let holes = l.profiles[0].loops.len() as u64 - 1;
+            assert!(holes > 0, "{}", c.id);
+            assert_eq!(loft_betti(l), [1, holes, 0], "{}", c.id);
+            seen.push(holes);
+        }
+        assert!(!seen.is_empty());
+        let smooth = cases(1)
+            .into_iter()
+            .find(|c| c.family == "lofts-smooth")
+            .unwrap();
+        assert_eq!(loft_betti(smooth.exact.loft.as_ref().unwrap()), [1, 0, 0]);
     }
 
     #[test]

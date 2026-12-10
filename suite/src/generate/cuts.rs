@@ -288,10 +288,25 @@ pub(super) fn box_past_cylinder_top(r: &mut Rng) -> Drawn {
     let r7 = 7f64.sqrt();
     let arc = (r7 / 4.0).pasin();
     let shared = 8.0 * arc - 1.5 * r7;
+    // Dropping the strip moves the union's volume and area by far less than their bounds, so
+    // from two tolerances wide it is asked for point by point, across its middle.
+    let marked = if s >= 2.0 * crate::run::TOLERANCE {
+        [1.5, 3.0, 4.5]
+            .map(|z| Marked {
+                op: Op::Union,
+                swap: false,
+                at: at(&f, [0.0, 4.0 + s / 2.0, z]),
+                across: Some(toward(&f, [-1.0, 0.0, 0.0])),
+            })
+            .to_vec()
+    } else {
+        Vec::new()
+    };
     let exact = Exact {
         intersection_volume: Some(6.0 * shared),
         intersection_area: Some(2.0 * shared + 6.0 * (r7 + 1.0 + 4.0 * arc)),
         betti_union: Some([1, 0, 0]),
+        marked,
         variant: Some("booleans/tolerance/box-a-hair-past-a-cylinder-top"),
         ..Default::default()
     };
@@ -432,12 +447,15 @@ fn rods(f: &Frame, big: f64, small: f64, d: f64) -> (Primitive, Primitive) {
 /// A rod of radius 5 along x crossed by a rod of radius 2 along y, its axis d above: through the
 /// middle, at 1.5, at 3, where the narrow rod touches the wide one's skin from inside at one node
 /// where the two loops of their meeting meet, and at 4, and 3 ± 10⁻⁹, 10⁻⁷ and 10⁻⁵; and an outer
-/// twin of radii 4 and 1.5 touching from outside at d = 5.5, and 5.5 ± 5·10⁻⁸ and 10⁻⁶.
+/// twin of radii 4 and 1.5 touching from outside at d = 5.5, and 5.5 ± 5·10⁻⁸ and 10⁻⁵. Within ten
+/// tolerances of touching the twins may share a lens or nothing; 10⁻⁵ past it they share one lens
+/// 10⁻⁵ thick, far under the operands' bound, or nothing at all, so the lens's pieces and a point
+/// in its middle are asked.
 pub(super) fn rod_node(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
     let (big, small, d) = if r.next_u64().is_multiple_of(3) {
-        let d = 5.5 + [0.0, 5e-8, -5e-8, 1e-6, -1e-6][pick(r, 5)];
+        let d = 5.5 + [0.0, 5e-8, -5e-8, 1e-5, -1e-5][pick(r, 5)];
         (4.0, 1.5, d)
     } else {
         let d = [
@@ -456,10 +474,25 @@ pub(super) fn rod_node(r: &mut Rng) -> Drawn {
     };
     let (a, b) = rods(&f, big, small, d);
     let gap = d - big - small;
+    let decided = big == 4.0 && !inside_the_band(gap) && gap != 0.0;
+    let (betti_intersection, marked) = match (decided, gap < 0.0) {
+        (true, true) => (
+            Some([1, 0, 0]),
+            vec![Marked::clear(
+                Op::Intersection,
+                false,
+                at(&f, [0.0, 0.0, big + gap / 2.0]),
+            )],
+        ),
+        (true, false) => (Some([0, 0, 0]), Vec::new()),
+        _ => (None, Vec::new()),
+    };
     let exact = Exact {
         intersection_volume: Some(crossing_rods(big, small, d)),
         distance: Some(gap.max(0.0)),
         betti_union: (gap.abs() < 1e-12).then_some([1, 0, 0]),
+        betti_intersection,
+        marked,
         variant: Some("booleans/degenerate/rod-crossing-a-wider-rod-touching-it-inside"),
         ..Default::default()
     };
@@ -526,9 +559,21 @@ pub(super) fn ball_beside_rod(r: &mut Rng) -> Drawn {
     };
     let reach = big + 3.0;
     let shaft = rod(at(&f, [d, 0.0, -reach]), at(&f, [d, 0.0, reach]), small);
+    // The equal ball and rod 10⁻³ off: the ball keeps a sliver past the rod's side, at the far
+    // side from the offset, which the operands' bound would pass missing.
+    let marked = if big == small && kept_across(d) {
+        vec![Marked::clear(
+            Op::Difference,
+            false,
+            at(&f, [d / 2.0 - big, 0.0, 0.0]),
+        )]
+    } else {
+        Vec::new()
+    };
     let exact = Exact {
         intersection_volume: Some(ball_and_rod(big, small, d)),
         distance: Some(0.0),
+        marked,
         variant: Some("booleans/overlap/ball-and-rod-off-axis"),
         ..Default::default()
     };

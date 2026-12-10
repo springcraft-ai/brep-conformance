@@ -99,8 +99,20 @@ pub(super) fn crossing_near_tangent(r: &mut Rng) -> (Primitive, Primitive, Exact
         4.0 * wa * wb * delta / 2.0 * theta.psin()
     };
     let volume = gauss(0.0, PI, 64, |t, wt| wt * f(t));
+    // A lens past the band must be kept, as one piece: the point midway through it.
+    let kept = kept_across(delta);
     let exact = Exact {
         intersection_volume: Some(volume),
+        betti_intersection: kept.then_some([1, 0, 0]),
+        marked: if kept {
+            vec![Marked::clear(
+                Op::Intersection,
+                false,
+                [0.0, 0.0, ra - delta / 2.0],
+            )]
+        } else {
+            Vec::new()
+        },
         ..Default::default()
     };
     (a, b, exact)

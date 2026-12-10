@@ -78,6 +78,9 @@ pub fn summary(results: &Value) -> String {
         let o = c["outcome"].as_str().unwrap_or("?").to_string();
         *fam.entry(f).or_default().entry(o).or_default() += 1;
         for ch in c["checks"].as_array().into_iter().flatten() {
+            if ch["ran"] == json!(false) {
+                continue;
+            }
             let e = clause
                 .entry(ch["clause"].as_str().unwrap_or("?").into())
                 .or_default();
@@ -218,7 +221,7 @@ pub const TIME_FLOOR_MS: f64 = 1e-3;
 
 /// A kernel's time over its passed (1e-7) cases with a time, so no other kernel's results move it:
 /// the geometric mean, each time held to at least [`TIME_FLOOR_MS`], and the median. Null when it
-/// passed no timed case.
+/// passed no timed case. A pass by refusal ran no operation to time, and is left out.
 pub(crate) fn kernel_times(cases: &[Value]) -> (Value, Value) {
     let mut ms: Vec<f64> = cases
         .iter()
@@ -408,7 +411,10 @@ pub fn flat(results: &Value, verified: bool, session: &Session) -> Value {
             row
         })
         .collect();
-    let passed = counts.get("1e-7").copied().unwrap_or(0);
+    let passed = rows
+        .iter()
+        .filter(|r| crate::run::passed(&r["result"]))
+        .count();
     let (geomean, median) = kernel_times(cases);
     // Where this run's files are published, when it wrote any: a case's `exports` keys follow it.
     let wrote = cases.iter().any(|c| c["exports"].is_object());
@@ -580,6 +586,13 @@ mod tests {
         let want = (2.0f64 * 8.0 * TIME_FLOOR_MS).cbrt();
         assert!((s["time_geomean_ms"].as_f64().unwrap() - want).abs() < 1e-12 * want);
         assert_eq!(s["time_median_ms"], 2.0);
+        // A pass by refusal counts toward the headline and not toward the time.
+        let refusals = json!({"cases": [case("1e-7", json!(4.0)),
+            case("refused-as-allowed", json!(0.0)), case("refused-as-required", json!(0.0)),
+            case("fail", json!(3.0))]});
+        let s = &flat(&refusals, false, &Session::default())["summary"];
+        assert_eq!(s["pass_1e7"], 0.75);
+        assert_eq!(s["time_geomean_ms"], 4.0);
         let none = json!({"cases": [case("fail", json!(3.0)), case("1e-7", Value::Null)]});
         let s = &flat(&none, false, &Session::default())["summary"];
         assert_eq!(

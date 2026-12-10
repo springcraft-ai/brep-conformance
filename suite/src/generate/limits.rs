@@ -1013,8 +1013,8 @@ mod tests {
             seen[usize::from(touches)] += 1;
         }
         assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
-        // The plate filleted within 10·ε of half its thickness, and the rim within 10⁻⁷ of its
-        // radius (10⁻⁴ under is clear), are at their limits.
+        // The plate filleted within 10·ε of half its thickness, and the rim within 10·ε of its
+        // radius (10⁻⁴ of it under is clear, and 10⁻⁷ of a radius past 10), are at their limits.
         let mut seen = [0usize; 2];
         for _ in 0..200 {
             let (_, f, _, e) = super::super::tight::plate_all_edges_at_half_thickness(&mut rng);
@@ -1025,7 +1025,7 @@ mod tests {
             let Primitive::Cylinder { radius, .. } = base else {
                 panic!("a cylinder");
             };
-            let near = radius - f.size <= 1e-6 * radius;
+            let near = radius - f.size <= 10.0 * crate::run::TOLERANCE;
             assert_eq!(e.at_limit.is_some(), near, "{} of {radius}", f.size);
         }
         assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
