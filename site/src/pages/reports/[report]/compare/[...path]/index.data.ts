@@ -3,6 +3,7 @@ import { readDoc } from '@/docs/source'
 import {
   boardSegment,
   leaderboard,
+  passes,
   type SuiteView,
   type AtLimit,
   type CaseRow,
@@ -161,7 +162,7 @@ export function propsOf(t: TestEntry, latest: Report[]): TestProps {
       passing: k.summary.passing,
       total: k.summary.total,
       rank: board.indexOf(r.identity.kernel),
-      worst: worst && worst.grade !== '1e-7' ? caseView(worst) : null,
+      worst: worst && !passes(worst.grade) ? caseView(worst) : null,
     })
   }
   const caseList = t.cases.flatMap((id): CaseOption[] => {

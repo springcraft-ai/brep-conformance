@@ -15,14 +15,14 @@ import {
   trailOf,
   value,
 } from './format'
-import type { Grade } from '@/data/results'
+import { passes, type Grade } from '@/data/results'
 import type { CaseOption, CheckView, KernelView, Props, TestProps } from './index.data'
 import { LevelPage } from './LevelPage'
 import type { Mark } from './scan'
+import { CaseChecks } from './CaseChecks'
 import { CaseKernels } from './CaseKernels'
 import { ScanView } from './ScanView'
 import { sectionFor } from './section'
-import { Why } from './Why'
 import './page.css'
 
 export const hydrate = true
@@ -143,24 +143,6 @@ function ChecksOf({ k }: { k: KernelView }) {
   )
 }
 
-// The checks a kernel failed on the case shown, each with what it found.
-function CaseChecks({ kernel, checks }: { kernel: string; checks: CheckView[] }) {
-  return (
-    <div className="bc-casechecks">
-      <p className="bc-body">Checks {kernel} failed on this case:</p>
-      {checks.map((c, i) => (
-        <div key={`${c.clause}-${i}`} className="bc-casechecks__row">
-          <span className="bc-clause">
-            <span className="bc-machine">{c.clause}</span>
-            <span className="bc-clause__promise">{c.promise}</span>
-          </span>
-          <Why text={c.detail} lines={2} />
-        </div>
-      ))}
-    </div>
-  )
-}
-
 // A kernel whose case put points on the wrong side, which its reason says, in a report that lists
 // no checks: a report written before the suite recorded where.
 const misplaces = (grade: Grade | null, why: string) => grade === 'fail' && /\bpoints?\b/i.test(why)
@@ -197,7 +179,7 @@ function CaseList({
       caseList.map((c, i) => [c.id, { n: String(i + 1).padStart(width, '0'), short: short[i]! }]),
     )
   }, [caseList])
-  const short = caseList.filter(c => c.grades.some(g => g !== null && g !== '1e-7'))
+  const short = caseList.filter(c => c.grades.some(g => g !== null && !passes(g)))
   const rows = only === 'short' && short.length ? short : caseList
   // Where every case must be refused, one line says so; else each such case is marked.
   const refuseAll = caseList.length > 0 && caseList.every(c => c.kind === 'rejection')

@@ -1,5 +1,6 @@
 import {
   GRADES,
+  passingOf,
   TIERS,
   worstGrade,
   type CaseTime,
@@ -97,8 +98,9 @@ function cellOf(counts: Counts, medianMs: number | null = null): Cell {
   return { grade: worstGrade(GRADES.filter((_, i) => counts[i]! > 0)), counts, medianMs }
 }
 
+// Its cases passed at 1e-7 or by refusal, as the headline counts them.
 export function passing(cell: Cell): number {
-  return cell.counts[0]!
+  return passingOf(cell.counts)
 }
 
 export function total(cell: Cell): number {

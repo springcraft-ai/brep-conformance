@@ -7,8 +7,11 @@ import {
   TIME_FLOOR_MS,
   compareRuns,
   compareVersions,
+  GRADES,
   leaderboard,
   parseReport,
+  passes,
+  passingOf,
   runSegment,
   selectedRuns,
   suiteView,
@@ -232,6 +235,118 @@ describe('summarize', () => {
     expect(s.passRate).toBe(0.25)
     expect(s.grades['1e-6']).toBe(1)
     expect(s.grades.unsupported).toBe(1)
+  })
+})
+
+describe('passes by refusal', () => {
+  const at = (id: string, result: string, time_ms = 1, kind = 'exact'): RawCase => ({
+    ...row(id, 't/a', 'pass', '1e-7', time_ms),
+    result,
+    kind,
+  })
+
+  it('reads both results as grades just after 1e-7, and as no tier', () => {
+    expect(GRADES.slice(0, 4)).toEqual([
+      '1e-7',
+      'refused-as-required',
+      'refused-as-allowed',
+      '1e-6',
+    ])
+    const r = parseReport(
+      raw('k', '1', [
+        at('a', 'refused-as-required', 0, 'rejection'),
+        at('b', 'refused-as-allowed'),
+      ]),
+    )
+    expect(r.cases.map(c => [c.grade, c.tier])).toEqual([
+      ['refused-as-required', null],
+      ['refused-as-allowed', null],
+    ])
+  })
+
+  it('counts both as passed toward the headline and per kind', () => {
+    const r = parseReport(
+      raw(
+        'k',
+        '1',
+        [
+          at('a', '1e-7'),
+          at('b', 'refused-as-required', 0, 'rejection'),
+          at('c', 'refused-as-allowed'),
+          at('d', 'refused'),
+          at('e', 'fail'),
+        ],
+        '3.0.1',
+      ),
+    )
+    const s = summarize(r.cases)
+    expect(s.passing).toBe(3)
+    expect(s.passRate).toBe(0.6)
+    expect(s.kinds.rejection).toEqual({ total: 1, passing: 1 })
+    expect(s.kinds.exact).toEqual({ total: 4, passing: 2 })
+    expect(passingOf(GRADES.map(g => s.grades[g]))).toBe(3)
+    expect(
+      ['1e-7', 'refused-as-required', 'refused-as-allowed'].every(g => passes(g as never)),
+    ).toBe(true)
+    expect(passes('refused')).toBe(false)
+  })
+
+  it('leaves both out of the time', () => {
+    const r = parseReport(
+      raw(
+        'k',
+        '1',
+        [
+          at('a', '1e-7', 4),
+          { ...at('b', 'refused-as-required', 1000, 'rejection'), step_ms: 1000 },
+          { ...at('c', 'refused-as-allowed', 1000), step_ms: 1000 },
+        ],
+        '3.0.1',
+      ),
+    )
+    const t = caseTime(r)!
+    expect([t.cases, t.headline, t.step]).toEqual([1, 4, null])
+    expect(caseTime(parseReport(raw('k', '1', [at('b', 'refused-as-allowed', 5)])))).toBeNull()
+  })
+
+  it('reads a 3.0.0 report, with refusals passed as 1e-7, as before', () => {
+    const r = parseReport(
+      raw(
+        'k',
+        '1',
+        [at('a', '1e-7', 2, 'rejection'), at('b', '1e-7', 8), at('c', '1e-6'), at('d', 'refused')],
+        '3.0.0',
+      ),
+    )
+    const s = summarize(r.cases)
+    expect([s.passing, s.passRate, s.kinds.rejection.passing]).toEqual([2, 0.5, 1])
+    expect(s.grades['refused-as-required'] + s.grades['refused-as-allowed']).toBe(0)
+    expect(Object.entries(s.grades).filter(([, n]) => n)).toEqual([
+      ['1e-7', 2],
+      ['1e-6', 1],
+      ['refused', 1],
+    ])
+    expect(caseTime(r)!.headline).toBe(4)
+  })
+})
+
+describe('checks not run', () => {
+  it('reads a check the kernel could not be asked as not run, with its detail', () => {
+    const r = parseReport(
+      raw('k', '1', [
+        {
+          ...row('a', 't/x', 'fail', 'fail'),
+          checks: [
+            { clause: 'Q11', ok: null, ran: false, tier: null, detail: 'not run: no raycast' },
+            { clause: 'B2', ok: false, tier: 'fail', detail: 'volume off' },
+          ],
+        },
+      ]),
+    )
+    expect(r.cases[0]!.checks.map(c => [c.clause, c.ran, c.tier, c.detail])).toEqual([
+      ['Q11', false, 'not run', 'not run: no raycast'],
+      ['B2', true, 'fail', 'volume off'],
+    ])
   })
 })
 

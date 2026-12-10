@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { passes } from '@/data/results'
 import { site } from '@/data/source'
 import { stepLabel } from './format'
 import { levelsOf, propsOf } from './index.data'
@@ -69,9 +70,8 @@ describe('propsOf', () => {
     expect(none.every(f => f === null)).toBe(true)
   })
 
-  it('gives a kernel no worst case exactly when every case passed at 1e-7', () => {
-    for (const p of pages)
-      for (const k of p.kernels) expect(k.worst === null).toBe(k.grade === '1e-7')
+  it('gives a kernel no worst case exactly when every case passed at 1e-7 or by refusal', () => {
+    for (const p of pages) for (const k of p.kernels) expect(k.worst === null).toBe(passes(k.grade))
   })
 
   it('lists every kernel with a report, in report order', () => {
@@ -83,7 +83,7 @@ describe('propsOf', () => {
       expect(p.caseList.length).toBe(p.cases)
       expect(new Set(p.caseList.map(c => c.id)).size).toBe(p.cases)
       p.kernels.forEach((k, i) => {
-        expect(p.caseList.filter(c => c.grades[i] === '1e-7').length).toBe(k.passing)
+        expect(p.caseList.filter(c => passes(c.grades[i] ?? null)).length).toBe(k.passing)
         if (k.worst) expect(p.caseList.find(c => c.id === k.worst!.id)?.grades[i]).toBe(k.grade)
       })
     }

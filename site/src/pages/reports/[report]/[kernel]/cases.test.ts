@@ -287,6 +287,29 @@ describe('byOperation', () => {
   })
 })
 
+describe('passes by refusal', () => {
+  const rows = unpackCases(
+    packCases([
+      row('r1', 'reject/bad/input', 'boolean', 'refused-as-required', null, 0, '', 'rejection'),
+      row('r2', 'fillets/round/edge', 'fillet', 'refused-as-allowed', null, 0),
+      row('r3', 'fillets/round/edge', 'fillet', 'refused', null, 3),
+    ]),
+  )
+
+  it('leaves them out of "below", the cases the headline counts against', () => {
+    expect(rows.filter(r => matches(r, { ...NO_FILTER, grade: 'below' })).map(r => r.id)).toEqual([
+      'r3',
+    ])
+  })
+
+  it('counts them as passed under their operation', () => {
+    expect(byOperation(rows).map(o => [o.operation, o.passing, o.total])).toEqual([
+      ['boolean', 1, 1],
+      ['fillet', 1, 2],
+    ])
+  })
+})
+
 describe('duration', () => {
   it('names the unit a reader would', () => {
     expect(duration(840)).toBe('840 ms')

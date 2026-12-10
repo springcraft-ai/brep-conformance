@@ -171,6 +171,14 @@ describe('requestLabel', () => {
   })
 })
 
+describe('a pass by refusal among the kernels', () => {
+  it('ranks with 1e-7, ahead of a kernel that built what it had to refuse', () => {
+    expect(kernelOrder([['fail', 'refused-as-required', '1e-7']], [0, 1, 2])).toEqual([1, 2, 0])
+    const drew = { glb: 'x.glb' }
+    expect(drawnBy([drew, drew], ['fail', 'refused-as-required'], [0, 1])).toBe(1)
+  })
+})
+
 describe('bannerOf', () => {
   const refusedAt = { op: 'chamfer', outcome: 'refused' }
   it('says whether a case that must be refused was', () => {
@@ -179,6 +187,21 @@ describe('bannerOf', () => {
       held: true,
     })
     expect(bannerOf('rejection', null, 'fail', null)?.text).toBe('Must refuse · built it')
+  })
+
+  it('says a pass by refusal refused as the case asks', () => {
+    expect(bannerOf('rejection', null, 'refused-as-required', refusedAt)).toEqual({
+      text: 'Must refuse · refused, as required',
+      held: true,
+    })
+    expect(bannerOf('exact', 'formed', 'refused-as-allowed', null)).toEqual({
+      text: 'Refused at the limit · either answer passes',
+      held: true,
+    })
+    expect(bannerOf('exact', null, 'refused-as-allowed', refusedAt)).toEqual({
+      text: 'May refuse · refused, as allowed',
+      held: true,
+    })
   })
 
   it('says either answer passes at a limit, and which was given', () => {

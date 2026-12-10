@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { gradeLabel } from '@/components/Grade'
 import { GRADES, type Grade } from '@/data/results'
 import { drawn, type Counts } from './model'
 import './bar.css'
@@ -46,7 +47,7 @@ export function TierBar({
             className="hm-bar__seg"
             data-grade={g}
             href={href(g)}
-            aria-label={`${g}: ${counts[i]!.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} cases, list them`}
+            aria-label={`${gradeLabel(g)}: ${counts[i]!.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} cases, list them`}
             style={fill(i)}
           />
         ) : (
@@ -55,7 +56,7 @@ export function TierBar({
             className="hm-bar__seg"
             data-grade={g}
             style={fill(i)}
-            title={total ? `${g}: ${counts[i]} of ${total}` : undefined}
+            title={total ? `${gradeLabel(g)}: ${counts[i]} of ${total}` : undefined}
           />
         ),
       )}

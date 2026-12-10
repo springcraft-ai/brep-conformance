@@ -1,5 +1,14 @@
 import type { Crumb } from '@/components'
-import { TIERS, type AtLimit, type Feature, type Grade, type Kind, type Tier } from '@/data/results'
+import {
+  passedByRefusal,
+  passes,
+  TIERS,
+  type AtLimit,
+  type Feature,
+  type Grade,
+  type Kind,
+  type Tier,
+} from '@/data/results'
 import { url } from '@/site/href'
 import { fileName } from './files'
 
@@ -56,8 +65,11 @@ export function caseFamilies(ids: readonly string[]): string[] {
   return new Set(families).size > 1 ? families : families.map(() => '')
 }
 
-// A grade's place among the tiers, best first; anything but a pass after every tier.
+// A grade's place among the tiers, best first; anything but a pass after every tier. A pass by
+// refusal ranks with 1e-7, as the headline counts it, so a kernel that refused an input it had to
+// refuse still ranks above one that built it.
 const tierOf = (g: Grade | null) => {
+  if (passedByRefusal(g)) return 0
   const t = TIERS.indexOf(g as Tier)
   return t < 0 ? TIERS.length : t
 }
@@ -164,8 +176,8 @@ export function requestLabel(f: Feature): string {
 }
 
 // A line over a case's drawing saying what the case asks of the kernel shown and what it did, for
-// a case that must be refused, one at a limit, or a refusal where a build was asked for; null for
-// any other.
+// a case that must be refused, one at a limit, a refusal the case allows, or a refusal where a build
+// was asked for; null for any other.
 export function bannerOf(
   kind: Kind | null,
   atLimit: AtLimit | null,
@@ -173,8 +185,8 @@ export function bannerOf(
   stop: { op: string; outcome: string } | null,
 ): { text: string; held: boolean } | null {
   if (grade === null) return null
-  const passed = TIERS.includes(grade as Tier)
-  const refused = stop?.outcome === 'refused'
+  const passed = TIERS.includes(grade as Tier) || passes(grade)
+  const refused = stop?.outcome === 'refused' || passedByRefusal(grade)
   if (kind === 'rejection') {
     if (passed) return { text: 'Must refuse · refused, as required', held: true }
     if (grade === 'fail') return { text: 'Must refuse · built it', held: false }
@@ -186,6 +198,8 @@ export function bannerOf(
     if (passed) return { text: 'Built at the limit · either answer passes', held: true }
     return { text: `At the limit · ${refused ? 'refused' : grade}`, held: false }
   }
+  if (grade === 'refused-as-allowed')
+    return { text: 'May refuse · refused, as allowed', held: true }
   if (grade === 'refused')
     return { text: `Must build · refused${stop ? ` at ${stop.op}` : ''}`, held: false }
   return null

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import type { ReactNode } from 'react'
-import { Annot, fmt, GitHubMark, GradeLabel, PageHead, Section } from '@/components'
+import { Annot, fmt, GitHubMark, GradeLabel, gradeLabel, PageHead, Section } from '@/components'
 import { repoName } from '@/data/kernels'
-import { GRADES, type Grade } from '@/data/results'
+import { GRADES, REFUSAL_PASSES, type Grade } from '@/data/results'
 import { url } from '@/site/href'
 import { TierBar } from '@/pages/_home/TierBar'
 import {
@@ -103,7 +103,9 @@ export default function ReportPage(props: Props) {
                   href={casesHref(next)}
                   onClick={e => show(e, next)}
                   aria-current={on || undefined}
-                  title={on ? 'show every grade' : `show the ${summary.grades[g]} ${g} cases`}
+                  title={
+                    on ? 'show every grade' : `show the ${summary.grades[g]} ${gradeLabel(g)} cases`
+                  }
                 >
                   <GradeLabel grade={g} />
                   <span className="rp-grade__n">{summary.grades[g]}</span>
@@ -118,7 +120,11 @@ export default function ReportPage(props: Props) {
           </div>
           <p className="rp-headline__line">
             <span className="rp-headline__value">{fmt.pct(summary.passRate)}</span>
-            <span>pass at 1e-7 mm, over all {summary.total} cases</span>
+            <span>
+              pass at 1e-7 mm
+              {REFUSAL_PASSES.some(g => summary.grades[g] > 0) && ' or by refusal'}, over all{' '}
+              {summary.total} cases
+            </span>
             {/* The suite's machine runs every kernel of a report; a run elsewhere says so here. */}
             {!env.verified && <span className="rp-unverified">unverified run</span>}
             {!props.registered && <span className="rp-unverified">no longer registered</span>}
