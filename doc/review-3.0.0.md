@@ -427,6 +427,10 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   closed form), labelled with the exact length and each kernel's answer. `distance` returns only a
   length, so the kernel's own points cannot be drawn without a protocol change; the same holds for
   the other scalar queries (volume, area, section area), whose page should show the region measured.
+- **Also, `section`:** it returns the curves' points, so the page can draw the kernel's own curves
+  in the plane against the expected outline (B35). On `queries/section-in-a-face`, kernel A returns
+  nothing for a plane lying in a box's face (expected the 10 × 20 rectangle) and only part of the
+  step's outline at its ledge (60 against the 20 × 20 square's 80); drawn, both are plain at once.
 - **Release:** a reporting and site change; no verdict moves.
 
 ## 25. `fillets/rides-a-hole-rim` holds its mirror, a solid rod, under the hole's name
