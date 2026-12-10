@@ -446,3 +446,20 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
 - **Fix:** rename, e.g. `fillets/ends-against-a-narrow-corner-chamfer`, and say in the description
   that the round is cut by the chamfer's plane. Case ids and verdicts do not change.
 - **Release:** 3.0.1, with item 16.
+
+## 27. A second round wider than the first: a refusal in one test, sound in another
+
+- **Seen on:** `fillets/two-calls-at-a-sharp-corner` cases 9–12 (second top edge rounded r2 > r1
+  after the first): every kernel builds, every kernel fails as "accepted an act the input does not
+  allow".
+- **Gap:** the second chain runs on round the first round's end, where the ball touches a flat face
+  and the first round along an arc of radius r1 < r2. `fillets/crossing-an-earlier-round` has the
+  same geometry turned 90° (upright edge rounded ρ, then a top edge r > ρ) and judges it as a chain
+  turning more tightly than the ball: sound, the runs exact, the corner open within limits. The two
+  disagree; api.md's rule for a chain that turns more tightly than the ball covers both.
+- **Fix:** make cases 9–12 sound like the crossing test (exact runs, the corner between the pivoting
+  ball's limits); keep a refusal allowed only for the hair (r2 = r1·(1 + 10⁻⁶), at the limit,
+  checked against item 22's margin). Check api.md's refusal table row "A radius too large for the
+  faces its ball must fit on" does not read as covering this. This reverses the advice given on
+  kernel A's matching issue.
+- **Release:** 3.0.1, contract wording with items 10, 11 and 14 if api.md needs it.
