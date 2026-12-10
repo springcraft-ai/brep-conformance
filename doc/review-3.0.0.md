@@ -326,3 +326,18 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   `constructions/sweep-heavily-twisted` is another: of 4, 16, 64 and 128 turns, its 8 cases drew
   no 64.
 - **Release:** 3.0.1, Tests fixed. Case ids change for the families touched.
+
+## 21. A sound check a kernel cannot be asked is skipped without a word
+
+- **Seen on:** `fillets/crossing-an-earlier-round`, case 1: kernel D's corner looks wrong but grades
+  1e-7.
+- **Gap:** inside the ball about the turn a sound case is judged only by its bounds (Q5 volume
+  between least and most, Q10 points between the pivot and the outer limit). The no-crease scan
+  (Q11) is what catches a wrong corner there, and it runs only for a kernel that offers `raycast`
+  and `normal`. kernel D offers neither, so Q11 never ran and nothing says so; kernels B and C were
+  scanned.
+- **Fix:** a sound case whose scans cannot run is graded no better than "unchecked" for that clause
+  (counted as not passed, or at least shown on the case page as "Q11 not run: kernel has no
+  raycast"). Also add the zone's surface to the B15-style point checks near the blend, so the corner
+  is checked by `classify` too.
+- **Release:** 3.0.1, Tests fixed.
