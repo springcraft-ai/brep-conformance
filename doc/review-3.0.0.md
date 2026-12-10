@@ -318,4 +318,6 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
 - **Fix:** where a test's cases choose among a few kinds, take the kinds in turn (case k gets kind k
   mod n) and draw only the sizes and placement at random, so every kind is covered in proportion.
   Check the other small tests with `pick` over kinds (e.g. the void, spheroid and loft tests).
+  `constructions/sweep-heavily-twisted` is another: of 4, 16, 64 and 128 turns, its 8 cases drew
+  no 64.
 - **Release:** 3.0.1, Tests fixed. Case ids change for the families touched.
