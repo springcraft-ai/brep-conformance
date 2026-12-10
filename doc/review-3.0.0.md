@@ -399,3 +399,24 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   section, from the same generator with the act fixed rather than drawn; each keeps its own case
   count. Case ids change for the split families; the changelog says so. Goes with item 20.
 - **Release:** 3.0.1, Tests fixed.
+
+## 24. The case page should show what each check looks at, and where it failed
+
+- **Seen on:** many cases in this review (groove mouth, crossing round, sphere poles, lemon and
+  apple, ball and rod): a failure the drawing cannot show, so the page looks like a pass.
+- **Gap:** the page lists checks as text and draws only the result. Nothing in the viewport says
+  what a check measured.
+- **Fix:** give every check a picture, recorded by the suite in the flat report and drawn on
+  selecting the check (failed ones shown by default):
+  - points (B9, B15, B22, B25, B32, B34, B36, Q9, Q10): the sample points, wrong ones in red (item
+    4);
+  - normals and joints (B30, B31, Q6): the places, with the expected normal and the kernel's answer;
+  - scans (Q11 to Q13): the scan lines across the blend, the crease found;
+  - measures (B2, B14, B0): the expected and the kernel's figure beside the solid, and where it
+    makes sense the expected solid as a ghost to compare;
+  - derived results (B6, B12, B17, B20, B44): the moved, read-back or rebuilt solid (item 3);
+  - validity (B1, B23, Q2): the open, overused or folded edges (item 17), and the checker's words;
+  - refusals (B18): the request drawn on the ghosted input (item 12);
+  - a check that did not run: said so, with why (item 21). Items 3, 4, 12, 17 and 21 are parts of
+    this; it is the one place they come together.
+- **Release:** a reporting and site change; no verdict moves.
