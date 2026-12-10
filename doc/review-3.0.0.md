@@ -346,3 +346,20 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   raycast"). Also add the zone's surface to the B15-style point checks near the blend, so the corner
   is checked by `classify` too.
 - **Release:** 3.0.1, Tests fixed.
+
+## 22. "A hair under" a limit is outside the limit's margin, yet scored as at the limit
+
+- **Seen on:** `fillets/down-the-crease-of-two-earlier-rounds`, case 1: kernel C and kernel E refuse
+  the second round (one with "no convergence") and pass by refusal at a limit.
+- **Gap:** the second radius is r·(1 − 1e-6) with r = 2, so 2e-6 mm under the limit. api.md's margin
+  is 10·ε = 1e-6 mm, measured as how far the result would move if the input were put onto the limit,
+  here about the radius change. So the case is outside the margin and must be built; only r′ = r
+  exactly (case 5) is at the limit. The matching "a hair over" case, r·(1 + 1e-6), is already scored
+  as a required refusal, so the two sides are treated differently.
+- **Also:** the same relative hair is used in `crowned_bar.rs` (0.8·(1 − 1e-6)), `pivot.rs`,
+  `rolling.rs` (three places), `rims.rs`, `conics.rs` and `cuts.rs`. Each needs checking against the
+  10·ε margin in the geometry, not as a ratio.
+- **Fix:** set `at_limit` only where the input is within 10·ε of the limit measured as api.md says;
+  for a hair outside it, either require the build (and its exact figures) or move the hair inside
+  the margin (e.g. 2e-7 mm) if the point of the case is the limit itself.
+- **Release:** 3.0.1, Tests fixed.
