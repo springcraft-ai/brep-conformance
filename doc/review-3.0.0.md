@@ -422,6 +422,11 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   - refusals (B18): the request drawn on the ghosted input (item 12);
   - a check that did not run: said so, with why (item 21). Items 3, 4, 12, 17 and 21 are parts of
     this; it is the one place they come together.
+- **Also, queries:** a `distance` case (e.g. `queries/distance-across-a-clearance-and-skew-rods`)
+  should draw the suite's own closest pair and the segment between them (it knows them from its
+  closed form), labelled with the exact length and each kernel's answer. `distance` returns only a
+  length, so the kernel's own points cannot be drawn without a protocol change; the same holds for
+  the other scalar queries (volume, area, section area), whose page should show the region measured.
 - **Release:** a reporting and site change; no verdict moves.
 
 ## 25. `fillets/rides-a-hole-rim` holds its mirror, a solid rod, under the hole's name
