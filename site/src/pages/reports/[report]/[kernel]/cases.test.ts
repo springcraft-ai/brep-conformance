@@ -46,6 +46,10 @@ function row(
     steps: [],
     failure: null,
     checks: [],
+    ops: [],
+    atLimit: null,
+    feature: null,
+    section: null,
   }
 }
 

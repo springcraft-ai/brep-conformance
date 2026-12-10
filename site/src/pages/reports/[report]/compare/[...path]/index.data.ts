@@ -4,11 +4,14 @@ import {
   boardSegment,
   leaderboard,
   type SuiteView,
+  type AtLimit,
   type CaseRow,
   type Check,
   type Failure,
+  type Feature,
   type Grade,
   type Kind,
+  type Plane,
   type Report,
   type TestEntry,
 } from '@/data/results'
@@ -23,8 +26,8 @@ import {
 import { clausesOf } from './definition'
 import { titleOf } from './format'
 
-// The failing points a page carries per check; the sample synthesizes at most a dozen.
-const MAX_POINTS = 64
+// The places a page carries per check; the suite records at most 32.
+const MAX_POINTS = 32
 
 export interface CheckView extends Check {
   promise: string
@@ -51,6 +54,22 @@ export interface CaseOption {
   // Why each kernel got its grade on this case, '' where it says nothing, and how it failed.
   whys: string[]
   failures: (Failure | null)[]
+  // The checks each kernel failed on this case, none where its report carries none.
+  checks: CheckView[][]
+  // The step each kernel stopped at without an answer, refused or otherwise, as `op` and how it
+  // ended; null where every step it ran finished.
+  stops: (Stop | null)[]
+  // The case's own terms, the same in every report: how it is judged, whether it lies at a limit,
+  // what a blend or an edit asks for, and the plane its drawing is best cut at.
+  kind: Kind | null
+  atLimit: AtLimit | null
+  feature: Feature | null
+  section: Plane | null
+}
+
+export interface Stop {
+  op: string
+  outcome: string
 }
 
 export interface KernelView {
@@ -102,15 +121,23 @@ export type Props = TestProps | LevelProps
 let docs: { clauses: Record<string, string> } | undefined
 const specs = () => (docs ??= { clauses: clausesOf(readDoc('contract.md')) })
 
+function checksOf(c: CaseRow): CheckView[] {
+  return c.checks.map(k => ({
+    ...k,
+    promise: specs().clauses[k.clause] ?? '',
+    points: k.points.slice(0, MAX_POINTS),
+    normals: k.normals.slice(0, MAX_POINTS),
+  }))
+}
+
 function caseView(c: CaseRow): CaseView {
-  return {
-    id: c.id,
-    checks: c.checks.map(k => ({
-      ...k,
-      promise: specs().clauses[k.clause] ?? '',
-      points: k.points.slice(0, MAX_POINTS),
-    })),
-  }
+  return { id: c.id, checks: checksOf(c) }
+}
+
+// The first step a kernel did not finish, where it stopped.
+function stopOf(c: CaseRow | undefined): Stop | null {
+  const s = c?.ops.find(o => o.outcome !== 'done')
+  return s ? { op: s.op, outcome: s.outcome } : null
 }
 
 export function propsOf(t: TestEntry, latest: Report[]): TestProps {
@@ -147,6 +174,12 @@ export function propsOf(t: TestEntry, latest: Report[]): TestProps {
         files: rows.map(c => (c?.glb || c?.steps.length ? { glb: c.glb, steps: c.steps } : null)),
         whys: rows.map(c => c?.why ?? ''),
         failures: rows.map(c => c?.failure ?? null),
+        checks: rows.map(c => (c ? checksOf(c) : [])),
+        stops: rows.map(stopOf),
+        kind: rows.find(Boolean)?.kind ?? null,
+        atLimit: rows.find(c => c?.atLimit)?.atLimit ?? null,
+        feature: rows.find(c => c?.feature)?.feature ?? null,
+        section: rows.find(c => c?.section)?.section ?? null,
       },
     ]
   })

@@ -4,34 +4,76 @@ import { Segmented } from '@/ds'
 import { Annot, fmt, GradeLabel, gradeLabel, GradeMark, PageHead, Table } from '@/components'
 import { url } from '@/site/href'
 import {
+  bannerOf,
   caseFamilies,
   drawnBy,
   kernelOrder,
   madeNoResult,
   point,
+  requestLabel,
   testName,
   trailOf,
   value,
 } from './format'
+import type { Grade } from '@/data/results'
 import type { CaseOption, CheckView, KernelView, Props, TestProps } from './index.data'
 import { LevelPage } from './LevelPage'
 import type { Mark } from './scan'
 import { CaseKernels } from './CaseKernels'
 import { ScanView } from './ScanView'
-import { sectionOf } from './section'
+import { sectionFor } from './section'
+import { Why } from './Why'
 import './page.css'
 
 export const hydrate = true
 
+// A place a check found the kernel wrong: a sample point on the wrong side, or a normal off.
 interface PointRow {
   i: number
   p: [number, number, number]
-  got: boolean
-  want: boolean
   clause: string
+  kernel: string
+  shape: string
 }
 
 const placed = (inside: boolean) => (inside ? 'inside' : 'outside')
+const normalText = (n: readonly number[] | null) => (n ? `normal ${point(n)}` : 'none: a crease')
+
+// The places a kernel's failed checks found it wrong, each once, as rows and as marks.
+function placesOf(checks: CheckView[]): { rows: PointRow[]; marks: Mark[] } {
+  const rows: PointRow[] = []
+  const marks: Mark[] = []
+  for (const c of checks) {
+    for (const q of c.points) {
+      rows.push({
+        i: rows.length,
+        p: q.p,
+        clause: c.clause,
+        kernel: placed(q.got),
+        shape: placed(q.want),
+      })
+      marks.push({ p: q.p, held: q.got })
+    }
+    for (const q of c.normals) {
+      rows.push({
+        i: rows.length,
+        p: q.p,
+        clause: c.clause,
+        kernel: normalText(q.got),
+        shape: normalText(q.want),
+      })
+      marks.push({ p: q.p, held: false, normal: { want: q.want, got: q.got } })
+    }
+  }
+  return { rows, marks }
+}
+
+// The case to open on, where the address names none: a case a kernel failed with places to mark,
+// else a case a kernel failed, else the first.
+function defaultCase(kernels: KernelView[], caseList: CaseOption[]): string {
+  const marked = kernels.find(k => k.worst?.checks.some(c => c.points.length || c.normals.length))
+  return marked?.worst?.id ?? kernels.find(k => k.worst)?.worst?.id ?? caseList[0]?.id ?? ''
+}
 
 // The case a link names: its number in the list, from 1, or its id.
 function caseAt(caseList: CaseOption[], v: string | null): CaseOption | null {
@@ -53,9 +95,17 @@ function KernelName({ k }: { k: KernelView }) {
   )
 }
 
-// The kernels whose worst case has points to show, in report order.
-function withPoints(kernels: KernelView[]): KernelView[] {
-  return kernels.filter(k => k.worst?.checks.some(c => c.points.length))
+// What a check weighed and counted, in a line.
+function weighed(c: CheckView): string {
+  const measures = c.measures.map(m => {
+    const ends =
+      m.got !== null && m.want !== null ? `${value(m.got)} against ${value(m.want)}, ` : ''
+    return `${m.measure} ${ends}off by ${value(m.error)} of ${value(m.bound)} ${m.unit}`
+  })
+  const counts = c.counts.map(
+    k => `${k.got} ${k.count}, ${k.limit} ${k.exact ? 'expected' : 'allowed'}`,
+  )
+  return [...measures, ...counts].join('; ')
 }
 
 function ChecksOf({ k }: { k: KernelView }) {
@@ -84,12 +134,8 @@ function ChecksOf({ k }: { k: KernelView }) {
                 </span>
               ),
             },
-            { key: 'measure', label: 'measure' },
-            { key: 'got', label: 'got', align: 'right', render: c => value(c.got) },
-            { key: 'want', label: 'want', align: 'right', render: c => value(c.want) },
-            { key: 'error', label: 'error', align: 'right', render: c => value(c.error) },
-            { key: 'bound', label: 'bound', align: 'right', render: c => value(c.bound) },
-            { key: 'unit', label: 'unit' },
+            { key: 'tier', label: 'holds at' },
+            { key: 'detail', label: 'what it found', render: c => weighed(c) || c.detail },
           ]}
         />
       </div>
@@ -97,9 +143,27 @@ function ChecksOf({ k }: { k: KernelView }) {
   )
 }
 
-// A kernel whose worst case put points on the wrong side, which its reason says: a failure of
-// validity or of a measurement misplaces none. Only then is there a point the report could list.
-const misplaces = (k: KernelView) => k.grade === 'fail' && /\bpoints?\b/i.test(k.why)
+// The checks a kernel failed on the case shown, each with what it found.
+function CaseChecks({ kernel, checks }: { kernel: string; checks: CheckView[] }) {
+  return (
+    <div className="bc-casechecks">
+      <p className="bc-body">Checks {kernel} failed on this case:</p>
+      {checks.map((c, i) => (
+        <div key={`${c.clause}-${i}`} className="bc-casechecks__row">
+          <span className="bc-clause">
+            <span className="bc-machine">{c.clause}</span>
+            <span className="bc-clause__promise">{c.promise}</span>
+          </span>
+          <Why text={c.detail} lines={2} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// A kernel whose case put points on the wrong side, which its reason says, in a report that lists
+// no checks: a report written before the suite recorded where.
+const misplaces = (grade: Grade | null, why: string) => grade === 'fail' && /\bpoints?\b/i.test(why)
 
 // Every case of the test against every kernel, one mark each. A row shows that case's shape.
 function CaseList({
@@ -135,8 +199,13 @@ function CaseList({
   }, [caseList])
   const short = caseList.filter(c => c.grades.some(g => g !== null && g !== '1e-7'))
   const rows = only === 'short' && short.length ? short : caseList
+  // Where every case must be refused, one line says so; else each such case is marked.
+  const refuseAll = caseList.length > 0 && caseList.every(c => c.kind === 'rejection')
+  const tag = (c: CaseOption) =>
+    refuseAll ? null : c.kind === 'rejection' ? 'must refuse' : c.atLimit ? 'at limit' : null
   return (
     <div className="bc-caselist">
+      {refuseAll && <p className="bc-annot bc-caselist__note">every case must be refused</p>}
       <Segmented
         label="cases"
         options={[
@@ -175,6 +244,7 @@ function CaseList({
                   >
                     <span className="bc-caselist__n">{label.get(c.id)!.n}</span>
                     {label.get(c.id)!.short && ` ${label.get(c.id)!.short}`}
+                    {tag(c) && <span className="bc-caselist__tag">{tag(c)}</span>}
                   </button>
                 </th>
                 {c.grades.map((g, i) => (
@@ -202,7 +272,6 @@ export default function ComparePage(props: Props) {
 
 function TestPage(props: TestProps) {
   const { suite, test, kernels, caseList } = props
-  const showable = withPoints(kernels)
   // The view is named by the address alone: ?kernel=<id>&case=<number>, or the case's id. Every
   // control here changes the address, and the page draws what it names.
   const [search, setSearch] = useUrlSearch()
@@ -219,34 +288,66 @@ function TestPage(props: TestProps) {
     [caseList, kernels],
   )
 
-  // Whose misplaced points show: the kernel the address names, where it failed a case; else the
-  // first kernel with points to show.
-  const current =
-    (asked >= 0 && kernels[asked]!.worst ? kernels[asked]! : null) ??
-    showable[0] ??
-    kernels.find(k => k.worst) ??
-    null
-  const shownId = picked?.id ?? current?.worst?.id ?? caseList[0]?.id ?? ''
+  const shownId = picked?.id ?? defaultCase(kernels, caseList)
   const shownCase = caseList.find(c => c.id === shownId) ?? null
   const numberOf = (id: string | undefined) => String(caseList.findIndex(c => c.id === id) + 1)
+  // Each kernel that refused a step of the case: it made no result there, even where refusing
+  // passes, so another kernel's result is drawn before its drawing. A case that must be refused
+  // draws only its input, the same whoever refused it.
+  const rejection = shownCase?.kind === 'rejection'
+  const refused = rejection ? [] : (shownCase?.stops.map(s => s?.outcome === 'refused') ?? [])
   // The address's kernel where it has a result to draw; else the best kernel that has one, and a
   // warning where the address named a kernel. One address always shows one drawing.
-  const drawn = shownCase ? drawnBy(shownCase.files, shownCase.grades, order, asked) : null
+  const drawn = shownCase ? drawnBy(shownCase.files, shownCase.grades, order, asked, refused) : null
   const files = drawn === null ? null : shownCase!.files[drawn]!
   // A drawing of a kernel that made no result holds only what it made before it stopped.
   const partial = drawn === null ? null : shownCase!.grades[drawn]!
-  const partialGrade = partial && madeNoResult(partial) ? partial : null
-  const wanted = asked
-  // A kernel's misplaced points belong to its worst case, so they show only over that shape.
-  const onWorst = current?.worst?.id === shownId
-  const rows: PointRow[] = useMemo(
-    () =>
-      ((onWorst && current?.worst?.checks) || [])
-        .flatMap(c => c.points.map(q => ({ ...q, clause: c.clause, i: 0 })))
-        .map((r, i) => ({ ...r, i })),
-    [current, onWorst],
+  const partialGrade =
+    partial && refused[drawn!] ? 'refused' : partial && madeNoResult(partial) ? partial : null
+  // The kernel the page is about: the one the address names, else the one drawn.
+  const selected = asked >= 0 ? asked : drawn
+  const name = (i: number) => kernels[i]!.kernel
+  const stopOf = (i: number) => shownCase?.stops[i] ?? null
+  const gradeOf = (i: number) => shownCase?.grades[i] ?? null
+  const checks = useMemo(
+    () => (selected !== null && shownCase?.checks[selected]) || [],
+    [selected, shownCase],
   )
-  const marks: Mark[] = useMemo(() => rows.map(r => ({ p: r.p, held: r.got })), [rows])
+  const { rows, marks } = useMemo(() => placesOf(checks), [checks])
+  // The best kernel on this test that ran the case, which the drawing would show but for a refusal.
+  const ranked = order.find(i => gradeOf(i) !== null) ?? -1
+  const by = (() => {
+    if (drawn === null) return null
+    const stop = stopOf(drawn)
+    if (asked >= 0 && asked !== drawn) {
+      const wrong = rejection && gradeOf(drawn) === 'fail' ? ', which it should have refused' : ''
+      return rejection
+        ? `${name(asked)} drew no input · the input as ${name(drawn)} builds it${wrong}`
+        : `${name(asked)} has no drawing · showing ${name(drawn)}’s`
+    }
+    if (asked < 0 && ranked >= 0 && ranked !== drawn && refused[ranked]) {
+      const what = stopOf(ranked)?.op ?? 'the case'
+      return `${name(ranked)} refused ${what} · showing ${name(drawn)}’s`
+    }
+    if (!partialGrade || rejection) return null
+    const at = stop ? ` at ${stop.op}` : ''
+    return `${name(drawn)} ${partialGrade}${at} · showing only what it made before it stopped`
+  })()
+  const said =
+    shownCase && selected !== null
+      ? bannerOf(shownCase.kind, shownCase.atLimit, gradeOf(selected), stopOf(selected))
+      : null
+  const request = shownCase?.feature ? requestLabel(shownCase.feature) : null
+  const banner = said && (
+    <div className="bc-scan__banner" data-held={String(said.held)}>
+      <span>
+        {selected !== null && `${name(selected)}: `}
+        {said.text}
+      </span>
+      {request && <small>asked: {request}</small>}
+    </div>
+  )
+  const flawed = checks.some(c => ['B1', 'B23', 'Q2'].includes(c.clause))
   const draw = (k: string) =>
     setSearch([
       ['kernel', k],
@@ -259,6 +360,10 @@ function TestPage(props: TestProps) {
     ])
   const failed = kernels.filter(k => k.worst)
   const checked = failed.filter(k => k.worst!.checks.length)
+  const unlisted =
+    selected !== null &&
+    checks.length === 0 &&
+    misplaces(gradeOf(selected), shownCase?.whys[selected] ?? '')
 
   return (
     <div className="fn-page tp">
@@ -273,27 +378,19 @@ function TestPage(props: TestProps) {
               focus={focus}
               onPick={setFocus}
               missing={partialGrade}
-              section={sectionOf(test)}
+              section={sectionFor(test, shownCase?.section ?? null)}
+              banner={banner}
+              flawed={flawed}
               // A warning, only where the drawing is not the whole result of the kernel selected:
               // another kernel's drawing stands in, or the drawing is partial.
-              by={
-                drawn === null ? null : wanted >= 0 && wanted !== drawn ? (
-                  <>
-                    {kernels[wanted]!.kernel} has no drawing · showing {kernels[drawn]!.kernel}’s
-                  </>
-                ) : partialGrade ? (
-                  <>
-                    {kernels[drawn]!.kernel} {partialGrade} · showing only what it made before it
-                    stopped
-                  </>
-                ) : null
-              }
+              by={by}
             />
-            {current && rows.length > 0 && (
+            {selected !== null && rows.length > 0 && (
               <div className="bc-points">
                 <p className="bc-body">
-                  Sample points {current.kernel} placed on the wrong side of the boundary in case{' '}
-                  <span className="bc-machine">{current.worst!.id}</span>. Select one to mark it.
+                  Where {name(selected)} was wrong in case{' '}
+                  <span className="bc-machine">{shownId}</span>: sample points on the wrong side,
+                  and normals off. Select one to mark it.
                 </p>
                 <div className="bc-points__scroll">
                   <Table<PointRow>
@@ -306,17 +403,20 @@ function TestPage(props: TestProps) {
                       { key: 'i', label: '#', align: 'right', render: r => r.i + 1 },
                       { key: 'p', label: 'point · mm', render: r => point(r.p) },
                       { key: 'clause', label: 'clause' },
-                      { key: 'got', label: 'kernel', render: r => placed(r.got) },
-                      { key: 'want', label: 'shape', render: r => placed(r.want) },
+                      { key: 'kernel', label: 'kernel' },
+                      { key: 'shape', label: 'shape' },
                     ]}
                   />
                 </div>
               </div>
             )}
-            {current && onWorst && rows.length === 0 && misplaces(current) && (
+            {unlisted && (
               <p className="bc-annot bc-points__none">
-                no points drawn: the report does not list where {current.kernel} misplaced them
+                no points drawn: the report does not list where {name(selected!)} misplaced them
               </p>
+            )}
+            {selected !== null && checks.length > 0 && (
+              <CaseChecks kernel={name(selected)} checks={checks} />
             )}
             {shownCase && (
               <div className="bc-thiscase">
@@ -327,7 +427,7 @@ function TestPage(props: TestProps) {
                   files={shownCase.files}
                   whys={shownCase.whys}
                   failures={shownCase.failures}
-                  selected={asked >= 0 ? asked : drawn}
+                  selected={selected}
                   onDraw={draw}
                 />
               </div>

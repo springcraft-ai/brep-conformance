@@ -47,22 +47,77 @@ function cdnFolder(
   return own.slice(0, -1)
 }
 
+export type Xyz = [number, number, number]
+
+// A sample point a check found the kernel placing on the wrong side: inside the solid or not, by
+// the kernel and by the exact shape.
 export interface FailPoint {
-  p: [number, number, number]
+  p: Xyz
   got: boolean
   want: boolean
 }
 
-// A failed check's numbers. The flat report does not carry checks yet, so rows have none.
-export interface Check {
-  clause: string
+// A place a check found the kernel's normal off: the normal expected and the kernel's, null for
+// none, as at a crease.
+export interface NormalPlace {
+  p: Xyz
+  want: Xyz | null
+  got: Xyz | null
+}
+
+// A value a check weighed: the error against its bound, with the kernel's value and the expected
+// where the check compares two.
+export interface Measure {
   measure: string
-  got: number
-  want: number
+  unit: string
   error: number
   bound: number
-  unit: string
+  got: number | null
+  want: number | null
+}
+
+// A count a check took, against the most there may be or, where `exact`, the number there must be.
+export interface Count {
+  count: string
+  got: number
+  limit: number
+  exact: boolean
+}
+
+// A check a case failed at the suite's tolerance, as the flat report carries it from suite 3.0.1;
+// earlier reports carry none.
+export interface Check {
+  clause: string
+  // The loosest tier it still holds at, or 'fail'.
+  tier: string
+  detail: string
+  measures: Measure[]
+  counts: Count[]
   points: FailPoint[]
+  normals: NormalPlace[]
+}
+
+// What a blend or an edit asks for: the act, the points naming its edges or faces, and its size.
+export interface Feature {
+  act: string
+  points: Xyz[]
+  size: number
+  radii: number[]
+}
+
+// How a case within 10·ε of a limit judges a build: by its closed forms, or as a valid solid. A
+// refusal there passes either way.
+export type AtLimit = 'formed'
+
+export interface Plane {
+  origin: Xyz
+  normal: Xyz
+}
+
+// One step of a case, as it ended.
+export interface Step {
+  op: string
+  outcome: string
 }
 
 export interface CaseRow {
@@ -86,6 +141,12 @@ export interface CaseRow {
   steps: string[]
   failure: Failure | null
   checks: Check[]
+  // Each step as it ended: where a kernel refused, and at what.
+  ops: Step[]
+  atLimit: AtLimit | null
+  feature: Feature | null
+  // The plane the case's drawing is best cut at, where the suite gives one.
+  section: Plane | null
 }
 
 // The adapter an official run used, at the commit the registry pinned; null on any other run.
@@ -213,6 +274,81 @@ function fileUrl(base: string | null, key: unknown, ext: string, at: string): st
   return `${base}/${key}`
 }
 
+const isXyz = (v: unknown): v is Xyz =>
+  Array.isArray(v) && v.length === 3 && v.every(x => typeof x === 'number' && Number.isFinite(x))
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+// The entries of a list `read` makes something of; anything else is left out, so a reader of an
+// older or newer report draws what it can.
+function each<T>(list: unknown, read: (o: Obj) => T | null): T[] {
+  if (!Array.isArray(list)) return []
+  return list.flatMap(v => {
+    const got = v && typeof v === 'object' && !Array.isArray(v) ? read(v as Obj) : null
+    return got === null ? [] : [got]
+  })
+}
+
+function checkOf(o: Obj): Check | null {
+  if (typeof o.clause !== 'string') return null
+  return {
+    clause: o.clause,
+    tier: typeof o.tier === 'string' ? o.tier : 'fail',
+    detail: typeof o.detail === 'string' ? o.detail : '',
+    measures: each(o.measures, m =>
+      typeof m.measure === 'string' && isNum(m.error) && isNum(m.bound)
+        ? {
+            measure: m.measure,
+            unit: typeof m.unit === 'string' ? m.unit : '',
+            error: m.error,
+            bound: m.bound,
+            got: isNum(m.got) ? m.got : null,
+            want: isNum(m.want) ? m.want : null,
+          }
+        : null,
+    ),
+    counts: each(o.counts, c =>
+      typeof c.count === 'string' && isNum(c.got) && (isNum(c.most) || isNum(c.want))
+        ? {
+            count: c.count,
+            got: c.got,
+            limit: isNum(c.want) ? c.want : (c.most as number),
+            exact: isNum(c.want),
+          }
+        : null,
+    ),
+    points: each(o.points, q =>
+      isXyz(q.p) && typeof q.got === 'boolean' && typeof q.want === 'boolean'
+        ? { p: q.p, got: q.got, want: q.want }
+        : null,
+    ),
+    normals: each(o.normals, q =>
+      isXyz(q.p) && (q.want === null || isXyz(q.want)) && (q.got === null || isXyz(q.got))
+        ? { p: q.p, want: q.want as Xyz | null, got: q.got as Xyz | null }
+        : null,
+    ),
+  }
+}
+
+function featureOf(v: unknown): Feature | null {
+  if (!v || typeof v !== 'object') return null
+  const f = v as Obj
+  if (typeof f.act !== 'string' || !isNum(f.size)) return null
+  return {
+    act: f.act,
+    points: Array.isArray(f.points) ? f.points.filter(isXyz) : [],
+    size: f.size,
+    radii: Array.isArray(f.radii) ? f.radii.filter(isNum) : [],
+  }
+}
+
+function planeOf(v: unknown): Plane | null {
+  const p = v as { origin?: unknown; normal?: unknown } | null | undefined
+  return p && isXyz(p.origin) && isXyz(p.normal) && Math.hypot(...p.normal) > 0
+    ? { origin: p.origin, normal: p.normal }
+    : null
+}
+
 function parseCase(v: unknown, at: string, base: string | null): CaseRow {
   const o = obj(v, at)
   const exports = obj(o.exports ?? {}, `${at}.exports`)
@@ -238,7 +374,15 @@ function parseCase(v: unknown, at: string, base: string | null): CaseRow {
       return url ? [url] : []
     }),
     failure: o.failure ? oneOf(o, 'failure', FAILURES, at) : null,
-    checks: [],
+    checks: each(o.checks, checkOf),
+    ops: each(o.ops, s =>
+      typeof s.op === 'string' && typeof s.outcome === 'string'
+        ? { op: s.op, outcome: s.outcome }
+        : null,
+    ),
+    atLimit: o.at_limit === 'formed' ? o.at_limit : null,
+    feature: featureOf(o.feature),
+    section: planeOf(o.section),
   }
 }
 

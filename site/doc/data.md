@@ -24,7 +24,10 @@ older link names stays as it was; a rerun on the same suite version replaces the
   ran or in a report from before it was recorded), each step's time (`ops`: `op`, `outcome`, `ms`),
   `cold`, whether the runner started a kernel for the case (null in a report from before it was
   recorded), the test's `group_median_ms` (cold cases included), and `exports`, the shape files the
-  kernel wrote for it.
+  kernel wrote for it. From suite 3.0.1 a row may also hold `checks`, the checks the case failed
+  with the points and normals where each found the kernel wrong; `feature`, what a blend or an edit
+  asks for; `at_limit`, on a case where either answer passes; and `section`, the plane its drawing
+  is best cut at. A report written before has none of them, and the site draws what it has.
 
 A test's URL segment is its path without the area, joined by dashes: `booleans/overlap/spheres` is
 `overlap-spheres` under `booleans`.
@@ -43,22 +46,34 @@ before `assets` existed takes that same address.
 
 A test's page shows a case as the selected kernel drew it: the kernel the address names, or with
 none named, the kernel that passed it at the best tier, a tie going to the higher on the
-leaderboard. A kernel that refused, crashed, timed out or does not offer the operation made no
-result, and its drawing holds only what it made before it stopped, such as one operand; the page
-shows it on its first view with a shape, and says it is partial. Where the selected kernel wrote no
-drawing at all, the best other drawing stands in, and the page says so. One address always shows one
-drawing. A table under the case has a row for each kernel: the files it wrote, which are its drawing
-and each STEP file, named by its solid's role where there are two; its result; and why it failed. A
-kernel's name shows its drawing. A kernel that wrote a STEP file and no drawing still has its STEP
-file offered.
+leaderboard, and a kernel that built the case before one that refused a step of it. A kernel that
+refused, crashed, timed out or does not offer the operation made no result, and its drawing holds
+only what it made before it stopped, such as one operand or the steps of a chain before the one it
+refused; the page opens on its result's view, empty, with what it started from faint behind it, and
+names the step it stopped at. A case that must be refused shows its input faint, never as a result,
+with the edges its request names marked; a line over the drawing says what the case asks and what
+the kernel did, there and on a case at a limit, and gives the request, such as "chamfer, distance
+−1.3". Where the selected kernel wrote no drawing at all, the best other drawing stands in, and the
+page says so. One address always shows one drawing. A table under the case has a row for each
+kernel: the files it wrote, which are its drawing and each STEP file, named by its solid's role
+where there are two; its result; and why it failed. A kernel's name shows its drawing. A kernel that
+wrote a STEP file and no drawing still has its STEP file offered.
 
 A file a report names is on the CDN: the run's publish step puts every file there before the report
 is published. Every file is a link in the page's own HTML, so it works before the page's script
 runs. A click fetches the file and saves it under its own name, since a browser will not download a
 file from another origin by a link alone; where the fetch fails, the file opens in a new tab.
 
-The report does not yet say who wrote a kernel's adapter, which functions a test calls, or a failed
-check's numbers and failing points, so the site shows none of them.
+Under the drawing are the checks the selected kernel failed on the case, and a table of the places
+they found it wrong: sample points on the wrong side, marked over the drawing, and normals off,
+drawn as the normal expected and the kernel's. Where a check of validity failed, the drawing's open,
+overused and folded edges are drawn in red, with a control to close in on them. A view of a result a
+check built again, such as the intersection of the moved operands, is offered beside the case's own
+where that check failed. A test whose results hide a void has a section control, cut at the case's
+own plane where it gives one, else across the test's axis.
+
+The report does not yet say who wrote a kernel's adapter, or which functions a test calls, so the
+site shows neither.
 
 ## Grades
 

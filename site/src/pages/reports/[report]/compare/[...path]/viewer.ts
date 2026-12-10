@@ -5,7 +5,7 @@ import { creasesOf, hasTangent, parseOverlay, parseViews, type GlbView, type Ove
 import { frameOf, overlayAt } from './scan'
 import type { Vec3 } from './vec'
 
-export { mountScan, type Ghost, type Mark, type Scene, type ScanHandle } from './scan'
+export { boxOf, mountScan, type Ghost, type Mark, type Scene, type ScanHandle } from './scan'
 
 export interface Loaded {
   views: GlbView[]

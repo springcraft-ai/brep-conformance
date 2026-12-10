@@ -60,6 +60,8 @@ A case's fields:
 | `test`       | The path of the test it belongs to                                                                                                                                                                            |
 | `family`     | The family that drew it                                                                                                                                                                                       |
 | `kind`       | `exact`, `sound` or `rejection`: how it is judged, as [process.md](process.md) describes                                                                                                                      |
+| `at_limit`   | On a case within `10·ε` of a limit, where a refusal passes: `formed`, a build judged by the closed forms                                                                                                      |
+| `section`    | On a boolean case where one operand's box holds the other's: the plane its drawing is best cut at to show a void, as `origin` and `normal`                                                                    |
 | `outcome`    | `pass`, `fail`, `unsupported`, `refused`, `timeout` or `crash`                                                                                                                                                |
 | `result`     | The tier it passes at, `1e-7`, `1e-6`, `1e-5` or `1e-3`; else its outcome                                                                                                                                     |
 | `why`        | Where the result is not `1e-7`: the failed clause and its detail, or the error                                                                                                                                |
@@ -113,6 +115,13 @@ counted:
 - `detail`: a few words saying what the check was of, followed by a sentence made from those
   numbers. A check that is only a yes or no, such as whether an input was refused, has the sentence
   only.
+- `points`: where a check of sample points (B9, B15, B22, B25, B32, B34, B36, B43) found the kernel
+  placing them wrongly, the first 32 of them, those excused near the boundary left out: each with
+  its `p`, where the kernel was asked, the kernel's answer as `got` and the exact one as `want`,
+  `true` for inside. Absent where it placed none wrongly.
+- `normals`: where a check of normals (B30, B31, Q6) found the kernel's normal off, the first 32
+  places: each with its `p`, the normal expected as `want` and the kernel's as `got`, either null
+  for none, as at a crease. Absent where none is off.
 
 ## Reports
 
@@ -135,7 +144,12 @@ it was recorded), `ops` (each step's `op`, `outcome` and `ms`, as the results fi
 `cold` (null for a results file written before it was recorded), `asset`, its test's
 `group_median_ms` (over every answered case of the test, cold ones included),
 `group_low_confidence`, and, where files were drawn, `exports`: the `glb` key and the list of `step`
-keys, below the kernel's folder of [Assets](#assets).
+keys, below the kernel's folder of [Assets](#assets). From suite 3.0.1 a row may also carry, each
+absent where it does not apply and from earlier reports: `at_limit` and `section`, as the results
+file has them; `feature`, the request of a blend or an edit (its `act`, the `points` naming edges or
+faces, its `size`, and `radii` where it has several); and `checks`, the checks that failed, each
+with its `clause`, `tier`, `detail`, `measures` and `counts`, and its `points` and `normals` where
+it has them, as the results file has them.
 
 With `--bench DIR --run ID`, where `DIR` is the folder a benchmark session left beside the results
 ([bench/README.md](../bench/README.md)) and `ID` its workflow run and attempt, the report also
@@ -236,7 +250,14 @@ not offer [`display`](api.md#display) draws nothing, so its cases have no GLB, a
 files changes. A test in springrep's adapter pins it to a fingerprint of what springrep's `display`
 draws, and fails when that drifts.
 
-A view's subject is the kernel's own result where the case's runner kept one. The runner keeps a
+A view's subject is the kernel's own result where the case's runner kept one. A feature's or a
+chain's `after` view, and a blend of a solid read, show only what the kernel made: a chain stopped
+part way shows what it made before the step it stopped at, and a kernel that made nothing leaves the
+view empty. A view marked `derived` shows a result a check builds and then judges beside the
+case's own, and is written only where one of the clauses it lists failed: the intersection of the
+moved operands (B6, B12) or the act on the moved solid (B16), each moved back by the kernel's
+[`transform`](api.md#transform) by the view's `unmove`; a result read back from STEP (B17); and
+the intersection asked for again (B20) or the act on a solid made afresh (B44). The runner keeps a
 boolean's four results and operands, a feature's or chain's result, a moved solid, a split's pieces,
 a boolean of many, a mirror join, a sewn solid, the solid a STEP file was read as, a smooth loft,
 and a blend that no one shape is right for. A case of those last kinds opens on a view of the

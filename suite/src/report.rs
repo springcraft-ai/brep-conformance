@@ -308,6 +308,19 @@ pub fn session(dir: &std::path::Path, kernel: &str, run: &str) -> Result<Session
     })
 }
 
+/// A check that failed, as the results site reads it: what it weighed and counted, its sentence,
+/// and where it found the kernel wrong.
+fn failed_check(ch: &Value) -> Value {
+    let mut v = json!({"clause": ch["clause"], "tier": ch["tier"], "detail": ch["detail"],
+                       "measures": ch["measures"], "counts": ch["counts"]});
+    for key in ["points", "normals"] {
+        if ch[key].is_array() {
+            v[key] = ch[key].clone();
+        }
+    }
+    v
+}
+
 /// One run as the results site reads it: who ran what and where, the totals, and one row per case
 /// with its tier, the reason it is not a pass, its time and its group's median. `verified` says the
 /// run came from the suite's own benchmark machine; `session` is what that machine recorded.
@@ -366,6 +379,31 @@ pub fn flat(results: &Value, verified: bool, session: &Session) -> Value {
             let ex = &c["exports"];
             if ex.is_object() {
                 row["exports"] = json!({"glb": ex["glb"], "step": ex["step"]});
+            }
+            for key in ["at_limit", "section"] {
+                if !c[key].is_null() {
+                    row[key] = c[key].clone();
+                }
+            }
+            // What a blend or an edit asks for, so a reader sees the request whether or not it was
+            // made.
+            let f = &c["feature"];
+            if f.is_object() {
+                let mut asked = json!({"act": f["act"], "points": f["points"], "size": f["size"]});
+                if !f["radii"].is_null() {
+                    asked["radii"] = f["radii"].clone();
+                }
+                row["feature"] = asked;
+            }
+            let failed: Vec<Value> = c["checks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|ch| ch["ok"] == false)
+                .map(failed_check)
+                .collect();
+            if !failed.is_empty() {
+                row["checks"] = Value::Array(failed);
             }
             row
         })
@@ -475,6 +513,38 @@ mod tests {
             (a["step_ms"].clone(), b["step_ms"].clone()),
             (json!(8.0), Value::Null)
         );
+    }
+
+    #[test]
+    fn a_flat_report_carries_each_case_s_request_limit_section_and_failed_checks() {
+        let failed = json!({"clause": "B9", "ok": false, "tier": "fail", "detail": "d",
+            "measures": [], "counts": [{"count": "sample points placed wrongly", "got": 2,
+            "most": 1}], "points": [{"p": [1.0, 2.0, 3.0], "got": true, "want": false}]});
+        let held = json!({"clause": "B1", "ok": true, "tier": "1e-7", "detail": "",
+            "measures": [], "counts": []});
+        let results = json!({"cases": [
+            {"id": "a", "test": "t", "result": "fail", "kind": "exact", "checks": [held, failed],
+             "at_limit": "formed", "section": {"origin": [0.0, 0.0, 0.0],
+             "normal": [0.0, 0.0, 1.0]}, "feature": {"act": "chamfer",
+             "points": [[1.0, 0.0, 0.0]], "size": -1.5, "pull": null}},
+            {"id": "b", "test": "t", "result": "1e-7", "kind": "exact", "checks": [held]},
+        ]});
+        let flat = flat(&results, false, &Session::default());
+        let [a, b] = [&flat["cases"][0], &flat["cases"][1]];
+        // Only the checks that failed travel, each with where it found the kernel wrong.
+        assert_eq!(a["checks"].as_array().unwrap().len(), 1);
+        assert_eq!(a["checks"][0]["clause"], "B9");
+        assert_eq!(a["checks"][0]["points"][0]["p"], json!([1.0, 2.0, 3.0]));
+        assert!(a["checks"][0].get("ok").is_none());
+        assert_eq!(a["at_limit"], "formed");
+        assert_eq!(a["section"]["normal"], json!([0.0, 0.0, 1.0]));
+        assert_eq!(
+            a["feature"],
+            json!({"act": "chamfer", "points": [[1.0, 0.0, 0.0]], "size": -1.5})
+        );
+        for key in ["checks", "at_limit", "section", "feature"] {
+            assert!(b.get(key).is_none(), "{key}");
+        }
     }
 
     #[test]

@@ -3,14 +3,16 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Checkbox, Menu, Segmented } from '@/ds'
 import { Annot } from '@/components'
 import { zoomKeyOf } from './format'
+import { allFlaws, flawWords } from './flaws'
 import type { Mark, ScanHandle } from './scan'
-import type { Axis } from './section'
+import type { Section } from './section'
 import type { Loaded } from './viewer'
 import {
   firstView,
   ghostsOf,
   keysOf,
   operandsLabel,
+  REFUSED_INPUT,
   shownOverlay,
   subjectOf,
   toneKeyOf,
@@ -37,9 +39,15 @@ export function ScanView({
   by,
   missing = null,
   section = null,
+  banner = null,
+  flawed = false,
 }: {
-  // The axis this test's drawings can be cut across to show what their outside hides, or null.
-  section?: Axis | null
+  // The axis or plane this case's drawing can be cut across to show what its outside hides.
+  section?: Section | null
+  // What the case asks of the kernel shown and what it did, over the drawing.
+  banner?: ReactNode
+  // A check of validity failed: look for the mesh's open, overused and folded edges.
+  flawed?: boolean
   // Why the drawing kernel has no result to show, as its grade, where it made none.
   missing?: string | null
   glb: string | null
@@ -75,6 +83,7 @@ export function ScanView({
   const [cut, setCut] = useState(false)
   const [points, setPoints] = useState(true)
   const [box, setBox] = useState(true)
+  const [showFlaws, setShowFlaws] = useState(true)
   const o = loaded?.overlay
   const hasPoints = !!(
     o?.points.length ||
@@ -95,34 +104,47 @@ export function ScanView({
   const shown = useMemo(() => {
     if (!views.length) return -1
     const i = viewName === null ? -1 : views.findIndex(v => v.name === viewName)
-    // A drawing opens on its first view with a shape: a partial one may have shapes in no other.
-    return i < 0 ? firstView(views) : i
+    // A drawing opens on its first view with a shape; a kernel that made no result opens on its
+    // result's view, empty, with what it started from faint behind it.
+    return i >= 0 ? i : missing ? 0 : firstView(views)
   }, [views, viewName, missing])
   const view = shown < 0 ? null : views[shown]!
+  // The input a case must refuse is no result: it is drawn faint, as a ghost.
+  const asked = view?.name === REFUSED_INPUT
   const subject = useMemo(() => (view ? subjectOf(view) : null), [view])
-  const tones = useMemo(() => (view ? tonesOf(view) : null), [view])
-  const toneKey = view ? toneKeyOf(view) : null
-  // A view a kernel that made no result left empty, where a ghost alone would read as the result:
-  // show neither. A kernel that passed made every view, so its empty view is an empty result.
+  const tones = useMemo(() => (view && !asked ? tonesOf(view) : null), [view, asked])
+  const toneKey = view && !asked ? toneKeyOf(view) : null
+  // A view a kernel that made no result left empty: no result, though what it started from shows
+  // faint behind it. A kernel that passed made every view, so its empty view is an empty result.
   const noResult = !!missing && !!view && !subject?.triangles.length
-  const ghosts = useMemo(
-    () => (view && operands && !noResult ? ghostsOf(views, view) : []),
-    [views, view, operands, noResult],
+  const ghosts = useMemo(() => {
+    if (view && asked) return [{ ...subjectOf(view), tone: 0 as const, over: true }]
+    return view && operands ? ghostsOf(views, view) : []
+  }, [views, view, operands, asked])
+  const toggle = view && !asked ? operandsLabel(views, view) : null
+  // Where a check of validity failed, the subject's broken edges.
+  const flaws = useMemo(
+    () =>
+      flawed && view && !asked
+        ? allFlaws(view.solids.filter(s => !s.role.startsWith('ghost')).map(s => s.shape))
+        : null,
+    [flawed, view, asked],
   )
-  const toggle = view && !noResult ? operandsLabel(views, view) : null
+  const flawText = flaws ? flawWords(flaws) : ''
   // The controls under the frame stay as the last drawing set them while the next one loads, so
   // what follows the frame does not move up and back on every case.
-  // A partial drawing's empty views cannot be chosen: there is nothing in them to see.
+  // A partial drawing's empty views cannot be chosen, but for the result's, which it opens on.
   const row = {
-    views: views.map(v => ({
+    views: views.map((v, i) => ({
       name: v.name,
-      empty: !!missing && !subjectOf(v).triangles.length,
+      empty: !!missing && i > 0 && !subjectOf(v).triangles.length,
     })),
     name: view?.name ?? '',
     toggle,
     hasPoints,
     hasBox,
     hasSmooth,
+    flawText,
   }
   const kept = useRef(row)
   if (status !== 'loading') kept.current = row
@@ -180,6 +202,7 @@ export function ScanView({
         frame,
         zebra: zebra ? DENSITIES[zebra] : 0,
         section: cut ? section : null,
+        flaws: showFlaws && flaws?.segments.length ? flaws.segments : undefined,
       }
       if (handle.current) return handle.current.set(scene)
       try {
@@ -191,11 +214,18 @@ export function ScanView({
     return () => {
       live = false
     }
-  }, [loaded, tones, ghosts, marks, overlay, noGpu, zebra, cut, section])
+  }, [loaded, tones, ghosts, marks, overlay, noGpu, zebra, cut, section, flaws, showFlaws])
 
   useEffect(() => handle.current?.focus(focus), [focus, loaded, marks])
 
-  const triangles = subject ? subject.triangles.length / 3 : 0
+  const triangles = subject && !asked ? subject.triangles.length / 3 : 0
+  const zoomToFlaws = () => {
+    if (!flaws?.segments.length) return
+    void import('./viewer').then(v => {
+      const b = v.boxOf(flaws.segments)
+      if (b) handle.current?.zoomTo(b)
+    })
+  }
 
   useEffect(
     () => () => {
@@ -212,7 +242,15 @@ export function ScanView({
     noGpu || (((status !== 'ready' && status !== 'loading') || hollow) && !marks.length && !ghosted)
   const state = {
     loading: 'loading shape',
-    ready: loaded ? (hollow ? (noResult ? `no result · ${missing}` : 'result · empty') : '') : '',
+    ready: loaded
+      ? asked
+        ? 'the input asked about · no result'
+        : hollow
+          ? noResult
+            ? `no result · ${missing}`
+            : 'result · empty'
+          : ''
+      : '',
     missing: 'shape not published yet',
     unreadable: 'shape file unreadable',
     undrawn: 'no kernel drew this case',
@@ -244,7 +282,10 @@ export function ScanView({
             </Annot>
           </div>
         )}
-        <div className="bc-scan__tl">{by && <span className="bc-scan__by">{by}</span>}</div>
+        <div className="bc-scan__tl">
+          {banner}
+          {by && <span className="bc-scan__by">{by}</span>}
+        </div>
         {state && (
           <div className="bc-scan__tr">
             <Annot>{state}</Annot>
@@ -293,6 +334,19 @@ export function ScanView({
           {section !== null && (
             <Checkbox tone="void" checked={cut} onChange={setCut} label="section" />
           )}
+          {shownRow.flawText && (
+            <>
+              <Checkbox
+                tone="void"
+                checked={showFlaws}
+                onChange={setShowFlaws}
+                label={shownRow.flawText}
+              />
+              <button type="button" className="bc-views__zoom sc-focus" onClick={zoomToFlaws}>
+                zoom to them
+              </button>
+            </>
+          )}
           <span className="bc-views__zebra">
             <Menu
               label="zebra stripes"
@@ -333,14 +387,25 @@ export function ScanView({
               <i className={`bc-key bc-key--${k.mark}`} /> {k.label}
             </span>
           ))}
-          {marks.some(m => m.held) && (
+          {marks.some(m => !m.normal && m.held) && (
             <span>
               <i className="bc-key bc-key--held" /> placed inside, belongs outside
             </span>
           )}
-          {marks.some(m => !m.held) && (
+          {marks.some(m => !m.normal && !m.held) && (
             <span>
               <i className="bc-key bc-key--missed" /> placed outside, belongs inside
+            </span>
+          )}
+          {marks.some(m => m.normal) && (
+            <span>
+              <i className="bc-key bc-key--normal" /> normal off: expected grey, the kernel’s red,
+              filled where it gave none
+            </span>
+          )}
+          {flaws && flawText && showFlaws && (
+            <span>
+              <i className="bc-key bc-key--flaw" /> broken edges
             </span>
           )}
         </div>

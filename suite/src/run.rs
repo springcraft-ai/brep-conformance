@@ -275,7 +275,8 @@ const EXCUSED: f64 = 10.0 * TOLERANCE;
 
 /// Points the kernel placed: how many it placed otherwise than `truth`, the exact solid `holds`
 /// does, leaving out the points within [`EXCUSED`] of its boundary; and how many it placed
-/// otherwise there, excused. B9, B15, B22, B25, B32, B34 and B36 count this way.
+/// otherwise there, excused. B9, B15, B22, B25, B32, B34 and B36 count this way. The first
+/// [`MARKED`] points placed wrongly, those excused left out, go with the next check recorded.
 fn misplaced(
     pts: &[Vec3],
     got: &[bool],
@@ -283,15 +284,20 @@ fn misplaced(
     holds: impl Fn(Vec3) -> bool,
 ) -> (usize, usize) {
     let (mut off, mut excused) = (0, 0);
-    for ((&p, g), t) in pts.iter().zip(got).zip(truth) {
+    let mut wrong = Vec::new();
+    for ((&p, &g), &t) in pts.iter().zip(got).zip(truth) {
         if g != t {
             if oracle::near_boundary(&holds, p, EXCUSED) {
                 excused += 1;
             } else {
                 off += 1;
+                if wrong.len() < MARKED {
+                    wrong.push(json!({"p": p, "got": g, "want": t}));
+                }
             }
         }
     }
+    PLACES.with(|m| m.borrow_mut().points = wrong);
     (off, excused)
 }
 
@@ -510,10 +516,12 @@ struct Check {
     tier: &'static str,
     measures: Value,
     counts: Value,
+    places: Places,
 }
 
 impl Check {
-    /// A check of `clause` with verdict `ok`, taking what was weighed and counted since the last.
+    /// A check of `clause` with verdict `ok`, taking what was weighed, counted and found wrong
+    /// since the last.
     fn taken(clause: &'static str, ok: bool, note: &str) -> Check {
         let tier = tier_of(ok);
         let (measures, counts, detail) = weighed(note);
@@ -524,12 +532,15 @@ impl Check {
             tier,
             measures,
             counts,
+            places: Places::taken(),
         }
     }
 
     fn to_json(&self) -> Value {
-        json!({"clause": self.clause, "ok": self.ok, "tier": self.tier,
-               "measures": self.measures, "counts": self.counts, "detail": self.detail})
+        self.places.clone().onto(
+            json!({"clause": self.clause, "ok": self.ok, "tier": self.tier,
+                   "measures": self.measures, "counts": self.counts, "detail": self.detail}),
+        )
     }
 }
 
@@ -555,6 +566,38 @@ thread_local! {
     /// What the current check has counted.
     static COUNTS: std::cell::RefCell<Vec<Counted>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// Where the current check found the kernel wrong.
+    static PLACES: std::cell::RefCell<Places> =
+        const { std::cell::RefCell::new(Places { points: Vec::new(), normals: Vec::new() }) };
+}
+
+/// The most places a check records where the kernel was wrong.
+const MARKED: usize = 32;
+
+/// Where a check found the kernel wrong, for a reader to see: each sample point it placed on the
+/// wrong side, as `p`, the kernel's `got` and the exact `want` (inside or not), and each place its
+/// normal is off, as `p` and the `want` and `got` normals, null for none.
+#[derive(Clone, Debug, Default)]
+struct Places {
+    points: Vec<Value>,
+    normals: Vec<Value>,
+}
+
+impl Places {
+    fn taken() -> Places {
+        PLACES.with(|m| std::mem::take(&mut *m.borrow_mut()))
+    }
+
+    /// `check` with the places it found, where it found any.
+    fn onto(self, mut check: Value) -> Value {
+        if !self.points.is_empty() {
+            check["points"] = Value::Array(self.points);
+        }
+        if !self.normals.is_empty() {
+            check["normals"] = Value::Array(self.normals);
+        }
+        check
+    }
 }
 
 /// A quantity a check weighs: its name and its unit.
@@ -825,12 +868,15 @@ fn weighed(note: &str) -> (Value, Value, String) {
     )
 }
 
-/// One check's record: its clause, verdict, tier, the measures it weighed and a sentence.
+/// One check's record: its clause, verdict, tier, the measures it weighed, a sentence, and where
+/// it found the kernel wrong.
 fn record(clause: &str, ok: bool, note: impl Into<String>) -> Value {
     let tier = tier_of(ok);
     let (measures, counts, detail) = weighed(&note.into());
-    json!({"clause": clause, "ok": ok, "tier": tier, "measures": measures, "counts": counts,
-           "detail": detail})
+    Places::taken().onto(
+        json!({"clause": clause, "ok": ok, "tier": tier, "measures": measures, "counts": counts,
+               "detail": detail}),
+    )
 }
 
 fn volume_bound(area: f64, volume: f64) -> Bound {
@@ -1821,7 +1867,12 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     // At a limit the kernel may refuse the act, and a build is judged by the case's closed forms.
     if c.exact.at_limit.is_some() {
         let t = Instant::now();
-        let r = attempt(|| act(k, &a, f).map(|s| got(k, &s)));
+        let r = attempt(|| {
+            act(k, &a, f).map(|s| {
+                export::keep("after", "main", &s);
+                got(k, &s)
+            })
+        });
         let ms = t.elapsed().as_secs_f64() * 1e3;
         if let Err(e) = &r
             && let Some(note) = refused_at_limit(c, e)
@@ -1896,7 +1947,10 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     let t = Instant::now();
     let r = attempt(|| {
         let moved = construct(k, &base.moved(&c.motion))?;
-        act(k, &moved, &f.moved(&c.motion)).map(|s| got(k, &s))
+        act(k, &moved, &f.moved(&c.motion)).map(|s| {
+            export::keep("after, moved", "main", &s);
+            got(k, &s)
+        })
     });
     let moved = record("moved", r, t.elapsed().as_secs_f64() * 1e3);
     let step = !lacks(k)
@@ -1912,6 +1966,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                 let text = k.write_step(&s)?;
                 written = Some(text.clone());
                 let read = k.read_step(&text)?;
+                export::keep("after, from STEP", "main", &read);
                 Ok(got(k, &read))
             });
             record("through STEP", r, t.elapsed().as_secs_f64() * 1e3)
@@ -2063,6 +2118,7 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
         let r = attempt(|| {
             let fresh = construct(k, base)?;
             let s = act(k, &fresh, f)?;
+            export::keep("after, afresh", "main", &s);
             let m = k.measure(&s);
             let text = if written.is_some() {
                 Some(k.write_step(&s)?)
@@ -2353,11 +2409,14 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
         let pts = oracle::samples(bx, SAMPLES);
         placed(k, s, &pts).map(|r| {
             r.map(|placed| {
-                let off = pts
+                let wrong: Vec<Value> = pts
                     .iter()
                     .zip(&placed)
                     .filter(|(q, g)| holds(**q) != **g)
-                    .count();
+                    .map(|(q, &g)| json!({"p": q, "got": g, "want": !g}))
+                    .collect();
+                let off = wrong.len();
+                PLACES.with(|m| m.borrow_mut().points = wrong.into_iter().take(MARKED).collect());
                 (off, pts.len())
             })
         })
@@ -2395,6 +2454,7 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
             }
         };
         export::keep("after", "main", &r);
+        export::keep("before", "main", &s);
         ops.push(op);
         let h = got(k, &r);
         let want_volume = c.exact.result_volume.unwrap_or(f64::NAN);
@@ -3246,6 +3306,8 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         match r {
             Ok(next) => {
                 ops.push(json!({"op": name, "outcome": "done", "ms": ms}));
+                // What the kernel made so far is drawn, should a later step stop it.
+                export::keep("after", "main", &next);
                 s = next;
             }
             Err(e) => {
@@ -3260,7 +3322,6 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
             }
         }
     }
-    export::keep("after", "main", &s);
     let g = match attempt(|| Ok(got(k, &s))) {
         Ok(g) => g,
         Err(e) => {
@@ -3969,30 +4030,47 @@ const NORMAL_PER_MM: f64 = 10.0;
 /// A normal where none is expected, or none where one is, is off at every tier. Returns the
 /// mismatches.
 fn normals_off(got: &[Option<Vec3>], want: &[(Vec3, Option<Vec3>)]) -> Vec<String> {
-    let bound = NORMAL_PER_MM * EPS.with(|e| e.get());
-    let mut off = Vec::new();
-    for (i, (g, (p, w))) in got.iter().zip(want).enumerate() {
-        let ok = match (g, w) {
-            (Some(g), Some(w)) => {
-                (0..3).map(|k| (g[k] - w[k]).powi(2)).sum::<f64>().sqrt() <= bound
-            }
-            (None, None) => true,
-            _ => false,
-        };
-        if !ok {
-            off.push(format!("point {i} {p:?}: {g:?} against {w:?}"));
-        }
-    }
+    let mut off: Vec<String> = normals_missed(got, want)
+        .into_iter()
+        .map(|i| {
+            let (g, (p, w)) = (&got[i], &want[i]);
+            format!("point {i} {p:?}: {g:?} against {w:?}")
+        })
+        .collect();
     if got.len() != want.len() {
         off.push(format!("{} answers for {} points", got.len(), want.len()));
     }
     off
 }
 
+/// The indices of the places whose normal is off at the tier being judged, as [`normals_off`]
+/// judges them.
+fn normals_missed(got: &[Option<Vec3>], want: &[(Vec3, Option<Vec3>)]) -> Vec<usize> {
+    let bound = NORMAL_PER_MM * EPS.with(|e| e.get());
+    let ok = |g: &Option<Vec3>, w: &Option<Vec3>| match (g, w) {
+        (Some(g), Some(w)) => (0..3).map(|k| (g[k] - w[k]).powi(2)).sum::<f64>().sqrt() <= bound,
+        (None, None) => true,
+        _ => false,
+    };
+    got.iter()
+        .zip(want)
+        .enumerate()
+        .filter(|(_, (g, (_, w)))| !ok(g, w))
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// Whether the kernel's normals meet the expected, judged at each tier, the count of places off
-/// at the suite's tolerance recorded; and those places, for the check's note.
+/// at the suite's tolerance recorded; and those places, for the check's note. The first
+/// [`MARKED`] places off go with the next check recorded.
 fn normals_judged(got: &[Option<Vec3>], want: &[(Vec3, Option<Vec3>)]) -> (bool, Vec<String>) {
     let ok = tiers(|| tally("places off", normals_off(got, want).len(), 0));
+    let places = normals_missed(got, want)
+        .into_iter()
+        .take(MARKED)
+        .map(|i| json!({"p": want[i].0, "want": want[i].1, "got": got[i]}))
+        .collect();
+    PLACES.with(|m| m.borrow_mut().normals = places);
     (ok, normals_off(got, want))
 }
 
@@ -4363,6 +4441,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             ran("a ∪ b through STEP", &mut || {
                 let text = text.as_ref().ok_or("writing a ∪ b as STEP failed")?;
                 let read = k.read_step(text)?;
+                export::keep("a ∪ b from STEP", "main", &read);
                 Ok(got(k, &read))
             })
         })
@@ -4386,6 +4465,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
                 let d = k.difference(first, second)?;
                 let text = k.write_step(&d)?;
                 let read = k.read_step(&text)?;
+                export::keep(&through.replace("through", "from"), "main", &read);
                 Ok(got(k, &read))
             })
         })
@@ -5038,6 +5118,7 @@ pub fn run<K: Kernel<Solid: Clone + 'static>>(
                     };
                     let Some(c) = cases.get(i) else { break };
                     WORST.with(|w| w.set(0.0));
+                    PLACES.with(|p| p.take());
                     if exports.any() {
                         export::begin();
                     }
@@ -5133,7 +5214,7 @@ pub const TIER_WORDS: [&str; 5] = ["1e-7", "1e-6", "1e-5", "1e-3", "fail"];
 
 /// The version of what draws a test's shape files: part of each file's name, so a change here
 /// names new files. springrep-adapter's tests fail when springrep's `display` changes until it does.
-pub const ASSET_GENERATOR: &str = "9";
+pub const ASSET_GENERATOR: &str = "10";
 
 /// Adds a case's verdict to its result: its `kind`; its `result`, the loosest tier among its
 /// checks or how it ended without an answer; for one that is not a pass at the suite's tolerance,
@@ -5221,6 +5302,15 @@ fn judge(v: &mut Value, c: &Case) {
         }
     }
     v["kind"] = json!(kind);
+    // A case at a limit may be built or refused; how a build there is judged.
+    if let Some(at) = c.exact.at_limit {
+        v["at_limit"] = json!(match at {
+            crate::generate::AtLimit::Formed => "formed",
+        });
+    }
+    if let Some((origin, normal)) = crate::views::section(c) {
+        v["section"] = json!({"origin": origin, "normal": normal});
+    }
     v["result"] = json!(result);
     v["time_ms"] = json!(ms);
     v["step_ms"] = if round_trip {
@@ -6570,6 +6660,7 @@ mod tests {
             tier,
             measures: Value::Null,
             counts: Value::Null,
+            places: Places::default(),
         };
         let held = |drawn: &'static str, limit: &'static str| {
             let out = either_shape(&c, Some(&c), |_, at_limit| {
@@ -6723,6 +6814,47 @@ mod tests {
         assert!(truth.iter().all(|t| !t));
         let got = vec![true; pts.len()];
         assert_eq!(misplaced(&pts, &got, &truth, holds), (3, 40));
+        // The check recorded next lists the points placed wrongly, and none of those excused.
+        let check = record("B9", false, "");
+        let listed = check["points"].as_array().unwrap();
+        assert_eq!(listed.len(), 3);
+        for (l, p) in listed.iter().zip(&pts[40..]) {
+            assert_eq!(*l, json!({"p": p, "got": true, "want": false}));
+        }
+        assert!(record("B9", true, "").get("points").is_none());
+    }
+
+    #[test]
+    fn a_check_lists_at_most_its_share_of_the_points_placed_wrongly() {
+        let pts: Vec<Vec3> = (0..100).map(|k| [10.0 + k as f64, 0.0, 0.0]).collect();
+        let truth = vec![false; pts.len()];
+        let got = vec![true; pts.len()];
+        let far = |_: Vec3| false;
+        assert_eq!(misplaced(&pts, &got, &truth, far), (100, 0));
+        let check = Check::taken("B15", false, "").to_json();
+        assert_eq!(check["points"].as_array().unwrap().len(), MARKED);
+        assert_eq!(check["points"][0]["p"], json!([10.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_normal_check_lists_each_place_off_with_the_normal_wanted_and_the_one_given() {
+        let want = [
+            ([0.0, 0.0, 1.0], Some([0.0, 0.0, 1.0])),
+            ([1.0, 0.0, 0.0], Some([1.0, 0.0, 0.0])),
+            ([2.0, 0.0, 0.0], None),
+        ];
+        let got = [Some([0.0, 0.0, 1.0]), None, Some([0.0, 1.0, 0.0])];
+        let (ok, off) = normals_judged(&got, &want);
+        assert!(!ok);
+        assert_eq!(off.len(), 2);
+        let check = record("B31", ok, "");
+        assert_eq!(
+            check["normals"],
+            json!([{"p": [1.0, 0.0, 0.0], "want": [1.0, 0.0, 0.0], "got": null},
+                   {"p": [2.0, 0.0, 0.0], "want": null, "got": [0.0, 1.0, 0.0]}])
+        );
+        MEASURES.with(|m| m.borrow_mut().clear());
+        COUNTS.with(|c| c.borrow_mut().clear());
     }
 
     #[test]

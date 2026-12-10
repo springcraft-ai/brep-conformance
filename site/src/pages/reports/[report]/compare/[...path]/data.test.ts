@@ -36,6 +36,16 @@ describe('propsOf', () => {
       }
   })
 
+  it('gives each case its kind, and each kernel its checks and the step it stopped at', () => {
+    for (const p of pages)
+      for (const c of p.caseList) {
+        expect(c.kind).not.toBeNull()
+        expect(c.checks).toHaveLength(p.kernels.length)
+        expect(c.stops).toHaveLength(p.kernels.length)
+        c.stops.forEach(s => expect(s?.outcome).not.toBe('done'))
+      }
+  })
+
   it('keeps the STEP files of a kernel that drew nothing', () => {
     const stepOnly = pages
       .flatMap(p => p.caseList.flatMap(c => c.files))

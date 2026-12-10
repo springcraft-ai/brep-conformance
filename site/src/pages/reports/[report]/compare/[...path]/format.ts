@@ -1,5 +1,5 @@
 import type { Crumb } from '@/components'
-import { TIERS, type Grade, type Tier } from '@/data/results'
+import { TIERS, type AtLimit, type Feature, type Grade, type Kind, type Tier } from '@/data/results'
 import { url } from '@/site/href'
 import { fileName } from './files'
 
@@ -96,17 +96,19 @@ export function madeNoResult(grade: Grade | null): boolean {
 
 // Whose drawing of a case to show, as an index into the kernels, among those that wrote one: the
 // kernel `asked` for wherever it wrote one, partial or not; else the best tier's, a kernel with a
-// result before one with none, a tie going by `order`.
+// result before one with none, a tie going by `order`. A kernel that `refused` a step made no
+// result, even where refusing passes.
 export function drawnBy(
   files: readonly ({ glb: string | null } | null)[],
   grades: readonly (Grade | null)[],
   order: readonly number[],
   asked = -1,
+  refused: readonly boolean[] = [],
 ): number | null {
   const drew = files.flatMap((f, i) => (f?.glb ? [i] : []))
   if (!drew.length) return null
   if (drew.includes(asked)) return asked
-  const whole = drew.filter(i => !madeNoResult(grades[i] ?? null))
+  const whole = drew.filter(i => !madeNoResult(grades[i] ?? null) && !refused[i])
   const pool = whole.length ? whole : drew
   const best = Math.min(...pool.map(i => tierOf(grades[i] ?? null)))
   return order.find(i => pool.includes(i) && tierOf(grades[i] ?? null) === best) ?? pool[0]!
@@ -123,4 +125,68 @@ export function stepLabel(url: string): string {
 // empty string, so an empty one falls back to the older.
 export function zoomKeyOf(uaPlatform: string | undefined, platform: string): string {
   return /mac|iphone|ipad/i.test(uaPlatform || platform) ? '⌘' : 'ctrl'
+}
+
+// What a blend's or an edit's size is called, by the act's name in the protocol.
+const SIZE_WORD: Record<string, string> = {
+  fillet: 'radius',
+  fillet_g2: 'radius',
+  fillet_conic: 'radius',
+  fillet_setback: 'radius',
+  fillet_setback_g2: 'radius',
+  fillet_faces: 'radius',
+  fillet_variable: 'radius',
+  fillet_radii: 'radii',
+  chamfer: 'distance',
+  chamfer_two: 'distances',
+  chamfer_distances: 'distances',
+  offset: 'distance',
+  offset_faces: 'distance',
+  shell: 'thickness',
+  thicken: 'thickness',
+  draft: 'angle',
+}
+
+// A size as a reader writes it, a true minus sign before one below zero.
+const signed = (x: number) => value(x).replace(/^-/, '−')
+
+// What a blend or an edit asks for, in words: the act and its size, or sizes where it has several,
+// such as "chamfer, distance −1.3".
+export function requestLabel(f: Feature): string {
+  const act = f.act
+    .replace(/^(fillet|chamfer)_(two|radii|distances|faces)$/, '$1')
+    .replaceAll('_', ' ')
+  const word = SIZE_WORD[f.act]
+  const sizes = f.act === 'fillet_radii' || f.act === 'chamfer_distances' ? f.radii : [f.size]
+  const two = f.act === 'chamfer_two' ? [f.size, ...f.radii] : sizes
+  if (!word) return act
+  return `${act}, ${word} ${two.map(signed).join(', ')}`
+}
+
+// A line over a case's drawing saying what the case asks of the kernel shown and what it did, for
+// a case that must be refused, one at a limit, or a refusal where a build was asked for; null for
+// any other.
+export function bannerOf(
+  kind: Kind | null,
+  atLimit: AtLimit | null,
+  grade: Grade | null,
+  stop: { op: string; outcome: string } | null,
+): { text: string; held: boolean } | null {
+  if (grade === null) return null
+  const passed = TIERS.includes(grade as Tier)
+  const refused = stop?.outcome === 'refused'
+  if (kind === 'rejection') {
+    if (passed) return { text: 'Must refuse · refused, as required', held: true }
+    if (grade === 'fail') return { text: 'Must refuse · built it', held: false }
+    return { text: `Must refuse · ${grade}`, held: false }
+  }
+  if (atLimit) {
+    if (passed && refused)
+      return { text: 'Refused at the limit · either answer passes', held: true }
+    if (passed) return { text: 'Built at the limit · either answer passes', held: true }
+    return { text: `At the limit · ${refused ? 'refused' : grade}`, held: false }
+  }
+  if (grade === 'refused')
+    return { text: `Must build · refused${stop ? ` at ${stop.op}` : ''}`, held: false }
+  return null
 }
