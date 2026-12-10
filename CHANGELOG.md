@@ -3,6 +3,190 @@
 Every release of the suite, newest first. [doc/versioning.md](doc/versioning.md) says what each
 number promises and what an entry records.
 
+## 3.0.1 (2026-12-10)
+
+Results on 3.0.0 stand except on the tests named below. Contract 3.0.1 settles four inputs that the
+review of the 3.0.0 results found judged wrongly; small results are now held to their own size;
+mixed tests are split, which adds 22 tests and 32 cases (5136 in all); and 135 tests draw new cases.
+A pass by refusal is no longer a precision tier and no longer counts in a kernel's time, so kernel
+times do not compare with 3.0.0's.
+
+### Contract
+
+Contract 3.0.1. [api.md](doc/api.md) changes what a kernel must do with four inputs:
+
+- **A fillet or chamfer on the edge where a solid touches itself** must be refused. Four faces meet
+  there and no two are the edge's. Before, a refusal or any valid solid passed, so the solid
+  returned unchanged did. `chamfers/edge-where-the-solid-touches-itself` and
+  `fillets/edge-where-the-solid-touches-itself`: a build on the shared edge now fails.
+- **A chamfer distance wider than a face it cuts** must be refused. A cut whose line leaves its face
+  along only part of the edge may still be refused, or cut as if the face ran on.
+  `chamfers/distance-running-off-its-faces`, `chamfers/two-distance-cut-running-off-a-face` and
+  `chamfers/one-of-several-distances-running-off-its-faces`: a build now fails.
+- **A solid that touches itself is not at a limit.** A profile whose loops touch at isolated points,
+  a profile touching the axis it turns about, and a torus whose ring is as wide as its tube are
+  built. `constructions/curved-profile-touching-itself`, `constructions/horn-torus-by-revolve` and
+  `constructions/revolve-tangent-to-axis`: a refusal there is scored refused, no longer a pass.
+- **A round run on across an earlier, narrower round** fits: its chain turns there more tightly than
+  the ball, and the corner is open within limits. `fillets/two-calls-at-a-sharp-corner`: the cases
+  whose second round is wider than the first are judged as `fillets/crossing-an-earlier-round` is,
+  sound, with a refusal passing only at the hair within `10·ε`. They were required refusals, which
+  every kernel failed. New case ids.
+
+[contract.md](doc/contract.md)'s B18 gives the margin of a required refusal as `10·ε` measured in
+the geometry, as api.md does, in place of `100·ε`.
+
+### Tests fixed
+
+- `booleans/degenerate/conic-meridian-cut-near-its-pole`: an empty intersection passed. The tip 1e-2
+  and 1e-4 high is held to its own size, as one piece, with points inside it and at its apex.
+  Results move down only for a kernel that drops the tip.
+- `booleans/degenerate/rod-crossing-a-wider-rod-touching-it-inside`: the outer twins at ±1e-6 lay
+  within `10·ε` of touching. They are now ±1e-5, where one lens with a point inside it, or nothing,
+  is required. New case ids.
+- `booleans/tolerance/box-a-hair-past-a-cylinder-top`: a dropped strip went unseen. B41 asks points
+  on the strip from 2·ε wide.
+- `booleans/spheroids`, `booleans/tolerance/spheres-overlapping-by-a-hair`,
+  `booleans/tolerance/sphere-shaved-by-a-hair`, `booleans/tolerance/coaxial-cylinders-a-hair-apart`,
+  `booleans/tolerance/box-faces-a-hair-apart`, `booleans/tolerance/thin-walls`,
+  `booleans/tolerance/crossing-cylinders-overlapping-by-a-hair`,
+  `booleans/degenerate/cylinder-shaved-at-its-seam`, `booleans/touching/sphere-in-a-cylinder`,
+  `booleans/touching/torus-around-a-cylinder` and `booleans/overlap/ball-and-rod-off-axis`: a result
+  or part more than `40·ε` thick but under the operands' bounds could be dropped. Points midway
+  through it, and its pieces where known, are now asked. Results move down only for a kernel that
+  drops it.
+- `booleans/tolerance/key-in-its-own-pocket` could not fail on its sliver. The two-slab variant is
+  dropped, and moves of `20·ε` and `500·ε`, past the band, are asked by points of the sliver and at
+  `500·ε` by its own volume bound. New case ids.
+- `constructions/loft-through-sections-with-holes`: Q3 expected no tunnel. It expects one per hole,
+  so results move up.
+- `constructions/loft-through-sections-with-holes`,
+  `constructions/loft-through-ellipses-and-rounded-rectangles`,
+  `constructions/smooth-loft-through-sections` and
+  `constructions/smooth-loft-through-equal-sections`: each built loft is cut with a box and held to
+  B3, B4, B12, B17 and B20. Results can move down.
+- `fillets/down-the-crease-of-two-earlier-rounds`: the second round 2e-6 under `r` lies outside the
+  `10·ε` margin and must be built; a refusal there no longer passes.
+- `fillets/rides-a-rim-along-its-edge`: the ledge a millionth of `r` short, 1.5e-6 to 3e-6, must be
+  built.
+- `fillets/corner-radius-equals-round`, `fillets/rim-blend-takes-the-whole-end` and
+  `fillets/rib-radius-just-under-half-width`: a hair is at the limit only within `10·ε`.
+- `fillets/elliptic-and-spline-rims`: the chamfer hair under `b²/a` is at the limit within `10·ε`,
+  so a refusal there passes.
+- `fillets/crowned-bar-on-a-hub`: the required refusal 8e-7 over lay within the margin. It is now
+  8e-6 over. New case ids.
+- `chamfers/eave-askew-over-a-rounded-rim` draws only the two houses whose wall stands clear of the
+  rim, so a refusal no longer passes there. New case ids.
+- `queries/interference-inside-the-box-but-clear` never called `interference`. It does now, held by
+  B27 to the intersection's closed form and the distance, and its oversize pin shares a volume past
+  the operands' bound. New case ids.
+- Seventeen `fillets/` tests drew chamfers in some cases, and
+  `chamfers/edge-ending-at-an-inner-corner` drew fillets. Each is now a fillet test and a chamfer
+  test of the same name. A kernel's fillet and chamfer scores move apart.
+- `fillets/rides-a-hole-rim` held its mirror, a solid rod through the wall: those cases are
+  `fillets/rides-a-rod-root`. `queries/section-in-a-face` held a cylinder cut through its axis: that
+  case is `queries/section-through-a-cylinders-axis`.
+- `step/blend-a-read-solid`'s plain read is in `step/read-each-kind-of-spline-surface`, its id kept.
+- Small tests drew their kinds at random, so a kind could go missing. Every family whose choice of
+  kind could leave one out now takes its kinds in turn, case by case, and draws only sizes and
+  placement at random.
+
+Renamed, with case ids and verdicts kept: `constructions/rejects-sweep-tighter-than-its-profile` is
+`constructions/sweep-round-a-bend-at-its-limit`, and `fillets/runs-on-past-a-narrow-chamfer` is
+`fillets/ends-against-a-narrow-corner-chamfer`.
+
+New tests, from the splits above:
+
+- `constructions/`: `sweep-round-a-bend-at-its-limit`.
+- `fillets/`: `edge-ending-at-an-inner-corner`, `ends-against-a-narrow-corner-chamfer`,
+  `rides-a-rod-root`.
+- `chamfers/`: `across-a-repeated-knot`, `analytic-pairs-off-axis`,
+  `curved-slab-top-with-boss-and-hole`, `edge-of-a-slab-top`, `elliptic-and-spline-rims`,
+  `ends-on-a-spline-face`, `hole-rims-after-a-cut`, `knife-edge-at-zero-degrees`,
+  `loft-and-sweep-caps`, `posts-on-a-ball`, `removes-a-hole-in-its-wedge`,
+  `rim-blend-takes-the-whole-end`, `spline-against-spline`, `spline-walls-at-a-sharp-corner`,
+  `surface-pair-matrix`, `turned-rim-on-a-sphere-spheroid-or-torus`, `turned-spline-rim`.
+- `queries/`: `section-through-a-cylinders-axis`.
+
+Tests whose case ids change, so that their results on 3.0.0 do not compare case by case:
+
+- `booleans/`: `degenerate/cone-cut-through-its-apex`,
+  `degenerate/conic-meridian-cut-near-its-pole`, `degenerate/cylinder-cut-along-its-seam`,
+  `degenerate/cylinder-shaved-at-its-seam`,
+  `degenerate/rod-crossing-a-wider-rod-touching-it-inside`, `degenerate/rod-through-a-cone-apex`,
+  `degenerate/rod-through-sphere-poles`, `degenerate/sphere-cut-along-its-seam`,
+  `degenerate/sphere-cut-beside-or-through-a-pole`, `degenerate/torus-cut-across-its-seam`,
+  `degenerate/torus-cut-along-its-seam`, `degenerate/torus-cut-parallel-to-its-axis`,
+  `overlap/ball-and-rod-off-axis`, `overlap/cones-sharing-an-apex`,
+  `patterns/hole-grid-one-at-a-time`, `scale/far-from-origin-boxes`,
+  `scale/far-from-origin-cone-and-cylinder`, `scale/far-from-origin-crossing-cylinders`,
+  `scale/far-from-origin-equal-cylinders`, `scale/far-from-origin-spheres`, `spheroids`,
+  `tolerance/box-a-hair-past-a-cylinder-top`,
+  `tolerance/crossing-rods-whose-radii-differ-by-a-hair`,
+  `tolerance/hole-a-hair-from-breaking-through`, `tolerance/key-in-its-own-pocket`,
+  `tolerance/shaft-a-hair-off-its-bore-axis`, `touching/ball-in-a-ring-tube-along-a-meridian`,
+  `touching/void-touching-the-skin`.
+- `constructions/`: `cone`, `loft-through-ellipses-and-rounded-rectangles`,
+  `loft-through-sections-with-holes`, `parabola-and-hyperbola-profiles`,
+  `rejects-cone-with-no-radius`, `rejects-hole-outside-profile`, `rejects-revolve-across-its-axis`,
+  `rejects-screw-whose-turns-collide`, `rejects-self-crossing-curved-profile`,
+  `rejects-self-crossing-profile`, `rejects-size-below-zero`, `rejects-size-of-zero`,
+  `rejects-torus-tube-across-its-axis`, `revolve-tangent-to-axis`,
+  `spline-prism-of-degree-one-and-two`, `sweep-heavily-twisted`.
+- `fillets/`: `across-a-repeated-knot`, `analytic-pairs-off-axis`, `corner-radius-equals-round`,
+  `crowned-bar-on-a-hub`, `curved-slab-top-with-boss-and-hole`, `dies-out-where-its-faces-touch`,
+  `down-the-crease-of-two-earlier-rounds`, `eave-askew-over-a-rounded-rim`, `edge-of-a-slab-top`,
+  `edge-turning-convex-to-concave-on-one-line`, `edge-where-the-solid-touches-itself`,
+  `elliptic-and-spline-rims`, `ends-on-a-spline-face`, `every-edge-of-a-convex-polyhedron`,
+  `every-edge-of-a-curved-solid`, `foot-across-a-flat-onto-a-deck`, `foot-through-a-valley-round`,
+  `hole-rims-after-a-cut`, `knife-edge-at-zero-degrees`, `leaning-cylinder-foot`,
+  `loft-and-sweep-caps`, `onto-an-earlier-round/prism`, `onto-an-earlier-round/turned`,
+  `pipe-tee-junction`, `plate-all-edges-at-half-thickness`, `pocket-floor-loop`,
+  `pocket-rim-over-corner-rounds`, `post-hole-in-a-leaning-wall`, `post-sunk-into-a-leaning-wall`,
+  `posts-on-a-ball`, `rejects-one-of-several-radii-too-big`,
+  `rejects-variable-radius-ball-that-cannot-fit`, `removes-a-hole-in-its-wedge`, `rides-a-hole-rim`,
+  `rides-a-rim-along-its-edge`, `rim-after-a-concave-round`, `rim-blend-takes-the-whole-end`,
+  `rim-of-a-bore-across-a-tangent-edge`, `sharp-chain-mixed-corners`, `slight-chain-kinks`,
+  `sloped-rims`, `spline-against-spline`, `spline-walls-at-a-sharp-corner`, `surface-pair-matrix`,
+  `turned-rim-on-a-sphere-spheroid-or-torus`, `turned-spline-rim`, `two-calls-at-a-sharp-corner`,
+  `variable-radius-along-an-arc`, `variable-radius-on-a-closed-chain`.
+- `chamfers/`: `beside-a-fillet-at-a-sharp-corner`, `distances-on-curved-faces`,
+  `eave-askew-over-a-rounded-rim`, `edge-ending-at-an-inner-corner`,
+  `edge-where-the-solid-touches-itself`, `one-of-several-distances-running-off-its-faces`,
+  `pipe-tee-junction`, `top-loop-of-a-rounded-prism`, `two-distance-cut-running-off-a-face`.
+- `modify/`: `delete-faces-closing-past-their-edges`, `offset-convex-polyhedron`,
+  `offset-faces-past-a-closing`, `rejects-face-pushed-through-the-part`,
+  `rejects-step-raised-past-the-one-above`, `shell-open-at-two-faces`,
+  `shrink-convex-polyhedron-face-closes`, `thicken-bores-and-faces-sharing-an-edge`.
+- `queries/`: `curvature-in-holes`, `curvature-on-box-faces`, `curvature-on-cones`,
+  `curvature-on-cylinders`, `curvature-on-spheres`, `curvature-on-tori`, `display-of-a-box`,
+  `display-of-a-cone`, `display-of-a-cylinder`, `display-of-a-drilled-box`,
+  `display-of-a-filleted-box`, `display-of-a-sphere`, `display-of-a-split-box`,
+  `distance-across-a-clearance-and-skew-rods`, `hidden-lines-of-a-box`,
+  `hidden-lines-of-a-box-behind-a-box`, `hidden-lines-of-a-cylinder`,
+  `hidden-lines-of-a-drilled-box`, `hidden-lines-of-a-sphere`,
+  `interference-inside-the-box-but-clear`, `normals-and-creases`, `section-in-a-face`,
+  `section-near-a-crest-or-touching`.
+- `step/`: `blend-a-read-solid`, `read-each-kind-of-spline-surface`.
+
+### Reporting
+
+- A pass by refusal has its own result, `refused-as-required` or `refused-as-allowed`, in place of
+  the tier `1e-7`. It still counts in the pass rate, so no pass rate moves.
+- A case's reason names B1 first, then the first failed check of the worst tier. It named the last.
+- A scan (Q11 to Q13) that a kernel cannot be asked, as one with no `raycast`, is recorded as not
+  run, with why, and the case page lists it.
+- The results file and flat report carry each failed check's misplaced points and wrong normals, up
+  to 32, and a case's request, `at_limit` and section plane. The case page marks them, says what a
+  case asks and what the kernel did, draws a refused input as a ghost, draws only what the kernel
+  made, shows the results a failed check built again, and marks open, overused and folded edges.
+  `ASSET_GENERATOR` is 10.
+
+### Timing
+
+- A kernel's time and a test's median leave out passes by refusal, which ran nothing. 3.0.0 counted
+  them at the 1 µs floor, so its kernel times were low by about a third and do not compare.
+
 ## 3.0.0 (2026-12-09)
 
 Results on 2.0.2 do not compare with results on 3.0.0: the scoring changes, 121 tests are added, and
