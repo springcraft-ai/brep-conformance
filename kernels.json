@@ -17,13 +17,13 @@
     },
     {
       "kernel": "arris",
-      "version": "0.12.0",
+      "version": "0.14.0",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/arris-labs/arris",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-arris",
-        "commit": "d019cfac262207739d4972c55bb742a78958fc63",
+        "commit": "a2acc3810d25d4f7a25bdbe397db41734966f5cf",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/arris-adapter"
@@ -32,13 +32,13 @@
     },
     {
       "kernel": "cad-kernel",
-      "version": "0.26.0",
+      "version": "0.35.0",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/bmander/geomsolver",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-cad-kernel",
-        "commit": "563f89e0d231ddadfa496da0968fecd901e0b5e3",
+        "commit": "bef35a80ff11dfa5868a7a6d20d0e97f2c69def9",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/cad-kernel-adapter"
@@ -47,13 +47,13 @@
     },
     {
       "kernel": "cadrs",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/rvdende/cadrs",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-cadrs",
-        "commit": "6ad447e64d711723e2ddab2c39bebc8208add5de",
+        "commit": "c51236e15a09cf95c494597bb28a647d23eeb79c",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/cadrs-adapter"
