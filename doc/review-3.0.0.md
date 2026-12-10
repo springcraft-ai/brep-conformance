@@ -163,6 +163,9 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   api.md's Types paragraph from "may refuse that blend, or build either piece's blend" to "refuses
   that blend", and add the row to the limits table. Cases 1–4, a blend elsewhere on the same solid,
   stay as they are.
+- **Also seen on:** `fillets/edge-where-the-solid-touches-itself`, the fillet twin. kernel B and
+  kernel D refuse the shared edge (cases 5 and 6), scored today as "refused at a limit"; under this
+  fix it is a required refusal. kernel A refuses every case at its base, as in the chamfer test.
 - **Release:** a contract change, so it needs a version the contract allows for one (see
   versioning.md); the test change goes with it.
 
