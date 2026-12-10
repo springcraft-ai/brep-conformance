@@ -488,3 +488,13 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   gap being 0 and the volume above 0. The page draws the gap's closest pair and the shared region
   (item 24).
 - **Release:** 3.0.1, Tests fixed.
+
+## 29. `queries/section-in-a-face` also holds a cylinder cut through its axis
+
+- **Seen on:** cases 5, 6 and 8: a cylinder of radius 5 and height 10 cut through its axis, the
+  rectangle 2r × h (40 round). The plane lies in no face there; it crosses the side along two lines,
+  one of them often the seam. The box (bottom or top face, 60) and step (ledge, the 20 × 20
+  outline, 80) cases are the ones the name describes.
+- **Fix:** move the cylinder to its own test, e.g. `queries/section-through-a-cylinders-axis`, or
+  say in the description that the test has both; label each case (item 16).
+- **Release:** 3.0.1, with items 16 and 23.
