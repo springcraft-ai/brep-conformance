@@ -311,11 +311,14 @@ pub fn session(dir: &std::path::Path, kernel: &str, run: &str) -> Result<Session
     })
 }
 
-/// A check that failed, as the results site reads it: what it weighed and counted, its sentence,
-/// and where it found the kernel wrong.
+/// A check that failed or did not run, as the results site reads it: what it weighed and counted,
+/// its sentence, and where it found the kernel wrong.
 fn failed_check(ch: &Value) -> Value {
     let mut v = json!({"clause": ch["clause"], "tier": ch["tier"], "detail": ch["detail"],
                        "measures": ch["measures"], "counts": ch["counts"]});
+    if ch["ran"] == false {
+        v["ran"] = json!(false);
+    }
     for key in ["points", "normals"] {
         if ch[key].is_array() {
             v[key] = ch[key].clone();
@@ -402,7 +405,7 @@ pub fn flat(results: &Value, verified: bool, session: &Session) -> Value {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|ch| ch["ok"] == false)
+                .filter(|ch| ch["ok"] == false || ch["ran"] == false)
                 .map(failed_check)
                 .collect();
             if !failed.is_empty() {
@@ -528,8 +531,11 @@ mod tests {
             "most": 1}], "points": [{"p": [1.0, 2.0, 3.0], "got": true, "want": false}]});
         let held = json!({"clause": "B1", "ok": true, "tier": "1e-7", "detail": "",
             "measures": [], "counts": []});
+        let unrun = json!({"clause": "Q11", "ok": null, "ran": false, "tier": null,
+            "detail": "not run: the kernel has no raycast"});
         let results = json!({"cases": [
-            {"id": "a", "test": "t", "result": "fail", "kind": "exact", "checks": [held, failed],
+            {"id": "a", "test": "t", "result": "fail", "kind": "exact",
+             "checks": [held, failed, unrun],
              "at_limit": "formed", "section": {"origin": [0.0, 0.0, 0.0],
              "normal": [0.0, 0.0, 1.0]}, "feature": {"act": "chamfer",
              "points": [[1.0, 0.0, 0.0]], "size": -1.5, "pull": null}},
@@ -537,8 +543,11 @@ mod tests {
         ]});
         let flat = flat(&results, false, &Session::default());
         let [a, b] = [&flat["cases"][0], &flat["cases"][1]];
-        // Only the checks that failed travel, each with where it found the kernel wrong.
-        assert_eq!(a["checks"].as_array().unwrap().len(), 1);
+        // Only the checks that failed or did not run travel, each failure with where it found the
+        // kernel wrong.
+        assert_eq!(a["checks"].as_array().unwrap().len(), 2);
+        assert_eq!(a["checks"][1]["clause"], "Q11");
+        assert_eq!(a["checks"][1]["ran"], false);
         assert_eq!(a["checks"][0]["clause"], "B9");
         assert_eq!(a["checks"][0]["points"][0]["p"], json!([1.0, 2.0, 3.0]));
         assert!(a["checks"][0].get("ok").is_none());

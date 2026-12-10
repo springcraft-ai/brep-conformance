@@ -168,9 +168,9 @@ it was recorded), `ops` (each step's `op`, `outcome` and `ms`, as the results fi
 keys, below the kernel's folder of [Assets](#assets). From suite 3.0.1 a row may also carry, each
 absent where it does not apply and from earlier reports: `at_limit` and `section`, as the results
 file has them; `feature`, the request of a blend or an edit (its `act`, the `points` naming edges or
-faces, its `size`, and `radii` where it has several); and `checks`, the checks that failed, each
-with its `clause`, `tier`, `detail`, `measures` and `counts`, and its `points` and `normals` where
-it has them, as the results file has them.
+faces, its `size`, and `radii` where it has several); and `checks`, the checks that failed or did
+not run, each with its `clause`, `tier`, `detail`, `measures` and `counts`, `ran: false` where it
+did not run, and its `points` and `normals` where it has them, as the results file has them.
 
 With `--bench DIR --run ID`, where `DIR` is the folder a benchmark session left beside the results
 ([bench/README.md](../bench/README.md)) and `ID` its workflow run and attempt, the report also
