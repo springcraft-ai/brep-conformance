@@ -241,8 +241,8 @@ pub(super) fn touching_inside(r: &mut Rng) -> FeatureDraw {
 }
 
 /// The same solid filleted or chamfered on the edge it touches itself along: four faces meet
-/// there, and the definitions do not say which two a blend sits between. A kernel may refuse it,
-/// or build a valid solid, which is all a build is judged by.
+/// there, no two of them are the edge's faces, and every function must refuse it. The solid
+/// returned unchanged is valid, so a build of any kind fails.
 pub(super) fn touching_past(r: &mut Rng) -> FeatureDraw {
     let s = r.range(6.0, 10.0);
     let d = s * r.range(0.1, 0.25);
@@ -260,7 +260,6 @@ pub(super) fn touching_past(r: &mut Rng) -> FeatureDraw {
     };
     let exact = Exact {
         variant: Some(touching_test(act)),
-        at_limit: Some(AtLimit::Valid),
         ..Default::default()
     };
     let at = [s, s, s * r.range(0.3, 0.7)];
@@ -411,11 +410,10 @@ pub(super) fn slab_past(r: &mut Rng) -> Drawn {
     (a.into(), axis_box([0.0; 3], [1.0; 3]).into(), exact)
 }
 
-/// A horn torus: a circle of radius `ρ` touching the axis, turned about it. `torus` asks for a
-/// ring wider than its tube, so this solid is made by `revolve`. It pinches to a point at its
-/// centre, where its profile meets the axis: a limit, where a kernel may refuse it, or build it
-/// and be held to Pappus, 2π·ρ·πρ². The closed set has no tunnel, and its interior, an open solid
-/// torus, has one; B19 takes either.
+/// A horn torus: a circle of radius `ρ` touching the axis, turned about it. It pinches to a point
+/// at its centre, where its profile touches the axis without crossing it: a solid that touches
+/// itself, which `revolve` must build, held to Pappus, 2π·ρ·πρ². The closed set has no tunnel,
+/// and its interior, an open solid torus, has one; B19 takes either.
 pub(super) fn horn_torus(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let rho = r.range(1.5, 5.0);
     let a = Primitive::Revolve {
@@ -428,7 +426,6 @@ pub(super) fn horn_torus(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let centre = a.frame().origin;
     let b = crossing(r, [0, 1, 2].map(|k| centre[k] + rho * 0.5), 2.0 * rho);
     let exact = Exact {
-        at_limit: Some(AtLimit::Formed),
         betti_a_interior: Some([1, 1, 0]),
         ..Default::default()
     };
@@ -605,10 +602,10 @@ fn shifted(p: &Profile, d: [f64; 2]) -> Profile {
 ///   turned by 0.37 rad.
 ///
 /// Each scaled by a quarter to one, extruded, or turned about an axis it stays clear of. `B0` holds
-/// it to the closed forms by area and Pappus. The square's hole touches its outline, the limit
-/// between loops apart and loops that cross: that solid touches itself along a line or round a
-/// circle, and a kernel may refuse it or build it. Built and extruded, it has the tunnel of its
-/// closed set, or none, as its interior has; B19 takes either.
+/// it to the closed forms by area and Pappus. The square's hole touches its outline at one point
+/// without crossing it, which a profile may: that solid touches itself along a line or round a
+/// circle, and must be built. Extruded, it has the tunnel of its closed set, or none, as its
+/// interior has; B19 takes either.
 pub(super) fn touching_curved(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let k = r.range(0.25, 1.0);
     let touches = r.next_u64().is_multiple_of(2);
@@ -670,7 +667,6 @@ pub(super) fn touching_curved(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let extruded = matches!(a, Primitive::Extrude { .. });
     let exact = Exact {
         variant: Some(TOUCHING_PROFILE),
-        at_limit: touches.then_some(AtLimit::Formed),
         betti_a_interior: (touches && extruded).then_some([1, 0, 0]),
         ..Default::default()
     };
@@ -997,12 +993,15 @@ mod tests {
     #[test]
     fn the_cases_at_a_limit_are_those_drawn_within_its_margin() {
         let mut rng = Rng::new(17);
+        // A blend on the edge where the solid touches itself must be refused, and a solid that
+        // touches itself at a point, a horn torus or a profile's touching loops, built: none is
+        // at a limit.
         let mut seen = [0usize; 2];
         for _ in 0..100 {
             let (_, _, _, e) = touching_past(&mut rng);
-            assert_eq!(e.at_limit, Some(AtLimit::Valid));
+            assert!(e.at_limit.is_none());
             let (_, _, e) = horn_torus(&mut rng);
-            assert_eq!(e.at_limit, Some(AtLimit::Formed));
+            assert!(e.at_limit.is_none());
             assert_eq!(e.betti_a_interior, Some([1, 1, 0]));
             let (a, _, e) = touching_curved(&mut rng);
             let (Primitive::Extrude { profile, .. } | Primitive::Revolve { profile, .. }) = &a
@@ -1010,7 +1009,7 @@ mod tests {
                 panic!("an extrusion or a revolution");
             };
             let touches = profile.loops.len() == 2;
-            assert_eq!(e.at_limit.is_some(), touches);
+            assert!(e.at_limit.is_none());
             seen[usize::from(touches)] += 1;
         }
         assert!(seen.iter().all(|&n| n > 0), "{seen:?}");

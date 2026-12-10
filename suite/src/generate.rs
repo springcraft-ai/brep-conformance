@@ -161,8 +161,6 @@ pub struct Exact {
 pub enum AtLimit {
     /// By the case's closed forms, which say what the definition gives at the limit.
     Formed,
-    /// As a valid solid only (B1): the definition says nothing of the result there.
-    Valid,
 }
 
 /// The result a case's definition gives with its input put exactly onto the limit it lies near:
@@ -949,13 +947,6 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: posts::hole_rims_past_their_limit,
-    },
-    // Blends in several calls at sharp and limiting corners, into end walls, over a concave round.
-    Family {
-        name: "fillet-second-round-wider-than-the-first",
-        version: 1,
-        count: 4,
-        draw: two_calls::second_round_wider_than_the_first,
     },
     // A round run down a crease whose ball cannot touch the earlier rounds from inside.
     Family {
@@ -3373,6 +3364,12 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 8,
         draw: two_calls::two_calls_at_a_sharp_corner,
+    },
+    Family {
+        name: "fillet-second-round-wider-than-the-first",
+        version: 2,
+        count: 4,
+        draw: two_calls::second_round_wider_than_the_first,
     },
     Family {
         name: "chamfer-beside-a-fillet-at-a-sharp-corner",
@@ -9092,14 +9089,14 @@ fn invalid_construction(r: &mut Rng) -> Drawn {
     )
 }
 
-/// An act the solid does not allow: a fillet too big for the faces it must fit on, or a shell
-/// thicker than the part. Or a chamfer too big for its faces, which a kernel may refuse, or cut as
-/// if the faces ran on: the box less the half-space past the plane through its two lines.
+/// An act the solid does not allow: a fillet too big for the faces it must fit on, a chamfer
+/// wider than a face it cuts, or a shell thicker than the part.
 fn invalid_act(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let base = axis_box([0.0; 3], w);
-    // The edge runs along z, between faces w[0] and w[1] wide: a blend must fit both. A shell open
-    // at the top must leave a hollow across both widths and above the floor.
+    // The edge runs along z, between faces w[0] and w[1] wide: a blend must fit both, and a
+    // chamfer's lines lie on both. A shell open at the top must leave a hollow across both widths
+    // and above the floor.
     let edge = vec![[w[0], w[1], w[2] / 2.0]];
     let faces = w[0].min(w[1]);
     let (act, points, size) = match r.next_u64() % 3 {
@@ -9119,52 +9116,13 @@ fn invalid_act(r: &mut Rng) -> FeatureDraw {
         radii: Vec::new(),
         matrix: None,
     };
-    if act == Act::Chamfer {
-        // A cut that runs off its faces may be refused, or cut as if the faces ran on.
-        let d = size;
-        let want = cut_corner(w, [w[0], w[1] - d], [w[0] - d, w[1]]);
-        let exact = Exact {
-            at_limit: Some(AtLimit::Formed),
-            ..Default::default()
-        };
-        return (base, feature, want.into(), exact);
-    }
     (base.clone(), feature, base.into(), Exact::default())
 }
 
-/// The box `[0, w]` with its upright edge at `(w₀, w₁)` cut off by the upright plane through the
-/// points `p` and `q` of the floor's plane, as a prism: the floor clipped to the side of the line
-/// away from that corner, wherever the line meets the floor's outline. That is a chamfer of the
-/// edge run on past its faces, whose lines lie on the planes of the two faces at `p` and `q`.
-fn cut_corner(w: Vec3, p: [f64; 2], q: [f64; 2]) -> Primitive {
-    let side = |x: [f64; 2]| (q[1] - p[1]) * (x[0] - p[0]) - (q[0] - p[0]) * (x[1] - p[1]);
-    let corner = side([w[0], w[1]]).signum();
-    // Positive on the side kept.
-    let keep = |x: [f64; 2]| -corner * side(x);
-    let floor = [[0.0, 0.0], [w[0], 0.0], [w[0], w[1]], [0.0, w[1]]];
-    let mut pts = Vec::new();
-    for i in 0..4 {
-        let (a, b) = (floor[i], floor[(i + 1) % 4]);
-        let (fa, fb) = (keep(a), keep(b));
-        if fa >= 0.0 {
-            pts.push(a);
-        }
-        if (fa > 0.0 && fb < 0.0) || (fa < 0.0 && fb > 0.0) {
-            let t = fa / (fa - fb);
-            pts.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
-        }
-    }
-    Primitive::Extrude {
-        frame: Frame::at([0.0; 3]),
-        profile: polygon(&pts),
-        height: w[2],
-    }
-}
-
 /// An act of the newer functions the solid does not allow: a variable fillet whose ball cannot
-/// fit, one radius of several too big, a face pushed in through the whole part, or a step's lower
-/// top pushed up past the upper. Or a chamfer that runs off its face, a two-distance one or one of
-/// several distances, which a kernel may refuse or cut as if the face ran on.
+/// fit, one radius of several too big, a two-distance chamfer or one of several distances wider
+/// than a face it cuts, a face pushed in through the whole part, or a step's lower top pushed up
+/// past the upper.
 fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
     let w = [r.range(3.0, 8.0), r.range(3.0, 8.0), r.range(3.0, 8.0)];
     let small = w.iter().copied().fold(f64::INFINITY, f64::min);
@@ -9183,17 +9141,13 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
         radii,
         matrix: None,
     };
-    let mut exact = Exact::default();
-    let mut want: Option<Shape> = None;
     let (base, feature) = match r.next_u64() % 6 {
         0 => {
-            // `d1` runs along the face x = w₀, which is w₁ wide: off it by a tenth to four fifths
-            // of that. The cut may be refused, or cut as if the face ran on.
+            // `d1` runs along the face x = w₀, which is w₁ wide: past it by a tenth to four fifths
+            // of that, so its line lies off the face.
             let face = [w[0], w[1] / 2.0, w[2] / 2.0];
             let (d1, d2) = (w[1] * r.range(1.1, 1.8), small * 0.3);
             let f = feature(Act::ChamferTwo, vec![edge, face], d1, vec![d2]);
-            want = Some(cut_corner(w, [w[0], w[1] - d1], [w[0] - d2, w[1]]).into());
-            exact.at_limit = Some(AtLimit::Formed);
             (base, f)
         }
         1 => {
@@ -9229,10 +9183,6 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
                 small * 0.2,
                 sizes,
             );
-            // A cut off its faces may be refused, or cut as if they ran on; where it then meets
-            // the other two at the corner the definitions say nothing, so a build is held to
-            // being a valid solid only.
-            exact.at_limit = Some(AtLimit::Valid);
             (base, f)
         }
         4 => {
@@ -9275,8 +9225,7 @@ fn invalid_new_act(r: &mut Rng) -> FeatureDraw {
             (step, f)
         }
     };
-    let want = want.unwrap_or_else(|| base.clone().into());
-    (base, feature, want, exact)
+    (base.clone(), feature, base.into(), Exact::default())
 }
 
 /// A call to a newer function with an input it does not allow: a loft whose heights do not rise,
@@ -9632,13 +9581,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "2fda4683f85404d0" {
+        if got != "dcae3d8f9f99599b" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "2fda4683f85404d0");
+        assert_eq!(got, "dcae3d8f9f99599b");
     }
 
     #[test]
@@ -9705,42 +9654,40 @@ mod tests {
     }
 
     #[test]
-    fn a_chamfer_run_off_its_faces_is_the_box_cut_by_the_plane_through_its_two_lines() {
+    fn a_chamfer_wider_than_a_face_it_cuts_must_be_refused() {
         let mut rng = Rng::new(23);
-        let mut seen = [0usize; 2];
+        let mut seen = [0usize; 3];
         for _ in 0..200 {
-            for (_, f, want, e) in [invalid_act(&mut rng), invalid_new_act(&mut rng)] {
-                let (d1, d2) = match f.act {
-                    Act::Chamfer => (f.size, f.size),
-                    Act::ChamferTwo => (f.size, f.radii[0]),
+            for (base, f, want, e) in [invalid_act(&mut rng), invalid_new_act(&mut rng)] {
+                // The edge's point is (w₀, w₁, w₂/2) for one edge; a corner's three for several.
+                let w = f
+                    .points
+                    .iter()
+                    .fold([0.0f64; 3], |m, p| [0, 1, 2].map(|k| m[k].max(p[k])));
+                let (d, face) = match f.act {
+                    // An even cut, off the narrower face.
+                    Act::Chamfer => (f.size, w[0].min(w[1])),
+                    // `d1` along the face x = w₀, w₁ wide.
+                    Act::ChamferTwo => (f.size, w[1]),
+                    // The largest distance, along the edge whose faces are the other two widths.
+                    Act::ChamferDistances => {
+                        let a = (0..3)
+                            .max_by(|&i, &j| f.radii[i].total_cmp(&f.radii[j]))
+                            .unwrap();
+                        (f.radii[a], w[(a + 1) % 3].min(w[(a + 2) % 3]))
+                    }
                     _ => continue,
                 };
-                assert_eq!(e.at_limit, Some(AtLimit::Formed));
-                // The edge's point is (w₀, w₁, w₂/2). A two-distance cut runs off the face
-                // x = w₀, w₁ wide; an even one off the narrower face.
-                let w = [f.points[0][0], f.points[0][1], 2.0 * f.points[0][2]];
-                let face = if f.act == Act::Chamfer {
-                    w[0].min(w[1])
-                } else {
-                    w[1]
-                };
+                assert!(e.at_limit.is_none() && want == Shape::from(base));
                 assert!(
-                    d1 > 1.1 * face * (1.0 - 1e-12),
-                    "{d1} along a face {face} wide"
+                    d > 1.1 * face * (1.0 - 1e-12),
+                    "{d} along a face {face} wide"
                 );
-                seen[usize::from(f.act == Act::ChamferTwo)] += 1;
-                // Kept: the points whose distances back from the two faces' planes, over the
-                // distances along the other face, add to one or more.
-                let kept = |p: Vec3| (w[0] - p[0]) / d2 + (w[1] - p[1]) / d1;
-                for i in 0..2000 {
-                    let t = [i % 13, (i / 13) % 13, i / 169].map(|n| (n as f64 + 0.5) / 13.0);
-                    let p = [0, 1, 2].map(|k| t[k] * w[k]);
-                    let k = kept(p);
-                    if (k - 1.0).abs() < 1e-9 {
-                        continue;
-                    }
-                    assert_eq!(crate::oracle::contains(&want, p), k > 1.0, "{p:?}");
-                }
+                seen[match f.act {
+                    Act::Chamfer => 0,
+                    Act::ChamferTwo => 1,
+                    _ => 2,
+                }] += 1;
             }
         }
         assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
