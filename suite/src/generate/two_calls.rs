@@ -480,8 +480,8 @@ fn finish(d: Draw, turn: Option<Rigid>, variant: &'static str) -> Drawn {
 /// boss's foot corner. On the box the second radius is at most the first's: the second ball rolls
 /// round the first round's end, inside it, which it fits up to the first's radius. At that radius,
 /// or a millionth under it with the first at most 1 so that the gap lies within `10·ε`, it is at
-/// the limit, its centre all but standing still. Past it no ball fits, and
-/// [`second_round_wider_than_the_first`] draws that as a refusal.
+/// the limit, its centre all but standing still. Past it the second chain turns at the first round
+/// more tightly than its ball, which [`second_round_wider_than_the_first`] draws.
 pub(super) fn two_calls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
     let kind = r.next_u64() % 3;
     let one = r.next_u64().is_multiple_of(3);
@@ -546,22 +546,10 @@ pub(super) fn fillet_and_chamfer_at_a_sharp_corner(r: &mut Rng) -> Drawn {
     }
 }
 
-/// A box's two top edges at a corner rounded in two calls, the second wider than the first: by a
-/// millionth (the first over 1, so the gap lies past `10·ε`) or by 5% to 50%. The second edge's
-/// chain runs on over the first round's end, where its ball must touch the first round, of
-/// radius `r1`, from inside, and no ball wider than `r1` can: api.md's refusal "A radius too large
-/// for the faces its ball must fit on", which every fillet must refuse.
-pub(super) fn second_round_wider_than_the_first(r: &mut Rng) -> Drawn {
-    let turned = r.next_u64().is_multiple_of(2);
-    let (l1, l2, h) = (r.range(9.0, 14.0), r.range(9.0, 14.0), r.range(6.0, 9.0));
-    let r1 = r.range(1.2, 2.0);
-    let r2 = if r.next_u64().is_multiple_of(2) {
-        r1 * (1.0 + 1e-6)
-    } else {
-        r1 * r.range(1.05, 1.5)
-    };
-    let base: Shape = axis_box([0.0; 3], [l1, l2, h]).into();
-    let steps = vec![
+/// The two top steps of a box `l1 × l2 × h`: edge A, along x at `y = 0`, rounded `r1`, then edge
+/// B, along y at `x = l1`, rounded `r2`.
+fn a_then_b(l1: f64, l2: f64, h: f64, r1: f64, r2: f64) -> Vec<Step> {
+    vec![
         Step::Act(blend(Act::Fillet, vec![[l1 * 0.4, 0.0, h]], r1, vec![])),
         Step::Act(blend(
             Act::Fillet,
@@ -569,23 +557,75 @@ pub(super) fn second_round_wider_than_the_first(r: &mut Rng) -> Drawn {
             r2,
             vec![],
         )),
-    ];
+    ]
+}
+
+/// `p ↦ second(first(p))`.
+fn then(first: &Rigid, second: &Rigid) -> Rigid {
+    let r =
+        [0, 1, 2].map(|i| [0, 1, 2].map(|j| (0..3).map(|k| second.r[i][k] * first.r[k][j]).sum()));
+    Rigid {
+        r,
+        t: second.point(first.t),
+    }
+}
+
+/// A box's two top edges at a corner rounded in two calls, the second wider than the first. The
+/// second edge's chain runs on over the first round's end and down the upright, and turns at the
+/// first round more tightly than its ball: `fillets/crossing-an-earlier-round`'s corner turned a
+/// third of a turn about the corner's diagonal, the first round in the place of that test's
+/// upright one. As there, the runs are exact, and within the ball about the turn the result lies
+/// between the box with its first round and what the pivoting ball leaves (sound). Or, one case in
+/// two, the first round 0.8 to 0.99 and the second a millionth wider, within `10·ε` of it: at the
+/// limit, where a refusal passes and a build is held to the two rounds at equal radii.
+pub(super) fn second_round_wider_than_the_first(rng: &mut Rng) -> Drawn {
+    let turned = rng.next_u64().is_multiple_of(2);
+    let variant = "fillets/two-calls-at-a-sharp-corner";
+    if rng.next_u64().is_multiple_of(2) {
+        let (l1, l2, h) = (
+            rng.range(9.0, 14.0),
+            rng.range(9.0, 14.0),
+            rng.range(6.0, 9.0),
+        );
+        let r1 = rng.range(0.8, 0.99);
+        let r2 = r1 * (1.0 + 1e-6);
+        let mut d = box_corner(l1, l2, h, (Act::Fillet, r1), Some((Act::Fillet, r1)));
+        d.steps = a_then_b(l1, l2, h, r1, r2);
+        d.limit = true;
+        return finish(d, turned.then(|| quarter(l1, l2)), variant);
+    }
+    // The second round `r` 1 to 3, the first 0.35 to 0.8 of it.
+    let r = rng.range(1.0, 3.0);
+    let cr = super::tight::crossing(rng, r, 0.35, 0.8);
+    let (rho, a, b, h) = (cr.turn.rho, cr.a, cr.b, cr.h);
+    let (_, sound) = super::tight::crossing_sound(&cr);
+    // The crossing's upright (−z) onto A (−x), its first top edge (−x) onto B (+y) and its second
+    // (+y) onto the upright (−z): its corner (a, 0, h) onto ours, (l1, 0, h') with l1 = h,
+    // l2 = a, h' = b.
+    let onto = Rigid {
+        r: [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+        t: [0.0, a, b],
+    };
+    let (l1, l2, height) = (h, a, b);
+    let turn = turned.then(|| quarter(l1, l2));
+    let motion = match &turn {
+        Some(q) => then(&onto, q),
+        None => onto,
+    };
+    let base: Shape = axis_box([0.0; 3], [l1, l2, height]).into();
     let d = Draw {
         base: base.clone(),
         want: base,
         volume: 0.0,
         area: 0.0,
-        steps,
+        steps: a_then_b(l1, l2, height, rho, r),
         limit: false,
     };
-    let (base, _, e) = finish(
-        d,
-        turned.then(|| quarter(l1, l2)),
-        "fillets/two-calls-at-a-sharp-corner",
-    );
+    let (base, _, e) = finish(d, turn, variant);
     let exact = Exact {
         chain: e.chain,
         variant: e.variant,
+        sound: Some(super::tight::sound_moved(sound, &motion)),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -859,18 +899,57 @@ mod tests {
         assert_eq!(lens.into_iter().collect::<Vec<_>>(), vec![1, 2]);
     }
 
-    /// Every refusal draw's second radius lies past the first's by more than `10·ε`.
+    /// A second round wider than the first is at the limit within `10·ε` of it, held to the two
+    /// rounds at equal radii; past that it is sound, the crossing's corner turned onto the box's:
+    /// the ball about the turn centred `r` in from the end face, the first round's wall and the
+    /// top, and each contact on a face of the box, square to it.
     #[test]
-    fn the_refusals_lie_past_the_limit() {
+    fn a_second_round_wider_than_the_first_is_at_the_limit_or_sound() {
         let mut rng = Rng::new(37);
+        let mut seen = [0usize; 2];
         for _ in 0..40 {
-            let (_, _, e) = second_round_wider_than_the_first(&mut rng);
-            let steps = e.chain.unwrap();
+            let (base, _, e) = second_round_wider_than_the_first(&mut rng);
+            let steps = e.chain.as_ref().unwrap();
             let size = |k: usize| match &steps[k] {
                 Step::Act(f) => f.size,
                 _ => unreachable!(),
             };
-            assert!(size(1) - size(0) > 10.0 * crate::run::TOLERANCE);
+            let (r1, r2) = (size(0), size(1));
+            assert!(r2 > r1);
+            let at_limit = r2 - r1 <= 10.0 * crate::run::TOLERANCE;
+            seen[usize::from(at_limit)] += 1;
+            if at_limit {
+                assert_eq!(e.at_limit, Some(AtLimit::Formed));
+                assert!(e.sound.is_none() && e.result_volume.unwrap() > 0.0);
+                continue;
+            }
+            assert!(e.at_limit.is_none() && e.result_volume.is_none());
+            assert!(r2 >= r1 / 0.8 * (1.0 - 1e-12) && r1 >= 0.35 * r2 * (1.0 - 1e-12));
+            let sound = e.sound.unwrap();
+            let Shape::Prim(Primitive::Box { frame, size: w }) = base else {
+                panic!("a box");
+            };
+            // In the box's own frame, which a turned case turns with it, A runs along x at y = 0
+            // and B along y at x = w₀.
+            let axes = [frame.x, frame.y, frame.z];
+            let dot = |u: Vec3, v: Vec3| (0..3).map(|k| u[k] * v[k]).sum::<f64>();
+            let local = |p: Vec3| axes.map(|v| dot([0, 1, 2].map(|k| p[k] - frame.origin[k]), v));
+            let Some(Shape::Prim(Primitive::Sphere { frame: ball, .. })) = &sound.zone else {
+                panic!("a ball about the turn");
+            };
+            let c = local(ball.origin);
+            let want = [w[0] - r2, r2, w[2] - r2];
+            assert!(
+                (0..3).all(|k| (c[k] - want[k]).abs() < 1e-9),
+                "{c:?} against {want:?}"
+            );
+            for (p, n) in &sound.contacts {
+                let (q, m) = (local(*p), axes.map(|v| dot(*n, v)));
+                let axis = (0..3).find(|&k| m[k].abs() > 1.0 - 1e-12).unwrap();
+                let face = if m[axis] > 0.0 { w[axis] } else { 0.0 };
+                assert!((q[axis] - face).abs() < 1e-9, "{q:?} {m:?}");
+            }
         }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
     }
 }

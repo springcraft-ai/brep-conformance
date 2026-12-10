@@ -189,8 +189,8 @@ A **solid set** is a bounded set of points that is equal to the closure of its i
 empty, or it may be several separate pieces. Pieces may touch at points or along curves, but they
 never share an area of boundary, because sharing an area would make them one. A piece may touch
 itself in the same way. Every function takes a solid that touches itself and must build its result,
-except a blend on an edge where the solid touches itself. There four faces meet, and either pair may
-be the edge's two faces, so a kernel may refuse that blend, or build either piece's blend.
+except a blend on an edge where the solid touches itself. There four faces meet, no two of them are
+the edge's two faces, and every blend refuses that edge.
 
 A frame's **local coordinates** `(u, v, w)` name the point `o + u·x + v·y + w·z`. Every constructor
 below defines its solid in local coordinates, and the constructor's frame places the solid.
@@ -215,8 +215,10 @@ Hartmann, "Parametric Gⁿ blending of curves and surfaces", The Visual Computer
 A profile's **region** `Ω` is the set of points about which the winding numbers of the profile's
 loops sum to a nonzero value, together with the boundary of that set. No loop may cross another loop
 or itself. Loops may touch at isolated points without crossing, as a hole that touches the outline
-does; the solid made from such a profile touches itself there. `A` is the area of `Ω`, `M` is the
-first moment `∫∫ u dA` of `Ω`, and `L` is the length of the boundary of `Ω`.
+does; the solid made from such a profile touches itself there, and is built. Loops that touch are
+not at a limit: the limit between loops apart and loops that cross, and its margin, hold only for
+loops that cross or run along each other. `A` is the area of `Ω`, `M` is the first moment `∫∫ u dA`
+of `Ω`, and `L` is the length of the boundary of `Ω`.
 
 Every function may **refuse**. To refuse is to decline with a reason instead of returning a result,
 for input that the function does not support or cannot build correctly. A function never returns a
@@ -298,8 +300,9 @@ Makes a ball centred on the frame's origin.
 Makes a ring lying round the frame's z axis: a tube of radius `minor` whose centre runs round a
 circle of radius `major` in the xy plane.
 
-`major > minor > 0` must hold; at `major = minor`, a horn torus, a kernel may build or refuse. The
-result is the set of points where `(√(u² + v²) − major)² + w² ≤ minor²`.
+`major ≥ minor > 0` must hold. At `major = minor` the ring is a horn torus, which touches itself at
+its centre and is built. The result is the set of points where
+`(√(u² + v²) − major)² + w² ≤ minor²`.
 
 **Example.**
 
@@ -697,15 +700,18 @@ result.
 when its contact with each face stays on that face, except where the fillet runs on past a smooth
 edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
 described below. Those exceptions hold where a face ends partway along the run, as at a hole's rim.
-Where a contact lies off its face all along the named edge, and the ball cannot ride the edge where
-that face ends, as on a box's edge filleted wider than one of its faces, the ball does not fit.
-Where the edge curves so tightly that a contact would lie farther from the edge, toward the edge's
-centre of curvature, than the edge's radius of curvature, the ball still fits: the fillet would
-cross itself there, and is as described below for a chain that turns more tightly than the ball can
-follow. At a convex edge, the result is `s` less the material between the ball's sweep and the edge.
-At a concave edge, the result is `s` with the space between the ball's sweep and the edge filled.
-Where the two faces are planes, or surfaces of revolution meeting round a circle, the section across
-the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it was.
+A chain that runs on across an earlier fillet of smaller radius, as a round wider than an earlier
+round it meets at a corner, also fits: the chain turns there more tightly than the ball can follow,
+as described below. Where a contact lies off its face all along the named edge, and the ball cannot
+ride the edge where that face ends, as on a box's edge filleted wider than one of its faces, the
+ball does not fit. Where the edge curves so tightly that a contact would lie farther from the edge,
+toward the edge's centre of curvature, than the edge's radius of curvature, the ball still fits: the
+fillet would cross itself there, and is as described below for a chain that turns more tightly than
+the ball can follow. At a convex edge, the result is `s` less the material between the ball's sweep
+and the edge. At a concave edge, the result is `s` with the space between the ball's sweep and the
+edge filled. Where the two faces are planes, or surfaces of revolution meeting round a circle, the
+section across the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it
+was.
 
 A fillet swallows a face too narrow for its ball. Take a narrow face `N` between two faces `A` and
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
@@ -978,17 +984,18 @@ plane square to the edge, not the length along a curved face (`measure`, default
 same setting holds for every chamfer function and for `fillet_conic`'s `setback`).
 
 `edges` must name one edge or more, `distance` must be positive, and each cut should stay on its
-faces. A cut that runs off its faces may be refused, or cut as if the faces ran on. Where the faces
-are planes, the cut is the plane through those two lines. About a circular edge of a solid of
-revolution, the cut is the cone through the two circles. Elsewhere the cut is ruled: in each plane
-square to the edge, it is the straight line between the two points where that plane meets the two
-lines. Where the edge ends, the cut runs on and is cut by the face at its end, as a fillet is at one
-named edge. So that the cut does not fold back on itself, each contact's component along the edge's
-principal normal, toward its centre of curvature, must be no greater than the edge's radius of
-curvature. Where a contact lies at exactly that distance, the cut's lines meet there in the centre
-of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full radius.
-Where three or more chamfers meet at a corner in one call, their planes run on to the point where
-they meet or are cut flat across the corner short of it; either is a result (`corner`, default
+faces. A distance wider than a face it cuts puts that line off the face, and is refused. A cut whose
+line leaves its face along only part of the edge may be refused, or cut as if the face ran on. Where
+the faces are planes, the cut is the plane through those two lines. About a circular edge of a solid
+of revolution, the cut is the cone through the two circles. Elsewhere the cut is ruled: in each
+plane square to the edge, it is the straight line between the two points where that plane meets the
+two lines. Where the edge ends, the cut runs on and is cut by the face at its end, as a fillet is at
+one named edge. So that the cut does not fold back on itself, each contact's component along the
+edge's principal normal, toward its centre of curvature, must be no greater than the edge's radius
+of curvature. Where a contact lies at exactly that distance, the cut's lines meet there in the
+centre of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full
+radius. Where three or more chamfers meet at a corner in one call, their planes run on to the point
+where they meet or are cut flat across the corner short of it; either is a result (`corner`, default
 `either`). Where three meet, all convex or all concave, the flat is the plane through the three
 points where the chamfers' contact lines cross, one on each of the corner's three faces. Chamfered
 one call after another, they run to the point. `s` is left as it was.
@@ -1012,9 +1019,8 @@ face that `face` names, across each kink. The cut is ruled and ends as `chamfer`
 its two contacts is held to `chamfer`'s limit at the edge's centre of curvature. A chamfer given by
 a distance and an angle from the named face is a `chamfer_two` with `d2 = d1·tan(angle)`.
 
-Both distances must be positive, each cut should be on its face (a cut that runs off it may be
-refused, or cut as if the face ran on), and `face` must name one of the two faces that meet at the
-edge.
+Both distances must be positive, each cut should be on its face, as `chamfer` requires, and `face`
+must name one of the two faces that meet at the edge.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1263,9 +1269,13 @@ from its pivot; for a ratio, it is the length the ratio sets. An input within th
 limit, on either side, may be built or refused. A refusal there is not marked down, and a build is
 judged against what the definition gives for the input as sent or at the limit, and passes if it
 meets either: the two differ by no more than the margin. Where the result pinches to a point there,
-as a horn torus does at its centre, its Betti numbers may be those of the closed set or of its
-interior. The input is the number as sent: a float a little below π/2 is below π/2. Outside the
-margin, this table and the definitions decide.
+its Betti numbers may be those of the closed set or of its interior. The input is the number as
+sent: a float a little below π/2 is below π/2. Outside the margin, this table and the definitions
+decide.
+
+A solid that touches itself is not at a limit. A profile whose loops touch at isolated points, a
+profile that touches the axis it is turned about at a point, and a torus whose ring is as wide as
+its tube each give a solid that touches itself, and each is built, as [Types](#types) says.
 
 A row of the table holds where the function's construction breaks: where a surface it makes would
 fold, cross itself or turn inside out, where no ball or cut can sit on its faces, or where the
@@ -1291,6 +1301,8 @@ The inputs every kernel must refuse:
 | A variable fillet on a closed chain, with `r_from` and `r_to` unequal | `fillet_variable`                             | Yes    |
 | Faces that leave a gap wider than `tolerance`                         | `sew`                                         | No     |
 | A radius too large for the faces its ball must fit on                 | Every fillet                                  | Yes    |
+| A blend on an edge where the solid touches itself                     | Every fillet and chamfer                      | Yes    |
+| A chamfer distance wider than a face it cuts                          | `chamfer`, `chamfer_two`, `chamfer_distances` | Yes    |
 | A chamfer contact lying past its curved edge's centre of curvature    | `chamfer`, `chamfer_two`, `chamfer_distances` | No     |
 | One radius of several, or a variable fillet's ball, that is too large | `fillet_radii`, `fillet_variable`             | Yes    |
 | A shell so thick that its cavity has no interior                      | `shell`                                       | Yes    |

@@ -283,18 +283,45 @@ impl Crossing {
 /// solid and what the pivoting ball leaves (sound).
 pub(super) fn crossing_an_earlier_round(rng: &mut Rng) -> FeatureDraw {
     let r = rng.range(1.0, 3.0);
+    let cr = crossing(rng, r, 0.1, 0.8);
+    let (base, sound) = crossing_sound(&cr);
+    let exact = Exact {
+        variant: Some("fillets/crossing-an-earlier-round"),
+        sound: Some(sound),
+        ..Default::default()
+    };
+    let edge = [(cr.a - cr.turn.rho) * rng.range(0.2, 0.6), 0.0, cr.h];
+    (
+        base.clone(),
+        super::rolling::blend(Act::Fillet, vec![edge], cr.turn.r, vec![]),
+        base.into(),
+        exact,
+    )
+}
+
+/// A [`Crossing`] whose round is `r` and whose earlier round is `lo` to `hi` times that, its box
+/// reaching 1 to 8 past the ball about the turn each way.
+pub(super) fn crossing(rng: &mut Rng, r: f64, lo: f64, hi: f64) -> Crossing {
     let turn = SquareTurn {
         r,
-        rho: r * rng.range(0.1, 0.8),
+        rho: r * rng.range(lo, hi),
     };
     let big = turn.reach();
-    let cr = Crossing {
+    Crossing {
         a: r + big + rng.range(2.0, 8.0),
         b: r + big + rng.range(2.0, 8.0),
         h: r + big + rng.range(1.0, 5.0),
         turn,
-    };
+    }
+}
+
+/// [`Crossing`]'s base, the box with its upright edge rounded, and what its round is judged by:
+/// the runs exact, and within the ball about the turn the result between the solid and what the
+/// pivoting ball leaves.
+pub(super) fn crossing_sound(cr: &Crossing) -> (Primitive, Sound) {
     let (a, b, h) = (cr.a, cr.b, cr.h);
+    let (turn, r) = (cr.turn, cr.turn.r);
+    let big = turn.reach();
     let base = rounded_box(a, b, h, turn.rho);
     let pivot = cr.pivot();
     let ball: Shape = sphere(cr.centre(), big).into();
@@ -325,32 +352,22 @@ pub(super) fn crossing_an_earlier_round(rng: &mut Rng) -> FeatureDraw {
         curvature: false,
         same: Vec::new(),
     };
-    let exact = Exact {
-        variant: Some("fillets/crossing-an-earlier-round"),
-        sound: Some(Sound {
-            zone: Some(ball),
-            outside: cr.outside(),
-            least: cr.least(),
-            most: cr.most(),
-            betti: [1, 0, 0],
-            contacts,
-            away,
-            limits: Some(Limits::Between {
-                inner: Box::new(pivot),
-                outer: Box::new(outer),
-            }),
-            scans: vec![scan],
-            ..Default::default()
+    let sound = Sound {
+        zone: Some(ball),
+        outside: cr.outside(),
+        least: cr.least(),
+        most: cr.most(),
+        betti: [1, 0, 0],
+        contacts,
+        away,
+        limits: Some(Limits::Between {
+            inner: Box::new(pivot),
+            outer: Box::new(outer),
         }),
+        scans: vec![scan],
         ..Default::default()
     };
-    let edge = [(a - turn.rho) * rng.range(0.2, 0.6), 0.0, h];
-    (
-        base.clone(),
-        super::rolling::blend(Act::Fillet, vec![edge], r, vec![]),
-        base.into(),
-        exact,
-    )
+    (base, sound)
 }
 
 /// A shape moved by a rigid motion, each primitive in it moved.
@@ -358,6 +375,41 @@ fn moved(s: &Shape, m: &Rigid) -> Shape {
     match s {
         Shape::Prim(p) => p.moved(m).into(),
         Shape::Bool(op, a, b) => Shape::bool(*op, moved(a, m), moved(b, m)),
+    }
+}
+
+/// A sound case's figures with its solid moved by `m`: the volumes stand, and its zone, points,
+/// normals, limits and scans move. It holds limits that are shapes, and no probes or motions that
+/// leave a scan's case as it was.
+pub(super) fn sound_moved(s: Sound, m: &Rigid) -> Sound {
+    assert!(s.probes.is_empty() && s.scans.iter().all(|sc| sc.same.is_empty()));
+    let limits = s.limits.map(|l| match l {
+        Limits::Between { inner, outer } => Limits::Between {
+            inner: Box::new(moved(&inner, m)),
+            outer: Box::new(moved(&outer, m)),
+        },
+        _ => panic!("only limits that are shapes are moved"),
+    });
+    Sound {
+        zone: s.zone.map(|z| moved(&z, m)),
+        contacts: s
+            .contacts
+            .into_iter()
+            .map(|(p, n)| (m.point(p), m.rotate(n)))
+            .collect(),
+        away: s.away.into_iter().map(|p| m.point(p)).collect(),
+        limits,
+        scans: s
+            .scans
+            .into_iter()
+            .map(|sc| Scan {
+                from: m.point(sc.from),
+                along: m.rotate(sc.along),
+                across: sc.across.map(|v| m.rotate(v)),
+                ..sc
+            })
+            .collect(),
+        ..s
     }
 }
 

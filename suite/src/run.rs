@@ -12,7 +12,7 @@ pub use brep_protocol::{Kernel, Kind, Measure, Op, Refusal, Remote, TimedOut};
 use std::collections::BTreeMap;
 
 use crate::generate::{
-    Act, Assembly, AtLimit, Case, Clash, Feature, LoftThrough, Many, Mirror, Normals, Sound,
+    Act, Assembly, Case, Clash, Feature, LoftThrough, Many, Mirror, Normals, Sound,
 };
 use crate::model::{Primitive, Shape, Vec3};
 use crate::{mass, oracle};
@@ -23,7 +23,7 @@ pub use export::{EXPORT_TOLERANCE, Exports};
 
 /// The suite's release and the contract version its checks implement.
 pub const SUITE_VERSION: &str = "3.0.0";
-pub const CONTRACT_VERSION: &str = "3.0.0";
+pub const CONTRACT_VERSION: &str = "3.0.1";
 /// The version of the results file and of the flat report, as
 /// [doc/formats.md](../../doc/formats.md) gives them: raised when a field is removed or changes
 /// what it means, and not when one is added.
@@ -1818,8 +1818,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
             return v;
         }
     };
-    // At a limit the kernel may refuse the act, and a build is judged as the case says.
-    if let Some(limit) = c.exact.at_limit {
+    // At a limit the kernel may refuse the act, and a build is judged by the case's closed forms.
+    if c.exact.at_limit.is_some() {
         let t = Instant::now();
         let r = attempt(|| act(k, &a, f).map(|s| got(k, &s)));
         let ms = t.elapsed().as_secs_f64() * 1e3;
@@ -1828,24 +1828,6 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
         {
             let op = json!({"op": f.act.word(), "outcome": "refused", "ms": ms});
             return header(Outcome::Pass, vec![op], vec![note]);
-        }
-        if limit == AtLimit::Valid {
-            // B1 alone: the definition says nothing more of the solid there.
-            return match r {
-                Ok(g) => {
-                    let op = json!({"op": f.act.word(), "outcome": "done", "ms": ms,
-                                    "volume": g.volume, "area": g.area});
-                    let ok = valid(&g.issues);
-                    let outcome = if ok { Outcome::Pass } else { Outcome::Fail };
-                    let note = format!("built at a limit: ; {}", g.issues.join("; "));
-                    header(outcome, vec![op], vec![record("B1", ok, note)])
-                }
-                Err(e) => {
-                    let op = json!({"op": f.act.word(), "outcome": e.outcome().word(),
-                                    "ms": ms, "error": e.message()});
-                    header(e.outcome(), vec![op], vec![])
-                }
-            };
         }
     }
     if c.refuse {
@@ -3290,10 +3272,6 @@ fn run_chain<K: Kernel<Solid: Clone + 'static>>(
         }
     };
     let mut checks = vec![record("B1", valid(&g.issues), g.issues.join("; "))];
-    // Built at a limit where the definition says nothing more of the solid: B1 alone.
-    if c.exact.at_limit == Some(AtLimit::Valid) {
-        return finish(c, Outcome::Pass, ops, checks);
-    }
     if let Some(v) = c.exact.result_volume {
         let area = c.exact.result_area.unwrap_or(g.area);
         let (dv, vb) = (g.volume - v, volume_bound(area, v));
@@ -5287,7 +5265,7 @@ pub fn calibrate<K: Kernel>(k: &mut K) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generate::cases;
+    use crate::generate::{AtLimit, cases};
     use crate::profile::Seg;
 
     /// A point on a whole circle just short of its seam (t in (127.5/128, 1)) lies on the piece. Its
@@ -6360,7 +6338,7 @@ mod tests {
             assert_eq!(v["checks"][0]["ok"], true, "{v}");
             seen.push(c.exact.at_limit.unwrap());
         }
-        assert!(seen.contains(&AtLimit::Formed) && seen.contains(&AtLimit::Valid));
+        assert!(seen.contains(&AtLimit::Formed));
     }
 
     #[test]
@@ -6408,23 +6386,23 @@ mod tests {
     }
 
     #[test]
-    fn a_blend_at_a_limit_judged_as_valid_only_is_scored_on_b1_alone() {
+    fn a_blend_on_a_self_touching_edge_must_be_refused_and_one_at_a_limit_meets_its_closed_forms() {
         let all = cases(1);
         let c = all
             .iter()
-            .find(|c| c.exact.at_limit == Some(AtLimit::Valid) && c.family.contains("touching"))
+            .find(|c| {
+                c.family == "blend-on-a-self-touching-edge"
+                    && matches!(&c.feature, Some(f) if f.act == Act::Fillet)
+            })
             .unwrap();
-        // The test kernel builds every fillet and chamfer as a solid of no volume, nothing wrong
-        // found in it: far from any closed form, and judged on B1 alone.
-        let v = run_feature(
-            &mut Declines(Kind::Unsupported),
-            c,
-            c.feature.as_ref().unwrap(),
-        );
-        assert_eq!(v["ops"][0]["outcome"], "done", "{v}");
-        let checks = v["checks"].as_array().unwrap();
-        assert_eq!(checks.len(), 1, "{v}");
-        assert_eq!(checks[0]["clause"], "B1", "{v}");
+        assert!(c.refuse && c.exact.at_limit.is_none(), "{}", c.id);
+        // The test kernel builds every fillet and chamfer as a valid solid: a build of any kind
+        // fails, as the solid returned unchanged would.
+        let f = c.feature.as_ref().unwrap();
+        let v = run_feature(&mut Declines(Kind::Unsupported), c, f);
+        assert_eq!(v["outcome"], "fail", "{v}");
+        assert_eq!(v["checks"][0]["clause"], "B18", "{v}");
+        let v = run_feature(&mut RefusesBlendsAs(Kind::Invalid), c, f);
         assert_eq!(v["outcome"], "pass", "{v}");
         // A case at a limit judged by its closed forms is held to them.
         let formed = all
