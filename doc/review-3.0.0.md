@@ -462,4 +462,7 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   checked against item 22's margin). Check api.md's refusal table row "A radius too large for the
   faces its ball must fit on" does not read as covering this. This reverses the advice given on
   kernel A's matching issue.
+- **Decided:** sound. Outside the ball's reach of the turn the result is exact (Q4: both runs, the
+  top edge and on down the upright edge at r2, and what is left of the first round); within it,
+  between the pivoting ball's limits, as no rolling ball defines the corner there.
 - **Release:** 3.0.1, contract wording with items 10, 11 and 14 if api.md needs it.
