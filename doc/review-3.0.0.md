@@ -219,6 +219,15 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   and the end's rounds, then refuses the side rounds (rightly), and the page shows no fillet at all.
 - **Also seen on:** `fillets/elliptic-and-spline-rims` cases 29–31, chamfers past the rim's
   curvature that must be refused: the passing kernels show the plain prism, with no cut drawn.
+- **What the viewport shows for a refusal** (the user's ask, in one place):
+  - a banner over the viewport: "Must refuse · refused, as required" (or "Refused at the limit ·
+    either answer passes", or "Must build · refused" for a failure), from the case's kind and
+    at-limit flag (item 16);
+  - the starting solid drawn as a ghost, never as if it were the result, with the request drawn on
+    it in a warning colour (the named edges, and the chamfer's lines or the ball's contacts at its
+    size);
+  - no result views (union, cut, after) offered where nothing was made;
+  - on the test page, the case list and the description say which cases must be refused.
 - **Release:** a reporting and site change; no verdict moves.
 
 ## 13. Passes by refusal count as 1 µs in a kernel's speed, and look like built passes
