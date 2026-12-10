@@ -471,3 +471,16 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   top edge and on down the upright edge at r2, and what is left of the first round); within it,
   between the pivoting ball's limits, as no rolling ball defines the corner there.
 - **Release:** 3.0.1, contract wording with items 10, 11 and 14 if api.md needs it.
+
+## 28. `queries/interference-inside-the-box-but-clear` never calls `interference`
+
+- **Seen on:** case 3, a pin of radius 2 in a hole of radius 2, which looks like a boolean case.
+- **Gap:** it is a boolean case: the operands' booleans, `distance` and `classify`, judged on
+  `a ∩ b`'s volume and the distance. `interference` itself is called only by the assembly tests.
+  Also the oversize pin's shared volume, π((2 + 10⁻⁶)² − 4)·8 ≈ 1.0e-4 mm³, is under the volume
+  bound of 9.2e-4, so an empty intersection passes too (item 19).
+- **Fix:** call `interference(a, b)` in this test as well and judge its `volume` and `gap` against
+  the same figures; size the oversize so the shared volume is above the bound, or judge it by the
+  gap being 0 and the volume above 0. The page draws the gap's closest pair and the shared region
+  (item 24).
+- **Release:** 3.0.1, Tests fixed.
