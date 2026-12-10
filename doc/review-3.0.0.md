@@ -212,6 +212,8 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   query. The case is graded refused and no drawing is published at all, so the page shows another
   kernel's solid under kernel A's name. Publish what a kernel made, whatever step it stopped at, and
   name the step it refused on the page.
+- **Also seen on:** `fillets/crowned-bar-on-a-hub`, cases 9–11 and 13–16: kernel B makes the walls'
+  and the end's rounds, then refuses the side rounds (rightly), and the page shows no fillet at all.
 - **Release:** a reporting and site change; no verdict moves.
 
 ## 13. Passes by refusal count as 1 µs in a kernel's speed, and look like built passes
