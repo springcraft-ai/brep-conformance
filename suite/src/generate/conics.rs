@@ -463,9 +463,8 @@ pub(super) fn tangent_to_axis(r: &mut Rng) -> Drawn {
         intersection_volume: Some(volume),
         intersection_area: Some(area),
         variant: Some("constructions/revolve-tangent-to-axis"),
-        // The disc, parabola and ellipse touch the axis exactly, where a kernel may refuse to turn
-        // them; the spline stays clear of it.
-        at_limit: (kind < 3).then_some(AtLimit::Formed),
+        // The disc, parabola and ellipse touch the axis at a point without crossing it, which a
+        // profile may: the solid touches itself there and is built, as api.md's Types say.
         ..Default::default()
     };
     (solid.into(), around.into(), exact)
