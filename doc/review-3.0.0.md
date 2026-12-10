@@ -432,4 +432,7 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   hole case's, but the page shows a solid cylinder under a name about a hole.
 - **Fix:** split the mirror into its own test, e.g. `fillets/rides-a-rod-root`, and say in each
   description which it is. If kept together, the case labels (item 16) say "hole" or "rod".
+- **Also:** the bowed-wall family is the same: the room with the rod (cases 17–20, 22–24, 26) and
+  the tub with the bore (15, 16, 21, 25), drawn by coin flip, 8 to 4 in this run (item 20). kernel A
+  passes every rod case and answers unsupported on every bore, which the shared name hides.
 - **Release:** 3.0.1, with items 16 and 23.
