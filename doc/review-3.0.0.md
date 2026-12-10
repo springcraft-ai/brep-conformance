@@ -498,3 +498,13 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
 - **Fix:** move the cylinder to its own test, e.g. `queries/section-through-a-cylinders-axis`, or
   say in the description that the test has both; label each case (item 16).
 - **Release:** 3.0.1, with items 16 and 23.
+
+## 30. `step/blend-a-read-solid` draws only the solid read, not the blend
+
+- **Seen on:** case 3, a slab read from a fixture file and then chamfered: the chamfer is built and
+  checked exactly (B14, B15), but the case's drawing holds one solid, the one read.
+- **Gap:** the fixture runner publishes the read solid only. Also case 1 (`fixture-slab-read`) is a
+  plain read with no blend, under a test named for the blend.
+- **Fix:** publish the blended result as the case's result, with the read solid as the "before"
+  view, as the feature cases do; move the plain read to the read tests (or label it, item 16).
+- **Release:** a reporting change for the drawing; the move with 3.0.1.
