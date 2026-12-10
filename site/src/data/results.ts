@@ -107,7 +107,7 @@ export interface Feature {
 
 // How a case within 10·ε of a limit judges a build: by its closed forms, or as a valid solid. A
 // refusal there passes either way.
-export type AtLimit = 'formed' | 'valid'
+export type AtLimit = 'formed'
 
 export interface Plane {
   origin: Xyz
@@ -380,7 +380,7 @@ function parseCase(v: unknown, at: string, base: string | null): CaseRow {
         ? { op: s.op, outcome: s.outcome }
         : null,
     ),
-    atLimit: o.at_limit === 'formed' || o.at_limit === 'valid' ? o.at_limit : null,
+    atLimit: o.at_limit === 'formed' ? o.at_limit : null,
     feature: featureOf(o.feature),
     section: planeOf(o.section),
   }

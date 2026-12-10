@@ -185,7 +185,7 @@ describe('bannerOf', () => {
     expect(bannerOf('exact', 'formed', '1e-7', refusedAt)?.text).toBe(
       'Refused at the limit · either answer passes',
     )
-    expect(bannerOf('exact', 'valid', '1e-7', null)?.text).toBe(
+    expect(bannerOf('exact', 'formed', '1e-7', null)?.text).toBe(
       'Built at the limit · either answer passes',
     )
   })

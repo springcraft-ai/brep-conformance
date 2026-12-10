@@ -5305,8 +5305,7 @@ fn judge(v: &mut Value, c: &Case) {
     // A case at a limit may be built or refused; how a build there is judged.
     if let Some(at) = c.exact.at_limit {
         v["at_limit"] = json!(match at {
-            AtLimit::Formed => "formed",
-            AtLimit::Valid => "valid",
+            crate::generate::AtLimit::Formed => "formed",
         });
     }
     if let Some((origin, normal)) = crate::views::section(c) {
