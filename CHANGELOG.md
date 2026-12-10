@@ -5,8 +5,8 @@ number promises and what an entry records.
 
 ## 3.0.0 (2026-12-09)
 
-Results on 2.0.1 do not compare with results on 3.0.0: the scoring changes, 121 tests are added, and
-a kernel's time is a different statistic. Every case that 2.0.1 ran keeps its id.
+Results on 2.0.2 do not compare with results on 3.0.0: the scoring changes, 121 tests are added, and
+a kernel's time is a different statistic. Every case that 2.0.2 ran keeps its id.
 
 ### Scoring
 
@@ -68,14 +68,6 @@ past its limit: `chamfers/rejects-distance-of-zero-or-less`,
 `chamfers/rejects-two-distance-cut-deeper-than-a-face`, `fillets/rejects-radius-of-zero-or-less` and
 `modify/rejects-shell-as-thick-as-the-part`.
 
-### Tests fixed
-
-- `queries/hidden-lines-of-a-cylinder`, `queries/hidden-lines-of-a-drilled-box` and
-  `queries/hidden-lines-of-a-sphere`: B38 could measure a drawing's vertex just short of a whole
-  circle's seam by its distance round the circle to the seam, about `r·2π·(1 − t)`, instead of 0. An
-  exact drawing with a vertex there failed. The search for the nearest point now runs across the
-  seam. Results move from failed to passed only.
-
 ### Timing
 
 - A kernel's time is the geometric mean of the times of its cases that pass at 1e-7, each counted as
@@ -96,6 +88,19 @@ past its limit: `chamfers/rejects-distance-of-zero-or-less`,
 - The report page ranks kernels by pass rate at 1e-7, then by time, then by name, as the site does,
   and gives each kernel's time on its card. A case's time there leaves out the STEP round trip, as
   the contract says.
+
+## 2.0.2 (2026-11-25)
+
+Verdicts and scores on 2.0.1 stand, except on the three tests below, where a case can only move from
+failed to passed.
+
+### Tests fixed
+
+- `queries/hidden-lines-of-a-cylinder`, `queries/hidden-lines-of-a-drilled-box` and
+  `queries/hidden-lines-of-a-sphere`: B38 could measure a drawing's vertex just short of a whole
+  circle's seam by its distance round the circle to the seam, about `r·2π·(1 − t)`, instead of 0. An
+  exact drawing with a vertex there failed. The search for the nearest point now runs across the
+  seam. Results move from failed to passed only.
 
 ## 2.0.1 (2026-11-22)
 
