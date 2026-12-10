@@ -88,6 +88,123 @@ fn own(name: &str, note: &str, s: &Shape) -> Value {
     json!({"name": name, "note": note, "own": true, "solids": [solid("main", s, None)]})
 }
 
+/// `v`, drawn only from the result its runner kept: where the kernel made none, the view stays
+/// empty, never filled by the suite's shape built in its place.
+fn kept(mut v: Value) -> Value {
+    v["kept"] = json!(true);
+    v
+}
+
+/// A view of a result a check builds and then judges, beside the case's own: drawn only where one
+/// of `clauses` failed and the runner kept the result, moved back by `unmove` where the check
+/// moved it. `s` only sizes the drawing.
+fn derived(
+    name: &str,
+    note: &str,
+    clauses: &[&str],
+    s: &Shape,
+    unmove: Option<[[f64; 4]; 3]>,
+) -> Value {
+    let mut v = json!({"name": name, "note": note, "derived": clauses,
+                       "solids": [solid("main", s, None)]});
+    if let Some(m) = unmove {
+        v["unmove"] = json!(m);
+    }
+    v
+}
+
+/// The motion a case's moved run gives its operands, undone: rows `[Rᵀ | −Rᵀt]`.
+fn unmoved(m: &crate::model::Rigid) -> [[f64; 4]; 3] {
+    let rt = |i: usize, j: usize| m.r[j][i];
+    [0, 1, 2].map(|i| {
+        let back = -(0..3).map(|j| rt(i, j) * m.t[j]).sum::<f64>();
+        [rt(i, 0), rt(i, 1), rt(i, 2), back]
+    })
+}
+
+/// The motion in words: the angle it turns by and how far it carries the origin.
+fn motion_words(m: &crate::model::Rigid) -> String {
+    let trace = m.r[0][0] + m.r[1][1] + m.r[2][2];
+    let angle = ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees();
+    let shift = (0..3).map(|k| m.t[k] * m.t[k]).sum::<f64>().sqrt();
+    format!("turned {angle:.1}° and carried {shift:.2} mm")
+}
+
+/// The results a boolean case's checks build again and judge: the intersection of the moved
+/// operands (B6, B12), the union and a difference read back from STEP (B17), and the intersection
+/// asked for twice (B20).
+fn boolean_derived(c: &Case) -> Vec<Value> {
+    let (a, b) = (&c.a, &c.b);
+    let i = bool(Op::Intersection, a, b);
+    let mut v = vec![
+        derived(
+            "moved a ∩ moved b",
+            &format!(
+                "The intersection of the operands {}, as the kernel made it, moved back to compare: what B6 and B12 judged.",
+                motion_words(&c.motion)
+            ),
+            &["B6", "B12"],
+            &i,
+            Some(unmoved(&c.motion)),
+        ),
+        derived(
+            "a ∪ b from STEP",
+            "The union written as STEP and read back by the kernel: what B17 judged.",
+            &["B17"],
+            &bool(Op::Union, a, b),
+            None,
+        ),
+    ];
+    for name in ["a ∖ b from STEP", "b ∖ a from STEP"] {
+        v.push(derived(
+            name,
+            "The difference written as STEP and read back by the kernel: what B17 judged.",
+            &["B17"],
+            &bool(Op::Difference, a, b),
+            None,
+        ));
+    }
+    v.push(derived(
+        "a ∩ b again",
+        "The intersection asked for a second time: what B20 judged against the first.",
+        &["B20"],
+        &i,
+        None,
+    ));
+    v
+}
+
+/// The results a feature case's checks build again and judge: the act on the moved solid (B16),
+/// the result read back from STEP (B17), and the act on a solid made afresh (B44).
+fn feature_derived(c: &Case) -> Vec<Value> {
+    vec![
+        derived(
+            "after, moved",
+            &format!(
+                "The act on the solid {}, as the kernel made it, moved back to compare: what B16 judged.",
+                motion_words(&c.motion)
+            ),
+            &["B16"],
+            &c.b,
+            Some(unmoved(&c.motion)),
+        ),
+        derived(
+            "after, from STEP",
+            "The result written as STEP and read back by the kernel: what B17 judged.",
+            &["B17"],
+            &c.b,
+            None,
+        ),
+        derived(
+            "after, afresh",
+            "The act again on a solid made afresh: what B44 judged against the first.",
+            &["B44"],
+            &c.b,
+            None,
+        ),
+    ]
+}
+
 /// A view that may draw solids in the second tone, and what that tone marks, for the key.
 fn toned(name: &str, note: &str, alt: &str, solids: Vec<Value>) -> Value {
     let two = solids.iter().any(|s| s["role"] == "alt");
@@ -397,14 +514,16 @@ pub fn views(c: &Case) -> Value {
                 view("input", vec![solid("main", a, None)]),
             ]
         } else {
-            vec![
-                noted(
+            let mut v = vec![
+                kept(noted(
                     "after",
-                    "The expected result, the input faint behind it; dots mark the edges or faces the act names.",
+                    "The result, the input faint behind it; dots mark the edges or faces the act names.",
                     vec![solid("main", b, None), ghost_outside(a, b)],
-                ),
+                )),
                 view("before", vec![solid("main", a, None)]),
-            ]
+            ];
+            v.extend(feature_derived(c));
+            v
         }
     } else if let Some(steps) = &c.exact.chain {
         use crate::generate::Step;
@@ -425,11 +544,11 @@ pub fn views(c: &Case) -> Value {
             )]
         } else {
             vec![
-                noted(
+                kept(noted(
                     "after",
-                    "The expected result of every step, the starting solid faint behind it; dots mark the edges or faces the steps name.",
+                    "The result of every step made, the starting solid faint behind it; dots mark the edges or faces the steps name.",
                     vec![solid("main", b, None), ghost_outside(a, b)],
-                ),
+                )),
                 view("before", vec![solid("main", a, None)]),
             ]
         }
@@ -679,6 +798,17 @@ pub fn views(c: &Case) -> Value {
             "Each probe is a point on the surface and, where the surface has a normal, points 0.01 mm inside and outside it, drawn spread apart; the kernel must say which side each is on.",
             vec![solid("main", a, None)],
         )]
+    } else if let Some(f) = c.exact.fixture.as_ref().and_then(|x| x.feature.as_ref()) {
+        // A solid read and then blended: the blend is the case's result, the solid read before it.
+        extra["points"] = json!(f.points);
+        vec![
+            own(
+                "after",
+                "The kernel's blend of the solid it read; dots mark the edges the act names.",
+                b,
+            ),
+            own("before", "The solid the kernel read from the file.", a),
+        ]
     } else if c.step {
         vec![own("read", "The solid the kernel read from the file.", a)]
     } else if c.exact.sew.is_some() {
@@ -686,9 +816,43 @@ pub fn views(c: &Case) -> Value {
     } else if a == b {
         vec![view("solid", vec![solid("main", a, None)])]
     } else {
-        booleans(a, b, c.test.starts_with("constructions/"))
+        let mut v = booleans(a, b, c.test.starts_with("constructions/"));
+        v.extend(boolean_derived(c));
+        v
     };
     finish_views(c, extra, v)
+}
+
+/// The plane a boolean case's drawing is best cut at to show what its outside hides, as a point
+/// and a normal: through the middle of the operand whose box lies inside the other's, across the
+/// other's own axis, so the cut meets a void however the case is turned. None where neither box
+/// holds the other.
+pub fn section(c: &Case) -> Option<(Vec3, Vec3)> {
+    if !c.test.starts_with("booleans/")
+        || c.feature.is_some()
+        || c.exact.chain.is_some()
+        || c.a == c.b
+    {
+        return None;
+    }
+    let (Shape::Prim(a), Shape::Prim(b)) = (&c.a, &c.b) else {
+        return None;
+    };
+    let (ba, bb) = (oracle::bounds(&c.a)?, oracle::bounds(&c.b)?);
+    // A tool that touches the skin fills the box to within rounding.
+    let holds = |o: oracle::Bounds, i: oracle::Bounds| {
+        let slack = 1e-9 * (0..3).map(|k| o.1[k] - o.0[k]).fold(0.0, f64::max);
+        (0..3).all(|k| o.0[k] - slack <= i.0[k] && i.1[k] <= o.1[k] + slack)
+    };
+    let (outer, inner) = if holds(ba, bb) {
+        (a, bb)
+    } else if holds(bb, ba) {
+        (b, ba)
+    } else {
+        return None;
+    };
+    let middle = [0, 1, 2].map(|k| 0.5 * (inner.0[k] + inner.1[k]));
+    Some((middle, outer.frame().z))
 }
 
 fn finish_views(c: &Case, mut extra: Value, v: Vec<Value>) -> Value {
@@ -810,6 +974,13 @@ mod tests {
                 Some(("mirror", "result"))
             } else if e.sew.is_some() {
                 Some(("sew", "sewn"))
+            } else if c
+                .exact
+                .fixture
+                .as_ref()
+                .is_some_and(|f| f.feature.is_some())
+            {
+                Some(("blend of a read", "after"))
             } else if c.step {
                 Some(("step", "read"))
             } else {
@@ -824,10 +995,18 @@ mod tests {
             *seen.entry(kind).or_default() += 1;
             assert_eq!(v[0]["name"], name, "{}", c.id);
             assert_eq!(v[0]["own"], true, "{}", c.id);
-            assert!(v[1..].iter().all(|x| x.get("own").is_none()), "{}", c.id);
+            // A blend of a solid read shows that solid, as the kernel read it, before it.
+            let before = usize::from(kind == "blend of a read");
+            assert!(
+                v[1 + before..].iter().all(|x| x.get("own").is_none()),
+                "{}",
+                c.id
+            );
         }
-        assert_eq!(seen.len(), 5, "{seen:?}");
-        assert!(seen.values().all(|&n| n >= 10), "{seen:?}");
+        assert_eq!(seen.len(), 6, "{seen:?}");
+        let few = seen.iter().filter(|(k, _)| **k != "blend of a read");
+        assert!(few.into_iter().all(|(_, &n)| n >= 10), "{seen:?}");
+        assert!(seen["blend of a read"] > 0, "{seen:?}");
     }
 
     #[test]
@@ -852,6 +1031,78 @@ mod tests {
             }
         }
         assert!(parts > 0 && chains > 0, "{parts} {chains}");
+    }
+
+    #[test]
+    fn a_void_is_cut_through_the_operand_inside_across_the_other_s_axis() {
+        let mut seen = 0;
+        for c in crate::generate::cases(1) {
+            // A ball in a ring's tube is cut across the ring's axis through the ball's centre.
+            let in_tube = c.test == "booleans/touching/ball-in-a-ring-tube-along-a-meridian"
+                && matches!(&c.b, Shape::Prim(Primitive::Sphere { radius, .. }) if *radius > 1.5);
+            if c.test != "booleans/touching/void-touching-the-skin" && !in_tube {
+                continue;
+            }
+            seen += 1;
+            let (o, n) = section(&c).expect(&c.id);
+            let inner = oracle::bounds(&c.b).unwrap();
+            for (k, x) in o.iter().enumerate() {
+                assert!(
+                    (x - 0.5 * (inner.0[k] + inner.1[k])).abs() < 1e-12,
+                    "{}",
+                    c.id
+                );
+            }
+            let Shape::Prim(a) = &c.a else { panic!() };
+            assert_eq!(n, a.frame().z, "{}", c.id);
+            assert!(
+                oracle::contains(&c.a, o),
+                "{}: the cut misses the solid",
+                c.id
+            );
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn a_boolean_case_shows_each_result_a_check_built_again_and_moves_the_moved_one_back() {
+        let mut seen = 0;
+        for c in crate::generate::cases(1) {
+            let spec = views(&c);
+            let v = spec["views"].as_array().unwrap();
+            let Some(moved) = v.iter().find(|x| x["name"] == "moved a ∩ moved b") else {
+                continue;
+            };
+            seen += 1;
+            assert_eq!(moved["derived"], json!(["B6", "B12"]), "{}", c.id);
+            // The motion back undoes the case's motion at any point.
+            let m: [[f64; 4]; 3] = serde_json::from_value(moved["unmove"].clone()).unwrap();
+            let p = c.motion.point([1.0, -2.0, 3.5]);
+            let back = [0, 1, 2].map(|i| (0..3).map(|j| m[i][j] * p[j]).sum::<f64>() + m[i][3]);
+            for (b, w) in back.iter().zip([1.0, -2.0, 3.5]) {
+                assert!((b - w).abs() < 1e-9, "{}: {back:?}", c.id);
+            }
+            let derived: Vec<&Value> = v.iter().filter(|x| x["derived"].is_array()).collect();
+            let names: Vec<&str> = derived
+                .iter()
+                .map(|x| x["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                names,
+                [
+                    "moved a ∩ moved b",
+                    "a ∪ b from STEP",
+                    "a ∖ b from STEP",
+                    "b ∖ a from STEP",
+                    "a ∩ b again"
+                ],
+                "{}",
+                c.id
+            );
+            // They come after the case's own views, so a drawing never opens on one.
+            assert!(v[0]["derived"].is_null(), "{}", c.id);
+        }
+        assert!(seen > 100, "{seen}");
     }
 
     #[test]

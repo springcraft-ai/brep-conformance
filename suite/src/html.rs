@@ -1255,7 +1255,8 @@ const VIEWER: &str = r##"<script>
     id.textContent = t.id;
     title.append(id);
     const spec = t.s;
-    const modes = spec.views;
+    // A check's own result is the kernel's alone, which the suite's shapes cannot stand in for.
+    const modes = spec.views.filter((v) => !v.derived);
     const bar = ui.root.querySelector(".modes");
     bar.innerHTML = "";
     const ghostBox = ui.root.querySelector(".ghost");

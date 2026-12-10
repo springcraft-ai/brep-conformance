@@ -263,6 +263,20 @@ pub(super) fn export_case<K: Kernel<Solid: Clone + 'static>>(
         .map(|v| vec![None; v["solids"].as_array().map_or(0, Vec::len)])
         .collect();
     let solids = |view: &Value| view["solids"].as_array().cloned().unwrap_or_default();
+    // A view of a result a check built again is drawn only where that check failed.
+    let failed: Vec<&str> = v["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|ch| ch["ok"] == false)
+        .filter_map(|ch| ch["clause"].as_str())
+        .collect();
+    let wanted = |view: &Value| match view["derived"].as_array() {
+        Some(clauses) => clauses
+            .iter()
+            .any(|x| x.as_str().is_some_and(|x| failed.contains(&x))),
+        None => true,
+    };
     let outside = |r: &Value| -> Option<(Value, Value)> {
         match r.as_array().map(|v| v.as_slice()) {
             Some([tag, a, b]) if tag == "outside" => Some((a.clone(), b.clone())),
@@ -273,6 +287,9 @@ pub(super) fn export_case<K: Kernel<Solid: Clone + 'static>>(
     // the ghosts.
     for (vi, view) in views.iter().enumerate() {
         let name = view["name"].as_str().unwrap_or("view");
+        if !wanted(view) {
+            continue;
+        }
         for (si, s) in solids(view).iter().enumerate() {
             let role = s["role"].as_str().unwrap_or("main");
             let what = format!("{name} {role}");
@@ -281,12 +298,18 @@ pub(super) fn export_case<K: Kernel<Solid: Clone + 'static>>(
                 continue;
             }
             let kept_here = kept.get(&(name.to_string(), role.to_string()));
-            let own = view["own"] == true;
-            let (key, made) = match kept_here {
-                Some(x) => (format!("kept {name} {role}"), Ok(x.clone())),
+            let own = view["own"] == true || view["kept"] == true || view["derived"].is_array();
+            let unmove: Option<[[f64; 4]; 3]> = serde_json::from_value(view["unmove"].clone()).ok();
+            let (key, made) = match (kept_here, unmove) {
+                (Some(x), Some(m)) => (
+                    format!("kept {name} {role}"),
+                    attempt(|| k.transform(x, m).or_else(|_: Refusal| k.affine(x, m)))
+                        .map_err(written),
+                ),
+                (Some(x), None) => (format!("kept {name} {role}"), Ok(x.clone())),
                 // A view of the kernel's own result: what the kernel did not make is not drawn.
-                None if own => continue,
-                None => {
+                (None, _) if own => continue,
+                (None, _) => {
                     let base = solid(k, shapes, &mut built, r);
                     let m: Option<[[f64; 4]; 3]> = serde_json::from_value(s["matrix"].clone()).ok();
                     let placed = match (base, m) {
@@ -358,6 +381,11 @@ pub(super) fn export_case<K: Kernel<Solid: Clone + 'static>>(
                 let role = s["role"].as_str().unwrap_or("main");
                 let r = &s["s"];
                 let Some((a, b)) = outside(r) else { continue };
+                // A view of a result the kernel did not make has nothing to stand behind.
+                let main = (name.to_string(), "main".to_string());
+                if view["kept"] == true && !kept.contains_key(&main) {
+                    continue;
+                }
                 // An operand lies wholly inside a union of it: nothing of it is outside.
                 if let Some([op, i, j]) = b.as_array().map(|v| v.as_slice())
                     && op == "union"
@@ -366,7 +394,7 @@ pub(super) fn export_case<K: Kernel<Solid: Clone + 'static>>(
                     continue;
                 }
                 // Cut against what the view shows: the kernel's own result where it kept one.
-                let shown = match kept.get(&(name.to_string(), "main".to_string())) {
+                let shown = match kept.get(&main) {
                     Some(x) => Ok(x.clone()),
                     None => solid(k, shapes, &mut built, &b),
                 };
@@ -402,6 +430,8 @@ pub(super) fn export_case<K: Kernel<Solid: Clone + 'static>>(
         let gv: Vec<crate::glb::View> = views
             .iter()
             .zip(&drawn)
+            // A check's own result is a view only where it was drawn.
+            .filter(|(view, row)| !view["derived"].is_array() || !row.is_empty())
             .map(|(view, row)| crate::glb::View {
                 name: view["name"].as_str().unwrap_or("view"),
                 note: view["note"].as_str(),
