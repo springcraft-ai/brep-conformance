@@ -11,9 +11,11 @@ const EMPTY: Shape = {
 
 // The views whose subjects are drawn faint behind a view, by the suite's view names: an
 // intersection stands over both operands, a difference over the operand it takes away, a step's
-// result over the solid before it, a move's over the solid unmoved.
+// result over the solid before it, a move's over the solid unmoved. A result a check built again,
+// such as `after, moved` or `moved a ∩ moved b`, stands over what the case's own does.
 export function sourcesOf(name: string): string[] {
   if (name.includes('∩')) return ['a', 'b']
+  if (name.startsWith('after')) return ['before']
   const cut = /^\s*(\S+)\s*∖\s*(\S+)\s*$/.exec(name)
   if (cut) return [cut[2]!]
   return { after: ['before'], moved: ['solid'], result: ['input'], cut: ['solid'] }[name] ?? []
@@ -75,7 +77,13 @@ export function ghostsOf(views: GlbView[], v: GlbView): Ghost[] {
   return sourcesOf(v.name).flatMap(name => {
     const from = views.find(x => x.name === name)
     return from
-      ? [{ ...subjectOf(from), tone: (name === 'b' ? 1 : 0) as 0 | 1, over: v.name === 'after' }]
+      ? [
+          {
+            ...subjectOf(from),
+            tone: (name === 'b' ? 1 : 0) as 0 | 1,
+            over: v.name.startsWith('after'),
+          },
+        ]
       : []
   })
 }
@@ -86,8 +94,12 @@ export function operandsLabel(views: GlbView[], v: GlbView): string | null {
   if (!sources.some(n => views.some(x => x.name === n))) return null
   if (v.name.includes('∩')) return 'show operands'
   if (v.name.includes('∖')) return `show operand ${sources[0]}`
-  return v.name === 'after' ? 'show starting solid' : 'show original'
+  return v.name.startsWith('after') ? 'show starting solid' : 'show original'
 }
+
+// The view of the input a case asks the kernel to refuse, which is drawn as a ghost: it is never
+// the result.
+export const REFUSED_INPUT = 'input (refused)'
 
 // The view to open on: the first whose subject has faces, so a touching case's empty
 // intersection does not open on nothing.

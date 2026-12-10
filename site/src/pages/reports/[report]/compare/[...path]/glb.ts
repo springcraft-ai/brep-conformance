@@ -16,6 +16,9 @@ export interface Shape {
   // normals of the two faces it bounds, NaN where the file does not say. Absent on a shape whose
   // file gives no turns, and on one put together from others.
   turns?: Float32Array
+  // The face each vertex lies on, counted across the whole shape; absent where the file does not
+  // say for every triangle.
+  faces?: Uint32Array
 }
 
 // An edge whose faces' normals turn by less than this all along it, in radians, is tangent: about
@@ -61,7 +64,7 @@ interface BufferView {
 }
 
 interface Primitive {
-  attributes: { POSITION?: number; NORMAL?: number; _EDGE?: number }
+  attributes: { POSITION?: number; NORMAL?: number; _EDGE?: number; _FACE?: number }
   indices?: number
   mode?: number
   // What a line primitive of the suite's draws: `edges`, or `seams`, which also holds split edges.
@@ -349,6 +352,9 @@ function gather(
   const triangles: number[] = []
   const lines: number[] = []
   const turns: number[] = []
+  const faces: number[] = []
+  let faceBase = 0
+  let faced = true
   let told = false
   const place = (m: Mat, p: number[], i: number) => {
     const [x, y, z] = [p[i]!, p[i + 1]!, p[i + 2]!]
@@ -391,6 +397,16 @@ function gather(
           normals.push(...(n.length === p.length ? turn(m, n, i * 3) : [0, 0, 0]))
         }
         for (const i of idx) triangles.push(first + i)
+        const f =
+          prim.attributes._FACE !== undefined ? read(g, bin, prim.attributes._FACE, 'SCALAR') : []
+        if (f.length === count) {
+          let most = -1
+          for (const x of f) {
+            faces.push(faceBase + x)
+            most = Math.max(most, x)
+          }
+          faceBase += most + 1
+        } else faced = false
       } else if (mode === MODE_LINES || mode === MODE_LINE_STRIP) {
         const step = mode === MODE_LINES ? 2 : 1
         const table = mesh?.extras?.edges
@@ -420,5 +436,6 @@ function gather(
     triangles: T,
     edges: Float32Array.from(lines),
     ...(told ? { turns: Float32Array.from(turns) } : {}),
+    ...(faced && faces.length ? { faces: Uint32Array.from(faces) } : {}),
   }
 }

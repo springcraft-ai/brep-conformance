@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Grade } from '@/data/results'
 import {
+  bannerOf,
   drawnBy,
+  requestLabel,
   kernelOrder,
   point,
   stepLabel,
@@ -135,6 +137,12 @@ describe('drawnBy', () => {
     expect(drawnBy([drew, drew], ['crash', 'fail'], [1, 0])).toBe(1)
   })
 
+  it('shows a kernel that built the case before one that refused, though refusing passed', () => {
+    expect(drawnBy([drew, drew], ['1e-7', '1e-6'], [0, 1], -1, [true, false])).toBe(1)
+    expect(drawnBy([drew, drew], ['1e-7', '1e-6'], [0, 1], 0, [true, false])).toBe(0)
+    expect(drawnBy([drew, drew], ['1e-7', '1e-6'], [0, 1], -1, [true, true])).toBe(0)
+  })
+
   it('shows none where no kernel wrote a drawing', () => {
     expect(drawnBy([null, { glb: null }], ['1e-7', '1e-7'], [0, 1], 0)).toBeNull()
   })
@@ -146,5 +154,48 @@ describe('stepLabel', () => {
     expect(stepLabel(`${at}.step`)).toBe('step')
     expect(stepLabel(`${at}.main.step`)).toBe('step · main')
     expect(stepLabel(`${at}.alt-2.step`)).toBe('step · alt-2')
+  })
+})
+
+describe('requestLabel', () => {
+  it('says the act and its size, a minus sign before one below zero', () => {
+    const f = (act: string, size: number, radii: number[] = []) =>
+      requestLabel({ act, points: [], size, radii })
+    expect(f('chamfer', -1.3)).toBe('chamfer, distance −1.3')
+    expect(f('fillet', 0)).toBe('fillet, radius 0')
+    expect(f('chamfer_distances', 0, [1, 2.5])).toBe('chamfer, distances 1, 2.5')
+    expect(f('chamfer_two', 1, [2])).toBe('chamfer, distances 1, 2')
+    expect(f('fillet_radii', 0, [3])).toBe('fillet, radii 3')
+    expect(f('shell', 0.4)).toBe('shell, thickness 0.4')
+    expect(f('delete_faces', 0)).toBe('delete faces')
+  })
+})
+
+describe('bannerOf', () => {
+  const refusedAt = { op: 'chamfer', outcome: 'refused' }
+  it('says whether a case that must be refused was', () => {
+    expect(bannerOf('rejection', null, '1e-7', refusedAt)).toEqual({
+      text: 'Must refuse · refused, as required',
+      held: true,
+    })
+    expect(bannerOf('rejection', null, 'fail', null)?.text).toBe('Must refuse · built it')
+  })
+
+  it('says either answer passes at a limit, and which was given', () => {
+    expect(bannerOf('exact', 'formed', '1e-7', refusedAt)?.text).toBe(
+      'Refused at the limit · either answer passes',
+    )
+    expect(bannerOf('exact', 'valid', '1e-7', null)?.text).toBe(
+      'Built at the limit · either answer passes',
+    )
+  })
+
+  it('names the step a kernel refused where it had to build; a plain pass gets none', () => {
+    expect(bannerOf('exact', null, 'refused', { op: '2 fillet', outcome: 'refused' })).toEqual({
+      text: 'Must build · refused at 2 fillet',
+      held: false,
+    })
+    expect(bannerOf('exact', null, '1e-7', null)).toBeNull()
+    expect(bannerOf('rejection', null, null, null)).toBeNull()
   })
 })

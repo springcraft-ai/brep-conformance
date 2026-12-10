@@ -80,6 +80,52 @@ describe('parseReport', () => {
     expect(r.methodology.assetBase).toBe(`${ASSET_BASE}/0.9.0/k/1.0.0`)
   })
 
+  it('reads failed checks, request, limit, section and steps, leaving out the malformed', () => {
+    const check = {
+      clause: 'B9',
+      tier: 'fail',
+      detail: 'd',
+      measures: [{ measure: 'volume', unit: 'mm³', error: 1, bound: 0.5, got: 3, want: 2 }],
+      counts: [{ count: 'sample points placed wrongly', got: 3, most: 1 }],
+      points: [
+        { p: [1, 2, 3], got: true, want: false },
+        { p: [1, 2], got: true, want: false },
+      ],
+      normals: [{ p: [0, 0, 1], want: [0, 0, 1], got: null }],
+    }
+    const r = parseReport(
+      raw('k', '1.0.0', [
+        {
+          ...row('a', 'chamfers/x', 'fail', 'fail'),
+          checks: [check, { tier: 'fail' }],
+          ops: [{ op: 'chamfer', outcome: 'refused', ms: 1 }],
+          at_limit: 'formed',
+          feature: { act: 'chamfer', points: [[0, 0, 0]], size: -1.3 },
+          section: { origin: [0, 0, 0], normal: [0, 0, 1] },
+        },
+      ]),
+    )
+    const c = r.cases[0]!
+    expect(c.checks).toHaveLength(1)
+    const k = c.checks[0]!
+    expect(k.points).toEqual([{ p: [1, 2, 3], got: true, want: false }])
+    expect(k.normals).toEqual([{ p: [0, 0, 1], want: [0, 0, 1], got: null }])
+    expect(k.counts).toEqual([
+      { count: 'sample points placed wrongly', got: 3, limit: 1, exact: false },
+    ])
+    expect(k.measures[0]).toMatchObject({ got: 3, want: 2 })
+    expect(c.ops).toEqual([{ op: 'chamfer', outcome: 'refused' }])
+    expect(c.atLimit).toBe('formed')
+    expect(c.feature).toEqual({ act: 'chamfer', points: [[0, 0, 0]], size: -1.3, radii: [] })
+    expect(c.section).toEqual({ origin: [0, 0, 0], normal: [0, 0, 1] })
+  })
+
+  it('reads a report written before cases carried checks or a request', () => {
+    const c = parseReport(raw('k', '1.0.0', [row('a', 'booleans/overlap/boxes', 'pass', '1e-7')]))
+      .cases[0]!
+    expect([c.checks, c.atLimit, c.feature, c.section]).toEqual([[], null, null, null])
+  })
+
   it('names each file a case exports under its own kernel’s base', () => {
     const key = 'booleans/overlap/boxes/a.abc'
     const drew = { glb: `${key}.glb`, step: [`${key}.main.step`, `${key}.alt.step`] }

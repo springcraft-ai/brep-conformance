@@ -3,13 +3,15 @@
 // z up, turned by dragging.
 import { Renderer, type Mesh, type OverlayGeometry, type Rgb } from './gl'
 import type { Overlay, Side } from './glb'
-import type { Axis } from './section'
+import type { Section } from './section'
 import type { Vec3 } from './vec'
 
 export interface Mark {
   p: Vec3
   // Where the kernel placed the point: inside the result, or not.
   held: boolean
+  // At a place where a normal was checked: the normal expected and the kernel's, null for none.
+  normal?: { want: Vec3 | null; got: Vec3 | null }
 }
 
 // A solid drawn faint behind the subject, in one of two tones: its fill only where the subject
@@ -34,9 +36,12 @@ export interface Scene extends Mesh {
   // Zebra lines over the subject, this many over the half turn of the sky, to show where its faces
   // meet unevenly.
   zebra?: number
-  // The axis the subject and its ghosts are cut across, through the frame's centre, to show what
-  // their outside hides.
-  section?: Axis | null
+  // The axis the subject and its ghosts are cut across, through the frame's centre, or the plane
+  // they are cut at, to show what their outside hides.
+  section?: Section | null
+  // Segments of the subject's mesh drawn over it in the failure colour: its open, overused or
+  // folded edges.
+  flaws?: Float32Array
 }
 
 export interface View {
@@ -50,34 +55,76 @@ export interface View {
 
 export const HOME: View = { yaw: -Math.PI / 4 - 0.35, pitch: 0.5, zoom: 1, pan: [0, 0] }
 
-// The plane through the frame's centre across `axis`, as a normal and offset: a point p is kept
-// where n·p ≥ offset. The half kept is the one away from where the view opens, so the cut faces it.
+// A section as a unit normal and a point of its plane: across an axis, through the frame's centre.
+function planeOfSection(section: Section, frame: { lo: Vec3; hi: Vec3 }): [Vec3, Vec3] {
+  if (typeof section === 'number') {
+    const n: Vec3 = [0, 0, 0]
+    n[section] = 1
+    return [n, [0, 1, 2].map(k => (frame.lo[k]! + frame.hi[k]!) / 2) as Vec3]
+  }
+  const len = Math.hypot(...section.normal) || 1
+  return [section.normal.map(x => x / len) as Vec3, section.origin]
+}
+
+// The section's plane, as a normal and offset: a point p is kept where n·p ≥ offset. The half kept
+// is the one away from where the view opens, so the cut faces it.
 export function sectionPlane(
-  axis: Axis,
+  section: Section,
   frame: { lo: Vec3; hi: Vec3 },
 ): [number, number, number, number] {
+  const [n, o] = planeOfSection(section, frame)
   const cp = Math.cos(HOME.pitch)
-  const toward = [cp * Math.cos(HOME.yaw), cp * Math.sin(HOME.yaw), Math.sin(HOME.pitch)][axis]!
+  const home = [cp * Math.cos(HOME.yaw), cp * Math.sin(HOME.yaw), Math.sin(HOME.pitch)]
+  const toward = home[0]! * n[0] + home[1]! * n[1] + home[2]! * n[2]
   const keep = toward > 0 ? -1 : 1
-  const n: [number, number, number] = [0, 0, 0]
-  n[axis] = keep
-  return [...n, (keep * (frame.lo[axis] + frame.hi[axis])) / 2]
+  const kn = n.map(x => keep * x)
+  return [kn[0]!, kn[1]!, kn[2]!, kn[0]! * o[0] + kn[1]! * o[1] + kn[2]! * o[2]]
 }
 
 // Two triangles on the section's plane reaching past the frame on every side, for the cut face.
-export function sectionQuad(axis: Axis, frame: { lo: Vec3; hi: Vec3 }): Float32Array {
-  const [u, w] = [(axis + 1) % 3, (axis + 2) % 3]
-  const pad = Math.max(...[0, 1, 2].map(k => frame.hi[k] - frame.lo[k]))
-  const corner = (a: number, b: number) => {
-    const p = [0, 0, 0]
-    p[axis] = (frame.lo[axis] + frame.hi[axis]) / 2
-    p[u] = a ? frame.hi[u] + pad : frame.lo[u] - pad
-    p[w] = b ? frame.hi[w] + pad : frame.lo[w] - pad
-    return p
-  }
+export function sectionQuad(section: Section, frame: { lo: Vec3; hi: Vec3 }): Float32Array {
+  const [n, o] = planeOfSection(section, frame)
+  const seed = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
+  const sn = seed[0]! * n[0] + seed[1]! * n[1] + seed[2]! * n[2]
+  const u0 = seed.map((x, k) => x - sn * n[k]!)
+  const ul = Math.hypot(...u0)
+  const u = u0.map(x => x / ul)
+  const w = [n[1] * u[2]! - n[2] * u[1]!, n[2] * u[0]! - n[0] * u[2]!, n[0] * u[1]! - n[1] * u[0]!]
+  const mid = [0, 1, 2].map(k => (frame.lo[k]! + frame.hi[k]!) / 2)
+  // The frame's centre brought onto the plane, and a reach past every corner of the frame.
+  const off = [0, 1, 2].reduce((s, k) => s + (mid[k]! - o[k]!) * n[k]!, 0)
+  const c = mid.map((x, k) => x - off * n[k]!)
+  const reach = 2 * Math.hypot(...[0, 1, 2].map(k => frame.hi[k]! - frame.lo[k]!)) + Math.abs(off)
+  const corner = (a: number, b: number) =>
+    [0, 1, 2].map(k => c[k]! + (a ? reach : -reach) * u[k]! + (b ? reach : -reach) * w[k]!)
   return Float32Array.from(
     [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 0), corner(1, 1), corner(0, 1)].flat(),
   )
+}
+
+// The box round the flaws, for the view to close in on.
+export function boxOf(xs: ArrayLike<number>): { lo: Vec3; hi: Vec3 } | null {
+  if (xs.length < 3) return null
+  const b = {
+    lo: [Infinity, Infinity, Infinity] as Vec3,
+    hi: [-Infinity, -Infinity, -Infinity] as Vec3,
+  }
+  grow(b, xs)
+  return b
+}
+
+// `view` moved and zoomed so the box `b` fills most of the screen, turned as it was.
+export function framing(
+  view: View,
+  frame: { lo: Vec3; hi: Vec3 },
+  b: { lo: Vec3; hi: Vec3 },
+): View {
+  const c = camera({ ...view, zoom: 1, pan: [0, 0] }, frame, 1, 1)
+  const d = [0, 1, 2].map(k => (b.lo[k]! + b.hi[k]!) / 2 - (frame.lo[k]! + frame.hi[k]!) / 2)
+  const along = (v: Vec3) => d[0]! * v[0] + d[1]! * v[1] + d[2]! * v[2]
+  const half = Math.max(Math.hypot(...[0, 1, 2].map(k => b.hi[k]! - b.lo[k]!)) / 2, c.radius * 0.01)
+  const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, (0.8 * c.radius) / half))
+  return { ...view, zoom, pan: [along(c.right), along(c.up)] }
 }
 
 // The view a scene opens on: HOME, or for a case about a plane, HOME turned to look nearly along the
@@ -291,12 +338,56 @@ function overlay(
 ) {
   ctx.clearRect(0, 0, c.w, c.h)
 
+  const flaws = scene.flaws
+  if (flaws?.length) {
+    ctx.strokeStyle = col.fail
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    for (let i = 0; i + 5 < flaws.length; i += 6) {
+      const [x0, y0] = project(c, flaws[i]!, flaws[i + 1]!, flaws[i + 2]!)
+      const [x1, y1] = project(c, flaws[i + 3]!, flaws[i + 4]!, flaws[i + 5]!)
+      ctx.moveTo(x0, y0)
+      ctx.lineTo(x1, y1)
+    }
+    ctx.stroke()
+  }
   ctx.lineWidth = 1.5
+  const arrow = (from: Vec3, n: Vec3, color: string) => {
+    const len = Math.hypot(...n)
+    if (!len) return
+    const to = [0, 1, 2].map(k => from[k]! + (n[k]! / len) * ARROW * 2 * c.radius) as Vec3
+    const [x0, y0] = project(c, ...from)
+    const [x1, y1] = project(c, ...to)
+    ctx.strokeStyle = color
+    ctx.beginPath()
+    ctx.moveTo(x0, y0)
+    ctx.lineTo(x1, y1)
+    const a = Math.atan2(y1 - y0, x1 - x0)
+    for (const s of [-1, 1]) {
+      ctx.moveTo(x1, y1)
+      ctx.lineTo(x1 - 7 * Math.cos(a + s * 0.45), y1 - 7 * Math.sin(a + s * 0.45))
+    }
+    ctx.stroke()
+  }
   scene.marks.forEach((m, i) => {
     const [x, y] = project(c, ...drawnAt(moved, m.p))
     ctx.strokeStyle = col.fail
     ctx.fillStyle = col.fail
-    if (m.held) ctx.fillRect(x - 3.5, y - 3.5, 7, 7)
+    if (m.normal) {
+      // The normal expected in the guide's colour, the kernel's in the failure's; a diamond where
+      // the kernel gave none.
+      if (m.normal.want) arrow(m.p, m.normal.want, col.annot)
+      if (m.normal.got) arrow(m.p, m.normal.got, col.fail)
+      ctx.strokeStyle = col.fail
+      ctx.beginPath()
+      ctx.moveTo(x, y - 5)
+      ctx.lineTo(x + 5, y)
+      ctx.lineTo(x, y + 5)
+      ctx.lineTo(x - 5, y)
+      ctx.closePath()
+      if (m.normal.got) ctx.stroke()
+      else ctx.fill()
+    } else if (m.held) ctx.fillRect(x - 3.5, y - 3.5, 7, 7)
     else ctx.strokeRect(x - 3.25, y - 3.25, 6.5, 6.5)
     if (i === focus) reticle(ctx, x, y, col.focus)
   })
@@ -614,6 +705,8 @@ export interface ScanHandle {
   set(scene: Scene): void
   focus(i: number | null): void
   reset(): void
+  // Closes in on the box `b`, turned as the view is.
+  zoomTo(b: { lo: Vec3; hi: Vec3 }): void
   destroy(): void
 }
 
@@ -853,6 +946,10 @@ export function mountScan(
     },
     reset() {
       view = homeOf(scene.overlay)
+      redraw()
+    },
+    zoomTo(b) {
+      view = framing(view, frame, b)
       redraw()
     },
     destroy() {
