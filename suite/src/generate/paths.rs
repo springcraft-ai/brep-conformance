@@ -48,6 +48,7 @@ pub fn test_path(c: &Case) -> &'static str {
         // Booleans of two solids sharing volume.
         "chain-after-union-l" => "fillets/after-a-union",
         "chain-rim-after-cut" => "fillets/hole-rims-after-a-cut",
+        "chain-chamfered-rim-after-cut" => "chamfers/hole-rims-after-a-cut",
         "chain-rims-of-a-pattern" => "fillets/rims-of-a-hole-pattern",
         "chain-top-loop-after-corners" => "fillets/top-loop-after-corner-fillets",
         "chain-edges-of-a-chamfer" => "fillets/edges-of-a-chamfer",

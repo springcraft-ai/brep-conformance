@@ -555,9 +555,10 @@ fn half_cylinder(big: f64, h: f64) -> Primitive {
 /// `ρ = big − r(θ)` and the side on the helix `z = h − r(θ)`, exactly. The surface between is open:
 /// it lies between the arc rounded at the greatest radius and at the least (sound), and a ball
 /// reaches no farther along the arc than its radius, so near each point the round takes at least
-/// the sliver of the least radius within that reach.
+/// the sliver of the least radius within that reach. The draft's case and a drawn one are taken in
+/// turn.
 pub(super) fn variable_radius_along_an_arc(rng: &mut Rng) -> FeatureDraw {
-    let draft = rng.next_u64().is_multiple_of(2);
+    let draft = rng.turn(2) == 0;
     let (big, h, at_zero, at_pi) = if draft {
         (10.0, 12.0, 1.0, 2.0)
     } else {
@@ -748,10 +749,10 @@ fn swelled(core: &[[f64; 2]], z0: f64, z1: f64, r: f64) -> (Shape, f64, f64) {
     (shape, volume, surface)
 }
 
-/// A plate's outline for `plate-all-edges`: a rectangle, a parallelogram near 40 × 30 at 60°, the
-/// square of a cube, or a square bar's side.
-fn plate_outline(rng: &mut Rng) -> Vec<[f64; 2]> {
-    match rng.next_u64() % 4 {
+/// A plate's outline for `plate-all-edges`, of the given kind: a rectangle, a parallelogram near
+/// 40 × 30 at 60°, the square of a cube, or a square bar's side.
+fn plate_outline(rng: &mut Rng, kind: usize) -> Vec<[f64; 2]> {
+    match kind {
         0 => {
             let (w, l) = (rng.range(20.0, 40.0), rng.range(15.0, 30.0));
             vec![[0.0, 0.0], [w, 0.0], [w, l], [0.0, l]]
@@ -781,11 +782,13 @@ fn plate_outline(rng: &mut Rng) -> Vec<[f64; 2]> {
 /// core is flat, and a cube becomes a ball and a square bar a capsule. At half, or within 10⁻⁶
 /// of it either way, the case is at a limit: a kernel may refuse. Under half, a build is judged
 /// against the round at the radius as sent or the round at half, and passes if it meets either;
-/// over half by a hair, no ball fits, and it is judged against the round at half.
+/// over half by a hair, no ball fits, and it is judged against the round at half. Each offset on
+/// each outline is taken in turn.
 pub(super) fn plate_all_edges_at_half_thickness(rng: &mut Rng) -> FeatureDraw {
     const OFF: [f64; 8] = [0.0, 1e-9, 5e-8, 2e-7, 1e-6, 1e-5, -1e-9, -5e-8];
-    let pts = plate_outline(rng);
-    let under = OFF[(rng.next_u64() % OFF.len() as u64) as usize];
+    let [off, outline] = rng.turns([OFF.len(), 4]);
+    let pts = plate_outline(rng, outline);
+    let under = OFF[off];
     let r = PLATE / 2.0 - under;
     // Over half by a hair, the result is the round at half.
     let held = r.min(PLATE / 2.0);
@@ -816,14 +819,11 @@ pub(super) fn plate_all_edges_at_half_thickness(rng: &mut Rng) -> FeatureDraw {
 
 /// As [`plate_all_edges_at_half_thickness`], over half the thickness by 2·10⁻⁵ or 10⁻⁴, well past
 /// the contract's band of either answer at a limit: the ball does not fit, and the fillet must be
-/// refused.
+/// refused. Each on each outline is taken in turn.
 pub(super) fn plate_past_half_thickness(rng: &mut Rng) -> FeatureDraw {
-    let pts = plate_outline(rng);
-    let over = if rng.next_u64().is_multiple_of(2) {
-        2e-5
-    } else {
-        1e-4
-    };
+    let [past, outline] = rng.turns([2, 4]);
+    let pts = plate_outline(rng, outline);
+    let over = if past == 0 { 2e-5 } else { 1e-4 };
     let base = plate(&pts);
     let feature = super::rolling::blend(
         Act::Fillet,
@@ -1197,7 +1197,7 @@ mod tests {
         let dot3 = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let mut rng = Rng::new(17);
         for i in 0..8 {
-            let pts = plate_outline(&mut rng);
+            let pts = plate_outline(&mut rng, i % 4);
             let r = if i % 2 == 0 { 2.5 } else { PLATE / 2.0 - 1e-5 };
             let core = super::super::inset(&pts, r);
             let (_, _, want) = swelled(&core, r, PLATE - r, r);

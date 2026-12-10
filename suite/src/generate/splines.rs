@@ -608,16 +608,24 @@ impl TurnedRim {
 /// alike. The solid stays turned, so the blend's section in the meridian, the ball tangent to the
 /// plane and the spline or the chord between the contacts, turns round the axis: its volume by
 /// Pappus's theorem, `π∮ρ² dz` round it. Judged by the truth: the section swept round the axis.
-pub(super) fn turned_spline_rim(r: &mut Rng) -> Drawn {
+/// The ring and its twin are taken in turn, with a round's rims and a chamfer's one distance or
+/// two.
+pub(super) fn turned_spline_rim(r: &mut Rng, fillet: bool) -> Drawn {
     let ring = TurnedRim::new();
-    let convex = r.next_u64().is_multiple_of(2);
-    let kind = r.next_u64() % 3;
+    let [twin, which] = r.turns([2, if fillet { 3 } else { 2 }]);
+    let convex = twin == 0;
+    let kind = if fillet { 0 } else { 1 + which };
     let (cut, act) = match kind {
         0 => (Cut::Round(0.5), Act::Fillet),
         1 => (Cut::Chamfer(0.5, 0.5), Act::Chamfer),
         _ => (Cut::Chamfer(0.5, 0.25), Act::ChamferTwo),
     };
-    let rims: Vec<usize> = match (kind, r.next_u64() % 3) {
+    let which = if fillet {
+        which as u64
+    } else {
+        r.next_u64() % 3
+    };
+    let rims: Vec<usize> = match (kind, which) {
         (2, k) => vec![(k % 2) as usize],
         (_, 2) => vec![0, 1],
         (_, k) => vec![k as usize],
@@ -658,7 +666,11 @@ pub(super) fn turned_spline_rim(r: &mut Rng) -> Drawn {
             cut: vec![],
             join: vec![],
         }),
-        variant: Some("fillets/turned-spline-rim"),
+        variant: Some(if fillet {
+            "fillets/turned-spline-rim"
+        } else {
+            "chamfers/turned-spline-rim"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -906,12 +918,14 @@ struct PlanCut {
 /// flat foot and top, so the result is the prism on the plan the blend leaves: the plan fillet,
 /// the circle tangent to both curves found by Newton's method, or the chord between the two
 /// points the distances straight from the edge. The change is 6 times the plan section's area,
-/// by Green's theorem round it. Judged by the truth.
-pub(super) fn spline_against_spline(r: &mut Rng) -> Drawn {
+/// by Green's theorem round it. Judged by the truth. The union and the intersection are taken in
+/// turn, and a chamfer's one distance and two.
+pub(super) fn spline_against_spline(r: &mut Rng, fillet: bool) -> Drawn {
     let beans = Beans::new();
-    let lens = r.next_u64().is_multiple_of(2);
+    let [joined, cut] = r.turns([2, 2]);
+    let lens = joined == 1;
     let k = (r.next_u64() % 2) as usize;
-    let kind = r.next_u64() % 3;
+    let kind = if fillet { 0 } else { 1 + cut };
     let a_first = r.next_u64().is_multiple_of(2);
     let (cut, act) = match kind {
         0 => (Cut::Round(1.0), Act::Fillet),
@@ -974,7 +988,11 @@ pub(super) fn spline_against_spline(r: &mut Rng) -> Drawn {
             cut: vec![],
             join: vec![],
         }),
-        variant: Some("fillets/spline-against-spline"),
+        variant: Some(if fillet {
+            "fillets/spline-against-spline"
+        } else {
+            "chamfers/spline-against-spline"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -1270,10 +1288,11 @@ const BOSS_TOP: f64 = 4.0;
 /// straight on and the two are trimmed against each other, the tip's upright edge carrying on as
 /// a crease; the volume as [`Beans::boss_rim`] works it. The area as
 /// [`Beans::pocket_rim_area`] and [`Beans::boss_rim_area`] work it. Judged by the truth: the
-/// pocket's runs and tips, or the boss's two runs along the whole of each bean.
-pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
+/// pocket's runs and tips, or the boss's two runs along the whole of each bean. A round's pocket
+/// and boss are taken in turn.
+pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng, fillet: bool) -> Drawn {
     let beans = Beans::new();
-    let kind = r.next_u64() % 3;
+    let kind = if fillet { r.turn(2) } else { 2 };
     let radius = if kind > 0 || r.next_u64().is_multiple_of(2) {
         1.0
     } else {
@@ -1336,7 +1355,11 @@ pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
             cut: vec![],
             join: vec![],
         }),
-        variant: Some("fillets/spline-walls-at-a-sharp-corner"),
+        variant: Some(if fillet {
+            "fillets/spline-walls-at-a-sharp-corner"
+        } else {
+            "chamfers/spline-walls-at-a-sharp-corner"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -2150,10 +2173,10 @@ fn knot_slab(kind: u64) -> KnotSlab {
 /// tube formula along the ball's centre curve (or the edge), its section in polar coordinates
 /// about the centre (or the edge), each knot span by itself; the area by the blend's face less
 /// the strips it takes from the faces it meets. Judged by the truth, and by the
-/// normals just either side of each knot line on the top and on a round, which must agree.
-pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
-    let slab = knot_slab(r.next_u64() % 3);
-    let fillet = r.next_u64().is_multiple_of(2);
+/// normals just either side of each knot line on the top and on a round, which must agree. The
+/// three slabs are taken in turn.
+pub(super) fn across_a_repeated_knot(r: &mut Rng, fillet: bool) -> Drawn {
+    let slab = knot_slab(r.turn(3) as u64);
     let cut = if fillet {
         Cut::Round(1.0)
     } else {
@@ -2186,7 +2209,11 @@ pub(super) fn across_a_repeated_knot(r: &mut Rng) -> Drawn {
             op: None,
             points: slab.knot_normals(cut),
         }),
-        variant: Some("fillets/across-a-repeated-knot"),
+        variant: Some(if fillet {
+            "fillets/across-a-repeated-knot"
+        } else {
+            "chamfers/across-a-repeated-knot"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -2503,9 +2530,10 @@ fn round_section(
 /// section's corner piece along the axis, from the top to the post's top (or the pit's floor):
 /// `∫∫ (length above the top) dA` over that piece, the length in closed form for an upright post
 /// and by Brent's method along a leaning one; the area as [`curved_post_case`] says. The result
-/// is a boolean of primitives.
-pub(super) fn ends_on_a_curved_spline_face(r: &mut Rng) -> Drawn {
-    let kind = (r.next_u64() % 4) as usize;
+/// is a boolean of primitives. The four kinds are taken in turn, each at the size 1 and at a drawn
+/// one.
+pub(super) fn ends_on_a_curved_spline_face(r: &mut Rng, fillet: bool) -> Drawn {
+    let [kind, drawn] = r.turns([4, 2]);
     let i = (r.next_u64() % 4) as usize;
     // Corners in the section's own coordinates; the flush post's edge at (12, 0) is its corner
     // (4, 0), where the top and the front face meet.
@@ -2522,19 +2550,18 @@ pub(super) fn ends_on_a_curved_spline_face(r: &mut Rng) -> Drawn {
             ],
         )
     };
-    let fillet = r.next_u64().is_multiple_of(2);
-    let s = if r.next_u64().is_multiple_of(2) {
-        1.0
-    } else {
-        r.range(0.5, 1.8)
-    };
+    let s = if drawn == 0 { 1.0 } else { r.range(0.5, 1.8) };
     let (base, want, volume, area, point) = curved_post_case(kind, corner, out, fillet, s, 4);
     let act = if fillet { Act::Fillet } else { Act::Chamfer };
     let exact = Exact {
         result_volume: Some(volume),
         result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, vec![point], s, vec![]))]),
-        variant: Some("fillets/ends-on-a-spline-face"),
+        variant: Some(if fillet {
+            "fillets/ends-on-a-spline-face"
+        } else {
+            "chamfers/ends-on-a-spline-face"
+        }),
         ..Default::default()
     };
     (base, want, exact)
@@ -3119,8 +3146,9 @@ fn boss_and_hole_base(slab: &KnotSlab) -> Shape {
 /// chamfer), a closed curve, by the trapezoidal rule; each section by Green's theorem round its
 /// boundary, the faces' traces found by root-finding. The front edge's as in
 /// `across-a-repeated-knot`. The area as [`Rim::blend_area`] and [`KnotSlab::blend_area`] work
-/// it, on the slab's own with the cylinders' sides and discs. Judged by the truth.
-pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
+/// it, on the slab's own with the cylinders' sides and discs. Judged by the truth. Each act's
+/// choices of edges are taken in turn.
+pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng, fillet: bool) -> Drawn {
     let slab = level_ends_slab();
     let rims = [
         Rim {
@@ -3132,10 +3160,13 @@ pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
             boss: false,
         },
     ];
-    let kind = r.next_u64() % 3;
     // Which edges: the boss's foot (0), the hole's rim (1), the front edge (2), or all three (3,
     // not for chamfer_two, which takes one edge).
-    let which = (r.next_u64() % if kind == 2 { 3 } else { 4 }) as usize;
+    let (kind, which) = match r.turn(if fillet { 4 } else { 7 }) {
+        k if fillet => (0, k),
+        k if k < 4 => (1, k),
+        k => (2, k - 4),
+    };
     let named_first = r.next_u64().is_multiple_of(2);
     // The first distance runs along the cylinder or the front face, the second along the top.
     let (cut, act) = match kind {
@@ -3197,7 +3228,11 @@ pub(super) fn curved_slab_top_with_boss_and_hole(r: &mut Rng) -> Drawn {
             cut: vec![],
             join: vec![],
         }),
-        variant: Some("fillets/curved-slab-top-with-boss-and-hole"),
+        variant: Some(if fillet {
+            "fillets/curved-slab-top-with-boss-and-hole"
+        } else {
+            "chamfers/curved-slab-top-with-boss-and-hole"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -3727,6 +3762,20 @@ fn loft_plate() -> Primitive {
     axis_box([-20.0, -20.0, -3.0], [20.0, 20.0, 0.0])
 }
 
+/// A cap family's case, taken in turn: the act (0 a round, 1 a chamfer, 2 `chamfer_two`), whether
+/// the solid stands alone rather than as the concave twin, and its caps: the first (0), the
+/// second (1) or both (2). A round or a chamfer takes each of the three and the twin, and
+/// `chamfer_two`, which names one cap, the first, the second and the twin.
+fn cap_turn(r: &Rng, fillet: bool) -> (u64, bool, usize) {
+    let (kind, k) = match r.turn(if fillet { 4 } else { 7 }) {
+        k if fillet => (0, k),
+        k if k < 4 => (1, k),
+        k => (2, k - 4),
+    };
+    let twin = if kind == 2 { 2 } else { 3 };
+    (kind, k != twin, k.min(2))
+}
+
 /// The cap rims of a loft from the bean (scale 0.6, height 10): the foot's, the top's or both,
 /// rounded 0.5, chamfered 0.5, or chamfered 0.5 along the named face and 0.25 along the other;
 /// and the concave twin, the loft on a plate with its foot blended alike. The side is the cone
@@ -3734,10 +3783,10 @@ fn loft_plate() -> Primitive {
 /// closed form with its derivatives. The volume by the tube formula along the ball's centre
 /// curve (or the rim), each section by Green's theorem round its boundary, the side's trace in
 /// it found ruling by ruling. The area as [`LoftRim::blend_area`] works it. Judged by the truth.
-pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
+/// The rims and the twin are taken in turn, as [`cap_turn`] says.
+pub(super) fn loft_caps(r: &mut Rng, fillet: bool) -> Drawn {
     let bean = Loop::bean();
-    let convex = !r.next_u64().is_multiple_of(3);
-    let kind = r.next_u64() % 3;
+    let (kind, convex, which) = cap_turn(r, fillet);
     let plane_first = r.next_u64().is_multiple_of(2);
     let (cut, act) = match kind {
         0 => (Cut::Round(0.5), Act::Fillet),
@@ -3745,10 +3794,10 @@ pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
         _ if plane_first => (Cut::Chamfer(0.5, 0.25), Act::ChamferTwo),
         _ => (Cut::Chamfer(0.25, 0.5), Act::ChamferTwo),
     };
-    let rims: Vec<LoftRim> = match (convex, kind, r.next_u64() % 3) {
-        (false, _, _) => vec![LoftRim { top: false, convex }],
-        (true, 2, k) | (true, _, k @ 0..=1) => vec![LoftRim {
-            top: k % 2 == 1,
+    let rims: Vec<LoftRim> = match (convex, which) {
+        (false, _) => vec![LoftRim { top: false, convex }],
+        (true, k @ 0..=1) => vec![LoftRim {
+            top: k == 1,
             convex,
         }],
         _ => vec![
@@ -3791,7 +3840,11 @@ pub(super) fn loft_caps(r: &mut Rng) -> Drawn {
             cut: vec![],
             join: vec![],
         }),
-        variant: Some("fillets/loft-and-sweep-caps"),
+        variant: Some(if fillet {
+            "fillets/loft-and-sweep-caps"
+        } else {
+            "chamfers/loft-and-sweep-caps"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -4229,11 +4282,11 @@ fn pipe_plate() -> Primitive {
 /// is a plane and the side the pipe's, so each section is bounded by a straight trace, the ball
 /// or the chord, and the side's trace, found by root-finding on the distance from the path; the
 /// volume by the tube formula round the closed spine, as for a rim on the curved slab; the area
-/// as [`PipeCap::blend_area`] works it. Judged by the truth.
-pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
+/// as [`PipeCap::blend_area`] works it. Judged by the truth. The caps and the twin are taken in
+/// turn, as [`cap_turn`] says.
+pub(super) fn sweep_path_caps(r: &mut Rng, fillet: bool) -> Drawn {
     let path = Bezier { ctrl: PIPE_PATH };
-    let convex = !r.next_u64().is_multiple_of(3);
-    let kind = r.next_u64() % 3;
+    let (kind, convex, which) = cap_turn(r, fillet);
     let plane_first = r.next_u64().is_multiple_of(2);
     let (cut, act) = match kind {
         0 => (Cut::Round(0.5), Act::Fillet),
@@ -4246,9 +4299,9 @@ pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
         path: path.reversed(),
         convex,
     };
-    let caps: Vec<PipeCap> = match (convex, kind, r.next_u64() % 3) {
-        (false, _, _) | (true, 2, 0) | (true, _, 0) => vec![start],
-        (true, 2, _) | (true, _, 1) => vec![end],
+    let caps: Vec<PipeCap> = match (convex, which) {
+        (false, _) | (true, 0) => vec![start],
+        (true, 1) => vec![end],
         _ => vec![start, end],
     };
     let pipe = PI * PIPE * PIPE * path.length();
@@ -4303,7 +4356,11 @@ pub(super) fn sweep_path_caps(r: &mut Rng) -> Drawn {
             cut: vec![],
             join: vec![],
         }),
-        variant: Some("fillets/loft-and-sweep-caps"),
+        variant: Some(if fillet {
+            "fillets/loft-and-sweep-caps"
+        } else {
+            "chamfers/loft-and-sweep-caps"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -4543,10 +4600,10 @@ impl Beans {
 /// `spline-walls-at-a-sharp-corner` with `chamfer_two`: one wall's top edge round the lens, on
 /// the pocket's rim or the boss's, chamfered 1 along the named face and 0.5 along the other. The
 /// edge ends at the tips, where the cut runs on and is cut by the other wall. The area as
-/// [`Beans::uneven_area`] works it.
+/// [`Beans::uneven_area`] works it. The pocket and the boss are taken in turn.
 pub(super) fn spline_walls_chamfer_two(r: &mut Rng) -> Drawn {
     let beans = Beans::new();
-    let pocket = r.next_u64().is_multiple_of(2);
+    let pocket = r.turn(2) == 0;
     let along_a = r.next_u64().is_multiple_of(2);
     let wall_first = r.next_u64().is_multiple_of(2);
     let d = if wall_first { [1.0, 0.5] } else { [0.5, 1.0] };
@@ -4614,7 +4671,7 @@ pub(super) fn spline_walls_chamfer_two(r: &mut Rng) -> Drawn {
             cut: vec![],
             join,
         }),
-        variant: Some("fillets/spline-walls-at-a-sharp-corner"),
+        variant: Some("chamfers/spline-walls-at-a-sharp-corner"),
         ..Default::default()
     };
     (base.clone(), base, exact)

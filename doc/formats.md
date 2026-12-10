@@ -20,6 +20,10 @@ every platform. A family that changes what it draws for a seed bumps its version
 cases new ids. A change that keeps the draws keeps the ids, and moving a case to another test
 changes neither.
 
+Where a family chooses among a few kinds, such as shapes, situations or listed sizes, and a random
+draw could leave one out, it takes them in turn: its case k has kind k mod n, so that every kind is
+drawn in proportion whatever the seed. Only the sizes and placement are drawn at random.
+
 ## Results
 
 A results file is one JSON object per run. This is format 1, which the object gives as `format`.

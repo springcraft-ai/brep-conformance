@@ -384,7 +384,10 @@ as its row in the table above says:
 - **B27, assemblies** (`assemblies`). The suite makes each part on its frame moved to where the part
   stands. It asks [`interference`](api.md#interference) about one pair at a time, and leaves out the
   pairs whose bounding balls are farther apart than the clearance. A pair clashes when the kernel's
-  answer has a volume above 0 or a gap below the clearance.
+  answer has a volume above 0 or a gap below the clearance. The cases of
+  `queries/interference-inside-the-box-but-clear` also ask it of their two solids as they stand:
+  its volume is held to the intersection's closed form within B2's bound, and its gap to the
+  distance within B13's.
 - **B32, stretches and shears** (`stretches`). The cases are [`affine`](api.md#affine) maps. A third
   are stretched along axes by unequal factors, a third are also sheared, and a third are also
   mirrored. The volume, moments and placed points have closed forms. The area has none, so it must

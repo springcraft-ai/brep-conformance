@@ -135,8 +135,7 @@ fn sweeps(fillet: bool, size: f64) -> Vec<swept::Sweep> {
 /// edge then rounded `r` (1, or 0.5 to 2) or chamfered `d` alike, named on the knot line or
 /// anywhere along it. The blend's section is the same corner all along, so the volume and area
 /// are the section and the strips times the edge's length, by Pappus with no turning.
-pub(super) fn cut_across_a_knot_then_blended(r: &mut Rng) -> Drawn {
-    let fillet = r.next_u64().is_multiple_of(2);
+pub(super) fn cut_across_a_knot_then_blended(r: &mut Rng, fillet: bool) -> Drawn {
     let size = if r.next_u64().is_multiple_of(2) {
         1.0
     } else {
@@ -164,7 +163,11 @@ pub(super) fn cut_across_a_knot_then_blended(r: &mut Rng) -> Drawn {
             cut: vec![],
             join: vec![],
         }),
-        variant: Some("fillets/across-a-repeated-knot"),
+        variant: Some(if fillet {
+            "fillets/across-a-repeated-knot"
+        } else {
+            "chamfers/across-a-repeated-knot"
+        }),
         ..Default::default()
     };
     (slab().into(), cut, exact)
@@ -260,8 +263,8 @@ mod tests {
     fn the_family_draws_quickly() {
         let mut r = Rng::new(7);
         let start = std::time::Instant::now();
-        for _ in 0..8 {
-            let (_, _, e) = cut_across_a_knot_then_blended(&mut r);
+        for i in 0..8 {
+            let (_, _, e) = cut_across_a_knot_then_blended(&mut r, i % 2 == 0);
             assert!(e.result_volume.unwrap() > 950.0);
         }
         assert!(start.elapsed().as_secs_f64() < 8.0);

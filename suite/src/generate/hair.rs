@@ -1,14 +1,9 @@
-//! Booleans a hair from degenerate: a key in its own pocket moved across by a few tolerances, two
-//! boxes on shared side planes overlapping by a sliver, and a plane along a hole tilted a fraction
-//! of a nanoradian; and prisms on periodic splines of degree one and two, whose sides a kernel
-//! that takes every spline for a smooth cubic gets wrong.
+//! Booleans a hair from degenerate: a key in its own pocket moved across by a few tolerances, and
+//! a plane along a hole tilted a fraction of a nanoradian; and prisms on periodic splines of
+//! degree one and two, whose sides a kernel that takes every spline for a smooth cubic gets wrong.
 
 use super::cuts::{beyond, frame_box};
 use super::*;
-
-fn pick(r: &mut Rng, n: usize) -> usize {
-    (r.next_u64() % n as u64) as usize
-}
 
 fn any_origin(r: &mut Rng) -> Vec3 {
     [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)]
@@ -17,43 +12,65 @@ fn any_origin(r: &mut Rng) -> Vec3 {
 /// The suite's tolerance, which the slivers are measured in.
 const EPS: f64 = 1e-7;
 
+/// The key's moves across its pocket's side, in tolerances: the first four inside the band where
+/// the sliver may be kept or dropped, the last two past it, where it must be kept.
+const KEY_MOVES: [f64; 6] = [0.0, 1.0, 1.6, 5.0, 20.0, 500.0];
+
 /// A 4 × 4 key 3 deep in its own pocket, turned 30° in a 12 × 12 × 6 block, moved across a side
-/// by s = 0, ε, 1.6ε and 5ε: it shares `4·3·s` with the block. Or two boxes 12 deep on the same
-/// side planes, overlapping by o = 1.2ε, 2ε and 3ε: they share `12·o`.
+/// by s, each of [`KEY_MOVES`] in turn: it shares the sliver `s × 4 × 3` with the block. Past the
+/// band the sliver is asked for by points of its top and sides; at 500ε its volume is also held to
+/// its own size, `10·ε` times its area, and points midway through it are asked.
 pub(super) fn key_in_pocket(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
-    let (a, b, shared): (Shape, Shape, f64) = if pick(r, 2) == 0 {
-        let s = EPS * [0.0, 1.0, 1.6, 5.0][pick(r, 4)];
-        let (sn, cs) = (PI / 6.0).psin_cos();
-        let g = Frame {
-            origin: at_frame(&f, [0.0, 0.0, 0.0]),
-            x: [0, 1, 2].map(|k| cs * f.x[k] + sn * f.y[k]),
-            y: [0, 1, 2].map(|k| -sn * f.x[k] + cs * f.y[k]),
-            z: f.z,
-        };
-        let block = frame_box(&f, [-6.0, -6.0, 0.0], [6.0, 6.0, 6.0]);
-        let pocket = frame_box(&g, [-2.0, -2.0, 3.0], [2.0, 2.0, 6.0]);
-        let key = frame_box(&g, [-2.0 + s, -2.0, 3.0], [2.0 + s, 2.0, 6.0]);
-        (
-            Shape::bool(Op::Difference, block, pocket),
-            key.into(),
-            12.0 * s,
-        )
-    } else {
-        let o = EPS * [1.2, 2.0, 3.0][pick(r, 3)];
-        (
-            frame_box(&f, [0.0, 0.0, 0.0], [10.0, 12.0, 1.0]).into(),
-            frame_box(&f, [10.0 - o, 0.0, 0.0], [20.0, 12.0, 1.0]).into(),
-            12.0 * o,
-        )
+    let s = EPS * KEY_MOVES[r.turn(KEY_MOVES.len())];
+    let (sn, cs) = (PI / 6.0).psin_cos();
+    let g = Frame {
+        origin: at_frame(&f, [0.0, 0.0, 0.0]),
+        x: [0, 1, 2].map(|k| cs * f.x[k] + sn * f.y[k]),
+        y: [0, 1, 2].map(|k| -sn * f.x[k] + cs * f.y[k]),
+        z: f.z,
     };
+    let block = frame_box(&f, [-6.0, -6.0, 0.0], [6.0, 6.0, 6.0]);
+    let pocket = frame_box(&g, [-2.0, -2.0, 3.0], [2.0, 2.0, 6.0]);
+    let key = frame_box(&g, [-2.0 + s, -2.0, 3.0], [2.0 + s, 2.0, 6.0]);
+    let (volume, area) = (12.0 * s, 24.0 + 14.0 * s);
+    let kept = s > 0.0 && !inside_the_band(s);
+    let x = 2.0 + s / 2.0;
+    let mut marked = Vec::new();
+    if kept {
+        let faces = [
+            ([x, 0.0, 6.0], g.z),
+            ([x, -2.0, 4.5], g.y.map(|v| -v)),
+            ([x, 2.0, 4.5], g.y),
+        ];
+        marked.extend(faces.map(|(p, out)| Marked {
+            op: Op::Intersection,
+            swap: false,
+            at: at_frame(&g, p),
+            across: Some(out),
+        }));
+    }
+    if kept_across(s) {
+        marked.extend(
+            [[x, -1.0, 4.5], [x, 1.0, 4.5]]
+                .map(|p| Marked::clear(Op::Intersection, false, at_frame(&g, p))),
+        );
+    }
     let exact = Exact {
-        intersection_volume: Some(shared),
+        intersection_volume: Some(volume),
+        intersection_area: kept.then_some(area),
+        betti_intersection: kept.then_some([1, 0, 0]),
+        small_intersection: kept_across(s),
+        marked,
         variant: Some("booleans/tolerance/key-in-its-own-pocket"),
         ..Default::default()
     };
-    (a, b, exact)
+    (
+        Shape::bool(Op::Difference, block, pocket),
+        key.into(),
+        exact,
+    )
 }
 
 /// The hole's tilt off the plate's normal, toward the cut, rad.
@@ -136,13 +153,14 @@ fn polygon_spline(degree: usize, rad: f64, uneven: bool) -> Spline {
 /// `24R²·sin θ`, θ = 2π/48, outline `96R·sin(θ/2)`. Of degree 2 on even knots, each span is the
 /// parabola from one side's midpoint to the next's, over the corner between: the polygon of
 /// midpoints, circumradius `R cos(θ/2)`, and two thirds of each corner's triangle
-/// `R² cos(θ/2) sin³(θ/2)`; its outline by the suite's quadrature.
+/// `R² cos(θ/2) sin³(θ/2)`; its outline by the suite's quadrature. The three kinds are taken in
+/// turn.
 pub(super) fn spline_prisms(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let (rad, h, n) = (3.0, 5.0, SIDES as f64);
     let th = TAU / n;
-    let (degree, uneven) = [(1, false), (1, true), (2, false)][pick(r, 3)];
+    let (degree, uneven) = [(1, false), (1, true), (2, false)][r.turn(3)];
     let (area, outline) = if degree == 1 {
         (
             0.5 * n * rad * rad * th.sin(),
@@ -193,7 +211,9 @@ mod tests {
     #[test]
     fn a_spline_prism_meets_the_protocols_own_measures() {
         for seed in 0..12 {
-            let (a, _, e) = spline_prisms(&mut Rng::new(seed));
+            let mut r = Rng::new(seed);
+            r.at_case(seed as usize);
+            let (a, _, e) = spline_prisms(&mut r);
             let Shape::Prim(p) = a else { unreachable!() };
             let (v, s) = (e.intersection_volume.unwrap(), e.intersection_area.unwrap());
             assert!((v - p.volume()).abs() < 1e-9 * v, "{v} {}", p.volume());

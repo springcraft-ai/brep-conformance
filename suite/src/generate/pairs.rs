@@ -1216,7 +1216,9 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..40 {
             let started = std::time::Instant::now();
-            let (base, _, exact) = analytic_pairs_off_axis(&mut crate::generate::Rng::new(seed));
+            let mut r = crate::generate::Rng::new(seed);
+            r.at_case(seed as usize / 2);
+            let (base, _, exact) = analytic_pairs_off_axis(&mut r, seed % 2 == 0);
             let key = format!("{base:?}").chars().take(60).collect::<String>();
             if !seen.insert(key) {
                 continue;
@@ -1316,6 +1318,15 @@ fn blended(
     (volume, truth, feature)
 }
 
+/// The test an analytic pair's case belongs to: a round's under fillets, a chamfer's under
+/// chamfers.
+fn off_axis_test(blend: Blend) -> &'static str {
+    match blend {
+        Blend::Round(_) => "fillets/analytic-pairs-off-axis",
+        Blend::Chamfer(..) => "chamfers/analytic-pairs-off-axis",
+    }
+}
+
 /// A drawn case: the base, the truth, the result's volume and the feature as a one-step chain.
 pub(super) fn case(
     pair: &Pair,
@@ -1362,26 +1373,35 @@ fn over_disc(f: impl Fn(f64, f64) -> f64, cx: f64, rad: f64) -> f64 {
 /// and [`cone_through_a_cone`]. Each united (concave) or bored (convex), its upper edge rounded 1,
 /// chamfered 1 or chamfered 1 along the ball, ring or cone and 0.5 along the rod or the other
 /// cone; the bore through the ring at 0.3 of those, which leaves the ball room in the tube. Judged
-/// by the truth; the volume by the tube formula.
-pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
+/// by the truth; the volume by the tube formula. The four solids are taken in turn, each with a
+/// round united and bored, or with a chamfer's one distance and two.
+pub(super) fn analytic_pairs_off_axis(
+    r: &mut crate::generate::Rng,
+    fillet: bool,
+) -> crate::generate::Drawn {
     use crate::generate::{Op, Primitive};
     use crate::model::Frame;
-    let union = r.next_u64().is_multiple_of(2);
-    let scaled = |k: f64, pick: u64| match pick {
+    let [solid, other] = r.turns([4, 2]);
+    let union = if fillet {
+        other == 0
+    } else {
+        r.next_u64().is_multiple_of(2)
+    };
+    let scaled = |k: f64, pick: usize| match pick {
         0 => Blend::Round(k),
         1 => Blend::Chamfer(k, k),
         _ => Blend::Chamfer(k, 0.5 * k),
     };
-    let pick = r.next_u64() % 3;
+    let pick = if fillet { 0 } else { 1 + other };
     let mut blend = scaled(1.0, pick);
     let t = r.range(0.0, TAU);
     let join = if union { Join::Union } else { Join::Difference };
-    match r.next_u64() % 4 {
+    match solid {
         0 => return cone_on_a_bar(union, blend, t),
         1 => return cone_through_a_cone(union, blend, t),
         _ => {}
     }
-    let (a, ball, rod, axis, start, shared, face) = if r.next_u64().is_multiple_of(2) {
+    let (a, ball, rod, axis, start, shared, face) = if solid == 2 {
         let shared = over_disc(|x, y| 2.0 * (100.0 - x * x - y * y).sqrt(), 4.0, 3.0);
         (
             Surf::Sphere {
@@ -1465,7 +1485,7 @@ pub(super) fn analytic_pairs_off_axis(r: &mut crate::generate::Rng) -> crate::ge
         blend,
         t,
         face,
-        "fillets/analytic-pairs-off-axis",
+        off_axis_test(blend),
     );
     // The rod passes through, so the lower edge, the upper's mirror across z = 0, stays sharp:
     // the faces inside it are those inside the upper edge, and the rod's side between them runs
@@ -1564,7 +1584,7 @@ fn cone_on_a_bar(union: bool, blend: Blend, t: f64) -> crate::generate::Drawn {
         blend,
         t,
         face,
-        "fillets/analytic-pairs-off-axis",
+        off_axis_test(blend),
     );
     let placed = super::matrix::Placed {
         pair,
@@ -1667,7 +1687,7 @@ fn cone_through_a_cone(union: bool, blend: Blend, t: f64) -> crate::generate::Dr
         blend,
         t,
         face,
-        "fillets/analytic-pairs-off-axis",
+        off_axis_test(blend),
     );
     let placed = super::matrix::Placed {
         pair,
@@ -1778,14 +1798,19 @@ pub(super) fn adaptive(g: &impl Fn(f64) -> f64, a: f64, b: f64, widest: f64, den
 /// second. The tubes' shared volume is the suite's own integral, along lines parallel to x through
 /// the loop's shadow on the yz plane; the blend's by the tube formula round the line through
 /// (8, 0, 0) along x, which meets each half-plane about it once. The area: each ring's face, the
-/// patch within the blend's contact on it by [`Pair::ring_patch`], and the blend's face.
-pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::generate::Drawn {
+/// patch within the blend's contact on it by [`Pair::ring_patch`], and the blend's face. The union
+/// and the cut are taken in turn, and a chamfer's one distance and two.
+pub(super) fn analytic_pairs_ring_ring(
+    r: &mut crate::generate::Rng,
+    fillet: bool,
+) -> crate::generate::Drawn {
     use crate::generate::{Op, Primitive};
     use crate::model::Frame;
-    let union = r.next_u64().is_multiple_of(2);
-    let blend = match r.next_u64() % 3 {
-        0 => Blend::Round(1.0),
-        1 => Blend::Chamfer(1.0, 1.0),
+    let [joined, cut] = r.turns([2, 2]);
+    let union = joined == 0;
+    let blend = match (fillet, cut) {
+        (true, _) => Blend::Round(1.0),
+        (false, 0) => Blend::Chamfer(1.0, 1.0),
         _ => Blend::Chamfer(1.0, 0.5),
     };
     let t = r.range(0.0, TAU);
@@ -1820,7 +1845,7 @@ pub(super) fn analytic_pairs_ring_ring(r: &mut crate::generate::Rng) -> crate::g
         blend,
         t,
         [-13.0, 0.0, 0.0],
-        "fillets/analytic-pairs-off-axis",
+        off_axis_test(blend),
     );
     // Each ring's face less the patch its contact encloses, the second's patch alone where the
     // second ring is cut away, and the blend's face.

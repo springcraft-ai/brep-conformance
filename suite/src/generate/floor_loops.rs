@@ -108,7 +108,7 @@ pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
     let (s, c) = spandrel(r);
     let block = axis_box([0.0; 3], [w, d, h]);
     let pocket = axis_box([x0, y0, z], [x1, y1, h + 1.0]);
-    let kind = rng.next_u64() % 3;
+    let kind = rng.turn(3);
     let mut base = Shape::bool(Op::Difference, block, pocket);
     let mut v = w * d * h - (x1 - x0) * (y1 - y0) * depth;
     let mut a = 2.0 * (w * d + w * h + d * h) + 2.0 * (x1 - x0 + y1 - y0) * depth;
@@ -196,10 +196,11 @@ fn end_integrals(r: f64, c: f64) -> (f64, f64, f64) {
     (yw_lo + c * w_hi, w_lo, w_hi)
 }
 
-/// `fillets/runs-on-past-a-narrow-chamfer`: a block less a box pocket whose four upright corners
-/// are chamfered by a leg `c`, the floor edges along its two long sides rounded `r` in one call.
-/// Each run ends at a chamfer's foot, the one named edge there, so it runs on and is cut by the
-/// chamfer's plane continued; past the chamfer the end wall takes the rest. At depth `y` from the
+/// `fillets/ends-against-a-narrow-corner-chamfer`: a block less a box pocket whose four upright
+/// corners are chamfered by a leg `c`, the floor edges along its two long sides rounded `r` in one
+/// call. Each round stops at a corner chamfer's foot, the one named edge there: it runs straight on
+/// past its edge's end and is cut by the chamfer's plane continued, and does not turn round the
+/// chamfer; past the chamfer the end wall takes the rest. At depth `y` from the
 /// side wall the fill reaches `min(y, c)` past the chamfer's foot, so each end adds
 /// `E = ∫₀ʳ w(y)·min(y, c) dy`. A chamfer narrower than the round leaves the fill against the end
 /// wall too; a wider one is the control.
@@ -288,7 +289,7 @@ pub(super) fn runs_on_past_a_narrow_chamfer(rng: &mut Rng) -> Drawn {
             vec![],
         ))]),
         separate: true,
-        variant: Some("fillets/runs-on-past-a-narrow-chamfer"),
+        variant: Some("fillets/ends-against-a-narrow-corner-chamfer"),
         ..Default::default()
     };
     (base, want, exact)
@@ -804,7 +805,8 @@ mod tests {
     fn pocket_floor_loops_meet_their_slices() {
         let mut rng = Rng::new(7);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..60 {
+        for case in 0..60 {
+            rng.at_case(case);
             let (base, want, e) = pocket_floor_loop_sharp(&mut rng);
             let (r, points) = parts(&e);
             let z = points[0][2];

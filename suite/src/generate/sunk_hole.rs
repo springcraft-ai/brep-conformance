@@ -141,9 +141,10 @@ fn truth(p: &SunkPost) -> crate::swept::Truth {
 /// leans back, forward or stands upright, sunk 1 into that wall; one call rounds the hole's rim
 /// on the bottom and the bottom's edge along the wall either side, all convex, and they meet at
 /// the hole's line into the wall, convex too: the rounds run to their edges' ends and are trimmed
-/// against each other. Volume and area exact, by exchange with the post.
+/// against each other. Volume and area exact, by exchange with the post. The leans are taken in
+/// turn.
 pub(super) fn post_hole_in_a_leaning_wall(r: &mut Rng) -> Drawn {
-    let k = (r.next_u64() % LEANS.len() as u64) as usize;
+    let k = r.turn(LEANS.len());
     let p = SunkPost {
         lean: LEANS[k].to_radians(),
         r: ROUND,
@@ -263,7 +264,8 @@ mod tests {
     fn the_family_draws_quickly() {
         let mut r = Rng::new(7);
         let start = std::time::Instant::now();
-        for _ in 0..3 {
+        for case in 0..3 {
+            r.at_case(case);
             let (_, _, e) = post_hole_in_a_leaning_wall(&mut r);
             assert!(e.result_volume.unwrap() > 1000.0);
         }

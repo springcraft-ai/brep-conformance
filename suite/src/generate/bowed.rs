@@ -627,10 +627,11 @@ pub(super) fn bowed_result(b: &Bowed, room: bool) -> (f64, f64) {
 /// through the block's side x = 14. The two are complements: the tub's round fills what the room's
 /// takes. The volume is the tube formula along the ball's centre, section by section, the
 /// quadrilateral less the ball's sector where it rides the rim; the area the round's own face by
-/// the canal surface's element, less the strips it takes from the floor and the wall.
-pub(super) fn rides_a_hole_rim_in_a_bowed_wall(r: &mut Rng) -> Drawn {
-    let room_side = r.next_u64().is_multiple_of(2);
-    let kind = r.next_u64() % 3;
+/// the canal surface's element, less the strips it takes from the floor and the wall. The room with
+/// the rod is `fillets/rides-a-rod-root`, the tub with the bore `fillets/rides-a-hole-rim`; the
+/// three bores are taken in turn.
+pub(super) fn rides_a_hole_rim_in_a_bowed_wall(r: &mut Rng, room_side: bool) -> Drawn {
+    let kind = r.turn(3) as u64;
     let rad = if r.next_u64().is_multiple_of(2) {
         1.0
     } else {
@@ -661,7 +662,11 @@ pub(super) fn rides_a_hole_rim_in_a_bowed_wall(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         truth: Some(truth),
-        variant: Some("fillets/rides-a-hole-rim"),
+        variant: Some(if room_side {
+            "fillets/rides-a-rod-root"
+        } else {
+            "fillets/rides-a-hole-rim"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -925,8 +930,8 @@ mod tests {
     fn the_family_draws_quickly() {
         let mut r = Rng::new(7);
         let start = std::time::Instant::now();
-        for _ in 0..4 {
-            let (_, _, e) = rides_a_hole_rim_in_a_bowed_wall(&mut r);
+        for i in 0..4 {
+            let (_, _, e) = rides_a_hole_rim_in_a_bowed_wall(&mut r, i % 2 == 0);
             assert!(e.result_volume.unwrap() > 700.0);
         }
         assert!(start.elapsed().as_secs_f64() < 4.0);

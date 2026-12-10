@@ -41,7 +41,7 @@ pub(super) fn sweep_within_bend(r: &mut Rng) -> Drawn {
     let exact = Exact {
         intersection_volume: Some(PI * rho * rho * len),
         intersection_area: Some(TAU * rho * len + TAU * rho * rho),
-        variant: Some("constructions/rejects-sweep-tighter-than-its-profile"),
+        variant: Some("constructions/sweep-round-a-bend-at-its-limit"),
         ..Default::default()
     };
     let around = frame_box(&f, [-25.0, -25.0, -10.0], [25.0, 25.0, 25.0]);
@@ -56,7 +56,7 @@ pub(super) fn sweep_past_bend(r: &mut Rng) -> Drawn {
     let f = turned_frame(r, origin);
     let rho = BEND * (1.0 + 1e-3);
     let exact = Exact {
-        variant: Some("constructions/rejects-sweep-tighter-than-its-profile"),
+        variant: Some("constructions/sweep-round-a-bend-at-its-limit"),
         ..Default::default()
     };
     (
@@ -66,16 +66,16 @@ pub(super) fn sweep_past_bend(r: &mut Rng) -> Drawn {
     )
 }
 
-/// A disc of radius 0.5 centred 1.5 off a straight path of 10, twisted 4 to 128 whole turns along
-/// it. Each section square to the path is the disc turned, so the volume is `A·ℓ` whatever the
-/// twist; the side's area is `ℓ·∮√(|r′|² + ω²(r·r′)²) ds` with ω the twist per unit length, by
-/// the suite's own quadrature.
+/// A disc of radius 0.5 centred 1.5 off a straight path of 10, twisted 4, 16, 64 or 128 whole turns
+/// along it, taken in turn. Each section square to the path is the disc turned, so the volume is
+/// `A·ℓ` whatever the twist; the side's area is `ℓ·∮√(|r′|² + ω²(r·r′)²) ds` with ω the twist per
+/// unit length, by the suite's own quadrature.
 pub(super) fn twisted_sweep(r: &mut Rng) -> Drawn {
     use brep_protocol::path::PathCurve;
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = turned_frame(r, origin);
     let (len, rad, off) = (10.0, 0.5, 1.5);
-    let turns = [4.0, 16.0, 64.0, 128.0][pick(r, 4)];
+    let turns = [4.0, 16.0, 64.0, 128.0][r.turn(4)];
     let twist = TAU * turns;
     let path = PathCurve::new(
         3,
@@ -156,9 +156,10 @@ fn equal_loft(r: &mut Rng, outline: impl Fn(usize) -> Profile, test: &'static st
 /// A smooth loft through equal sections with holes is the holed prism, `(A − a)·h`, whatever
 /// order each section lists its loops in: a square of 24 with a hole of radius 6, the hole listed
 /// first in every other section, or with two holes of radius 3 listed in opposite orders, so a
-/// kernel pairing holes by their place in the list crosses them.
+/// kernel pairing holes by their place in the list crosses them. The one hole and the two are
+/// taken in turn.
 pub(super) fn holed_equal_lofts(r: &mut Rng) -> Drawn {
-    let two = pick(r, 2) == 1;
+    let two = r.turn(2) == 1;
     let start = pick(r, 4);
     let outline = move |k: usize| {
         let outer = square(12.0, start + k);
@@ -181,8 +182,9 @@ pub(super) fn holed_equal_lofts(r: &mut Rng) -> Drawn {
 
 /// A smooth loft through equal circles of radius 5 is the cylinder, and through equal ellipses of
 /// semi-axes 6 and 3, each starting a quarter turn on from the one below, the elliptic cylinder.
+/// The circles and the ellipses are taken in turn.
 pub(super) fn curved_equal_lofts(r: &mut Rng) -> Drawn {
-    let ellipse = pick(r, 2) == 1;
+    let ellipse = r.turn(2) == 1;
     let outline = move |k: usize| {
         let lp = if ellipse {
             let t0 = FRAC_PI_2 * k as f64;

@@ -316,10 +316,11 @@ pub(super) fn crossed_result(r: f64, convex: bool, both: bool) -> (f64, f64) {
 /// runs on to x = 16, past x = 10 where the cylinders touch again and the round dies out at both
 /// ends. The ball's centres follow a quarter (or half) ellipse in closed form; the volume is the
 /// divergence theorem over the region between the ball's sweep and the edge, the area the round's
-/// face by the canal surface's element, less the strips on the cylinders.
+/// face by the canal surface's element, less the strips on the cylinders. The convex and the
+/// concave, each to one end and to both, are taken in turn.
 pub(super) fn round_dying_where_its_faces_touch(r: &mut Rng) -> Drawn {
-    let convex = r.next_u64().is_multiple_of(2);
-    let both = r.next_u64().is_multiple_of(2);
+    let [side, ends] = r.turns([2, 2]);
+    let (convex, both) = (side == 0, ends == 1);
     let rad = if r.next_u64().is_multiple_of(2) {
         2.0
     } else {
@@ -362,11 +363,11 @@ const PIECES: usize = 16;
 /// larger radius) along the edge. The limits are drawn in pieces along the centre's path, each
 /// rounded at the least and at the greatest radius within 2.5 of the piece, and 0.25 more for the
 /// pieces' own planes; the volumes bound the result's by the tube formula over each piece at
-/// those radii.
+/// those radii. The convex and the concave, to one end and to both, growing and shrinking, are
+/// taken in turn.
 pub(super) fn variable_round_dying_where_its_faces_touch(r: &mut Rng) -> Drawn {
-    let convex = r.next_u64().is_multiple_of(2);
-    let both = r.next_u64().is_multiple_of(2);
-    let grows = r.next_u64().is_multiple_of(2);
+    let [side, ends, way] = r.turns([2, 2, 2]);
+    let (convex, both, grows) = (side == 0, ends == 1, way == 0);
     let from_tangent = r.next_u64().is_multiple_of(2);
     let radii = if grows { [1.0, 2.5] } else { [2.5, 1.0] };
     let (base, base_v, _) = crossed_base(convex, both);

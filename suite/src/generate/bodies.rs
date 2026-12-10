@@ -194,12 +194,12 @@ fn lens(big: f64, d: f64, r: f64) -> Vec<Seg> {
     ]
 }
 
-/// A half cylinder of radius `big` or a lens prism (discs of radius `big` about (±d, 0)), `len`
-/// long up z, and a point on each of its edges.
+/// A half cylinder of radius `big` or a lens prism (discs of radius `big` about (±d, 0)), taken in
+/// turn, `len` long up z, and a point on each of its edges.
 fn curved_prism(r: &mut Rng) -> (f64, f64, f64, Vec<[f64; 3]>, bool) {
     let big = r.range(4.0, 10.0);
     let len = big * r.range(2.0, 3.0);
-    let half = r.next_u64().is_multiple_of(2);
+    let half = r.turn(2) == 0;
     let d = if half { 0.0 } else { big * r.range(0.2, 0.6) };
     let m = len / 2.0;
     let points = if half {
@@ -263,11 +263,11 @@ pub(super) fn every_edge_of_a_curved_solid(r: &mut Rng) -> FeatureDraw {
     )
 }
 
-/// The same solids with every edge rounded past the largest ball that fits, by 2·10⁻⁵ or more: no
-/// ball fits, so the call must be refused.
+/// The same solids with every edge rounded past the largest ball that fits, by 2·10⁻⁵, 10⁻³ or 0.1,
+/// taken in turn: no ball fits, so the call must be refused.
 pub(super) fn every_edge_past_the_widest(r: &mut Rng) -> FeatureDraw {
     let (big, len, d, points, half) = curved_prism(r);
-    let rad = widest(big, d, half) + [2e-5, 1e-3, 0.1][(r.next_u64() % 3) as usize];
+    let rad = widest(big, d, half) + [2e-5, 1e-3, 0.1][r.turn(3)];
     let outline = if half {
         half_disc(big, 0.0)
     } else {
@@ -304,18 +304,20 @@ fn corner_cut(big: f64, flat: f64, curve: f64) -> ([f64; 2], f64, f64) {
 /// (90° between the flat and the curve) chamfered: `d` along each face, or `chamfer_two` with `d1`
 /// along the flat and `d2` along the curve. Each distance is straight from the edge, so the
 /// contact on the curve is `d` from it in a straight line, at `x = big − d²/2big`; the cut is the
-/// plane through the two contacts, and the solid loses the section along its length. The draft's
-/// case, R 10, 20 long, d 3, is one draw in four.
+/// plane through the two contacts, and the solid loses the section along its length. The three
+/// cuts are taken in turn, and the draft's case, R 10, 20 long, d 3, is the first round of the even
+/// cuts, on one edge and on both.
 pub(super) fn half_cylinder_chamfers(r: &mut Rng) -> FeatureDraw {
-    let worked = r.next_u64().is_multiple_of(4);
+    let [cut, round] = r.turns([3, 4]);
+    let worked = round == 0 && cut != 0;
     let big = if worked { 10.0 } else { r.range(5.0, 12.0) };
     let len = if worked {
         20.0
     } else {
         big * r.range(1.5, 3.0)
     };
-    let (act, d1, d2, both) = match r.next_u64() % 3 {
-        0 if !worked => {
+    let (act, d1, d2, both) = match cut {
+        0 => {
             let d1 = big * r.range(0.1, 0.5);
             (Act::ChamferTwo, d1, big * r.range(0.1, 0.5), false)
         }
@@ -722,14 +724,17 @@ pub(super) fn foot_through_a_valley_round(r: &mut Rng) -> Drawn {
     valley_foot(ridge, rad, at)
 }
 
-/// Whether the round is a ridge, and the foot's radius, for a valley or ridge of radius 1.
+/// Whether the round is a ridge, and the foot's radius, for a valley or ridge of radius 1: taken in
+/// turn, a valley's four radii (half, a hair under, at and a drawn one under) and a ridge's two
+/// (half and a drawn one).
 pub(super) fn valley_radius(r: &mut Rng) -> (bool, f64) {
-    let ridge = r.next_u64().is_multiple_of(3);
+    let k = r.turn(6);
+    let ridge = k >= 4;
     let rho = 1.0;
-    let rad = match r.next_u64() % 4 {
-        0 => 0.5 * rho,
-        1 if !ridge => rho * (1.0 - 1e-5),
-        2 if !ridge => rho,
+    let rad = match k {
+        0 | 4 => 0.5 * rho,
+        1 => rho * (1.0 - 1e-5),
+        2 => rho,
         _ => rho * r.range(0.2, if ridge { 2.0 } else { 0.95 }),
     };
     (ridge, rad)
@@ -930,7 +935,8 @@ mod tests {
         assert!((section - want).abs() < 1e-12);
         let mut rng = Rng::new(1);
         let mut jitter = Rng::new(2);
-        for _ in 0..6 {
+        for i in 0..6 {
+            rng.at_case(i);
             let (base, _, want, exact) = half_cylinder_chamfers(&mut rng);
             let v = exact.result_volume.unwrap();
             let (lo, hi) = crate::oracle::bounds(&want).unwrap();
@@ -959,7 +965,8 @@ mod tests {
     #[test]
     fn a_half_cylinders_chamfer_meets_its_prisms_area() {
         let mut rng = Rng::new(1);
-        for _ in 0..12 {
+        for i in 0..12 {
+            rng.at_case(i);
             let (base, f, _, exact) = half_cylinder_chamfers(&mut rng);
             let Primitive::Extrude {
                 profile, height, ..
@@ -1059,7 +1066,8 @@ mod tests {
     fn a_valleys_foot_fills_its_closed_form() {
         let mut rng = Rng::new(8);
         let mut jitter = Rng::new(9);
-        for _ in 0..4 {
+        for case in 0..4 {
+            rng.at_case(case);
             let (base, want, exact) = foot_through_a_valley_round(&mut rng);
             let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
                 unreachable!()
@@ -1110,7 +1118,10 @@ mod tests {
         // The draws still wanted of each branch.
         let mut wanted = [1u32, 1, 1, 2, 1, 3];
         let mut ridge_above = false;
+        let mut case = 0;
         while wanted != [0; 6] || !ridge_above {
+            rng.at_case(case);
+            case += 1;
             let (base, want, exact) = foot_through_a_valley_round(&mut rng);
             let Shape::Bool(_, floor, wall) = &base else {
                 unreachable!()
@@ -1286,7 +1297,8 @@ mod tests {
     fn a_valleys_near_draw_lies_clear_of_the_band() {
         let mut rng = Rng::new(11);
         let mut near = 0;
-        for _ in 0..64 {
+        for i in 0..64 {
+            rng.at_case(i);
             let (_, _, exact) = foot_through_a_valley_round(&mut rng);
             let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
                 unreachable!()

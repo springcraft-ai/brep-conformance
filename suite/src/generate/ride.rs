@@ -207,9 +207,10 @@ pub(super) fn rim_round_ending_at_a_cusp(r: &mut Rng) -> Drawn {
 /// it gains on the other. The faces hold the plate and wall's 1134 (the block's 720), less the
 /// hole's mouths and with its side (the rod's side past the face and its end), less the strips the
 /// round takes from the floor and the wall and the section it fills (takes) at each end, with the
-/// round's own area.
-pub(super) fn rides_a_leaning_hole_rim(r: &mut Rng) -> Drawn {
-    let lean = [5.0f64, 8.0][(r.next_u64() % 2) as usize].to_radians();
+/// round's own area. The hole's case is `fillets/rides-a-hole-rim`, the rod's, where `mirror`,
+/// `fillets/rides-a-rod-root`; the two leans are taken in turn.
+pub(super) fn rides_a_leaning_hole_rim(r: &mut Rng, mirror: bool) -> Drawn {
+    let lean = [5.0f64, 8.0][r.turn(2)].to_radians();
     let (s, c) = lean.psin_cos();
     let hole = 2.5;
     let tall = hole / c;
@@ -228,7 +229,6 @@ pub(super) fn rides_a_leaning_hole_rim(r: &mut Rng) -> Drawn {
         let k = (x - 12.0) / c;
         [12.0 + k * axis[0], 6.0, rim.high + k * axis[2]]
     };
-    let mirror = r.next_u64().is_multiple_of(2);
     // Past the face the ball's wedge may reach into the hole (or rod), which the round leaves
     // as it was: the truth keeps it so.
     let ends = 2.0 * rim.r * rim.r * (1.0 - FRAC_PI_4);
@@ -276,7 +276,11 @@ pub(super) fn rides_a_leaning_hole_rim(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         truth: Some(truth),
-        variant: Some("fillets/rides-a-hole-rim"),
+        variant: Some(if mirror {
+            "fillets/rides-a-rod-root"
+        } else {
+            "fillets/rides-a-hole-rim"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -626,8 +630,9 @@ fn bar_and_drum(rim: &TurnedRim) -> Shape {
 /// boss's foot rounded 1.5; or its mirror, a drum of radius 8 and 9 tall with a rod of the hole's
 /// size through it from x = −12 to 12, the drum's bottom rim rounded alike. The ball rides each of
 /// the two rims; the volume is the turned spandrel away from them and the tube formula along them.
-pub(super) fn rides_a_hole_rim_turned(r: &mut Rng) -> Drawn {
-    let inside = r.next_u64().is_multiple_of(2);
+/// The hole's case is `fillets/rides-a-hole-rim`, the drum's with the rod, where `inside`,
+/// `fillets/rides-a-rod-root`.
+pub(super) fn rides_a_hole_rim_turned(r: &mut Rng, inside: bool) -> Drawn {
     let rim = TurnedRim {
         wall: 8.0,
         r: 1.5,
@@ -678,7 +683,11 @@ pub(super) fn rides_a_hole_rim_turned(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         truth: Some(truth),
-        variant: Some("fillets/rides-a-hole-rim"),
+        variant: Some(if inside {
+            "fillets/rides-a-rod-root"
+        } else {
+            "fillets/rides-a-hole-rim"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)

@@ -865,9 +865,10 @@ pub(super) fn houses() -> Vec<Eaves> {
 /// round's contact on the roof rolls over the tangent edge onto the rim's round partway along; or
 /// parallel to the rim, with the contact on the round all along; the roof may be tilted and the
 /// walls lean. The round runs on past the wall's ends and is cut by the next walls' planes
-/// continued, as the corner table has it for one named edge. Volume and area exact.
+/// continued, as the corner table has it for one named edge. Volume and area exact. The houses are
+/// taken in turn.
 pub(super) fn eave_askew_over_a_rounded_rim(r: &mut Rng) -> Drawn {
-    let k = (r.next_u64() % EAVE_FIGURES.len() as u64) as usize;
+    let k = r.turn(EAVE_FIGURES.len());
     let h = &houses()[k];
     let path = h.path();
     let base = h.base();
@@ -1027,10 +1028,11 @@ impl Bevel {
     }
 }
 
-/// The houses the chamfer is drawn on: the rounded eave's four, where the cut's line out along
-/// the underside runs off the flat onto the rim's round (or, parallel, lies on it all along), and
-/// two where the wall stands clear of the tangent line by more than the distance, so that the
-/// cut stays on its faces: upright and parallel, and under the tilted roof with the walls leaning.
+/// The houses the chamfer's construction is checked on: the rounded eave's four, where the cut's
+/// line out along the underside runs off the flat onto the rim's round (or, parallel, lies on it
+/// all along), and two where the wall stands clear of the tangent line by more than the distance,
+/// so that the cut stays on its faces: upright and parallel, and under the tilted roof with the
+/// walls leaning. Only the two clear ones are drawn.
 pub(super) fn bevel_houses() -> Vec<(Eaves, bool)> {
     let mut out: Vec<(Eaves, bool)> = houses().into_iter().map(|h| (h, true)).collect();
     let deg = |d: f64| d.to_radians();
@@ -1058,16 +1060,18 @@ pub(super) fn bevel_houses() -> Vec<(Eaves, bool)> {
     out
 }
 
-/// `chamfers/eave-askew-over-a-rounded-rim`: the near eave of each house under the roof whose
-/// lower long edges are rounded, chamfered 0.8 instead of rounded. Where the cut's line out along
-/// the underside runs off the flat onto the rim's round, api.md lets a kernel refuse the cut or
-/// cut as if the faces ran on: a refusal passes, and a build must be the base with the prism cut
-/// as if the underside ran on flat. Where the wall stands clear, the cut stays on its faces and
-/// must be built. Run on past the wall's ends and cut by the next walls' planes. Volume and area
+/// `chamfers/eave-askew-over-a-rounded-rim`: the near eave under the roof whose lower long edges
+/// are rounded, chamfered 0.8 instead of rounded, on the two houses whose wall stands clear of the
+/// rim, taken in turn: upright, and under the tilted roof with the walls leaning. The cut stays on
+/// its faces and must be built. It runs on past the wall's ends and is cut by the next walls'
+/// planes, which on the leaning walls is not the cut ended square to the edge. Volume and area
 /// exact.
 pub(super) fn eave_askew_chamfered(r: &mut Rng) -> Drawn {
-    let all = bevel_houses();
-    let (h, runs_off) = &all[(r.next_u64() % all.len() as u64) as usize];
+    let clear: Vec<Eaves> = bevel_houses()
+        .into_iter()
+        .filter_map(|(h, runs_off)| (!runs_off).then_some(h))
+        .collect();
+    let h = &clear[r.turn(clear.len())];
     let bevel = h.bevel(0.8);
     let (v0, a0) = h.base_measures();
     let (dv, da) = bevel.measures(h);
@@ -1083,7 +1087,6 @@ pub(super) fn eave_askew_chamfered(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         variant: Some("chamfers/eave-askew-over-a-rounded-rim"),
-        at_limit: runs_off.then_some(AtLimit::Formed),
         ..Default::default()
     };
     (base, want, exact)

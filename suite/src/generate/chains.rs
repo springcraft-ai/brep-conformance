@@ -96,12 +96,7 @@ pub(super) fn after_union_l(r: &mut Rng) -> Drawn {
 /// A plate drilled by a cut, then the hole's rim filleted or chamfered where it meets the top: the
 /// rim edge and the hole's face are what the cut made. The blend takes, by Pappus, its section's
 /// area round the circle its centroid runs.
-pub(super) fn rim_after_cut(r: &mut Rng) -> Drawn {
-    let blend = if r.next_u64().is_multiple_of(2) {
-        Act::Fillet
-    } else {
-        Act::Chamfer
-    };
+pub(super) fn rim_after_cut(r: &mut Rng, blend: Act) -> Drawn {
     let (w, d, t) = (r.range(10.0, 16.0), r.range(10.0, 16.0), r.range(3.0, 6.0));
     let rad = r.range(1.5, 3.5);
     let c = [w * r.range(0.4, 0.6), d * r.range(0.4, 0.6)];
@@ -614,9 +609,10 @@ mod tests {
     #[test]
     fn every_chain_s_closed_form_meets_a_sample_of_its_shape() {
         let mut r = Rng::new(31);
-        let draws: [fn(&mut Rng) -> Drawn; 14] = [
+        let draws: [fn(&mut Rng) -> Drawn; 15] = [
             after_union_l,
-            rim_after_cut,
+            |r| rim_after_cut(r, Act::Fillet),
+            |r| rim_after_cut(r, Act::Chamfer),
             rims_of_a_pattern,
             top_loop_after_corners,
             edges_of_a_chamfer,

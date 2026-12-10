@@ -209,12 +209,12 @@ fn touching_test(act: Act) -> &'static str {
 /// The two touching cubes, side 6 to 10, filleted or chamfered by a tenth to a quarter of the side
 /// on the far upright edge of one, at the origin: built, the prism on the outline with that
 /// corner rounded or cut, 2s³ less (1 − π/4)·r²·s or r²·s/2. The solid touches itself along the
-/// shared edge, and must be built there as anywhere.
+/// shared edge, and must be built there as anywhere. The fillet and the chamfer are taken in turn.
 pub(super) fn touching_inside(r: &mut Rng) -> FeatureDraw {
     let s = r.range(6.0, 10.0);
     let d = s * r.range(0.1, 0.25);
     let pts = touching_cubes(s);
-    let act = if r.next_u64().is_multiple_of(2) {
+    let act = if r.turn(2) == 0 {
         Act::Fillet
     } else {
         Act::Chamfer
@@ -242,11 +242,12 @@ pub(super) fn touching_inside(r: &mut Rng) -> FeatureDraw {
 
 /// The same solid filleted or chamfered on the edge it touches itself along: four faces meet
 /// there, no two of them are the edge's faces, and every function must refuse it. The solid
-/// returned unchanged is valid, so a build of any kind fails.
+/// returned unchanged is valid, so a build of any kind fails. The fillet and the chamfer are taken
+/// in turn.
 pub(super) fn touching_past(r: &mut Rng) -> FeatureDraw {
     let s = r.range(6.0, 10.0);
     let d = s * r.range(0.1, 0.25);
-    let act = if r.next_u64().is_multiple_of(2) {
+    let act = if r.turn(2) == 0 {
         Act::Fillet
     } else {
         Act::Chamfer
@@ -295,12 +296,13 @@ fn variable_fillet(points: [Vec3; 2], r_from: f64, r_to: f64) -> Feature {
 
 /// A variable fillet on a cylinder's rim, a closed chain with no end for `from` to name, its radii
 /// unequal: `r_from` a twentieth to a sixth of the cylinder's radius, `r_to` 1.1 to 1.6 times it
-/// or that much less. A closed edge has no end for the radius to change between. Refused.
+/// or that much less, taken in turn. A closed edge has no end for the radius to change between.
+/// Refused.
 pub(super) fn variable_on_a_closed_chain(r: &mut Rng) -> FeatureDraw {
     let (base, rad, _, points) = rim_and_start(r);
     let r_from = rad * r.range(0.05, 0.16);
     let ratio = r.range(1.1, 1.6);
-    let r_to = if r.next_u64().is_multiple_of(2) {
+    let r_to = if r.turn(2) == 0 {
         r_from * ratio
     } else {
         r_from / ratio
@@ -445,12 +447,13 @@ const TOUCHING_PROFILE: &str = "constructions/curved-profile-touching-itself";
 /// - the circle of radius 5 about the origin with the ellipse of semi-axes 3 and 1 about (4, 0)
 ///   as its hole, as four conic arcs, crossing it at x = (√117 − 1)/2;
 /// - a figure-eight spline;
-/// - a square with a round hole about its corner.
+/// - a square with a round hole about its corner. Each, extruded and turned, is taken in turn.
 pub(super) fn crossing_curved(r: &mut Rng) -> Drawn {
     let k = r.range(1.0, 4.0);
-    let loops = crossing_loops(r.next_u64() % 6, k);
+    let [shape, made] = r.turns([6, 2]);
+    let loops = crossing_loops(shape as u64, k);
     let profile = Profile { loops };
-    let a = if r.next_u64().is_multiple_of(2) {
+    let a = if made == 0 {
         Primitive::Extrude {
             frame: Frame::along([0.0; 3], r.direction()),
             profile,
@@ -948,7 +951,8 @@ mod tests {
     fn every_refused_draw_lies_a_hundred_epsilon_or_more_past_its_limit() {
         let margin = 100.0 * crate::run::TOLERANCE;
         let mut rng = Rng::new(13);
-        for _ in 0..400 {
+        for i in 0..400 {
+            rng.at_case(i);
             // The shell's thickness past where its walls, or its floor and opening, meet.
             let (_, f, _, e) = shell_past(&mut rng);
             let w = [2.0 * f.points[0][0], 2.0 * f.points[0][1], f.points[0][2]];
@@ -997,7 +1001,8 @@ mod tests {
         // touches itself at a point, a horn torus or a profile's touching loops, built: none is
         // at a limit.
         let mut seen = [0usize; 2];
-        for _ in 0..100 {
+        for case in 0..100 {
+            rng.at_case(case);
             let (_, _, _, e) = touching_past(&mut rng);
             assert!(e.at_limit.is_none());
             let (_, _, e) = horn_torus(&mut rng);
@@ -1016,12 +1021,14 @@ mod tests {
         // The plate filleted within 10·ε of half its thickness, and the rim within 10·ε of its
         // radius (10⁻⁴ of it under is clear, and 10⁻⁷ of a radius past 10), are at their limits.
         let mut seen = [0usize; 2];
-        for _ in 0..200 {
+        for i in 0..200 {
+            rng.at_case(i / 2);
             let (_, f, _, e) = super::super::tight::plate_all_edges_at_half_thickness(&mut rng);
             let near = (f.size - 3.0).abs() <= 1e-6 * (1.0 + 1e-6);
             assert_eq!(e.at_limit.is_some(), near, "{}", f.size);
             seen[usize::from(near)] += 1;
-            let (base, f, _, e) = super::super::rolling::rim_takes_the_whole_end(&mut rng);
+            let (base, f, _, e) =
+                super::super::rolling::rim_takes_the_whole_end(&mut rng, i % 2 == 0);
             let Primitive::Cylinder { radius, .. } = base else {
                 panic!("a cylinder");
             };

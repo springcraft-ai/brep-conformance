@@ -4800,6 +4800,30 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             }),
         )
     };
+    let meeting = if c.exact.interference && !empty(&ma) && !empty(&mb) && supports("interference")
+    {
+        let t = Instant::now();
+        let r = attempt(|| k.interference(&a, &b));
+        let mut o = json!({"op": "interference a b", "ms": t.elapsed().as_secs_f64() * 1e3});
+        match r {
+            Ok(m) => {
+                o["outcome"] = json!("done");
+                o["volume"] = json!(m.volume);
+                o["gap"] = json!(m.gap);
+                ops.push(o);
+                Some(m)
+            }
+            Err(e) => {
+                o["outcome"] = json!(e.outcome().word());
+                o["error"] = json!(e.message());
+                worst = worst.max(e.outcome());
+                ops.push(o);
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let mut interop: Option<Value> = None;
     if let Some(Err(e)) = &exchanged {
@@ -5239,6 +5263,24 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
                 tiers(|| within(LENGTH, d, db)),
                 format!("distance {d:.3e} where the sample found a shared point"),
             );
+        }
+        // B27: where the case asks, the two's interference as they stand shares the volume and
+        // keeps the gap that the intersection and the distance are held to.
+        if let Some(m) = &meeting {
+            if let Some(want) = c.exact.intersection_volume {
+                check(
+                    "B27",
+                    tiers(|| meets(VOLUME, m.volume, want, vb)),
+                    format!("interference volume {:.9} against {want:.9}", m.volume),
+                );
+            }
+            if let Some(want) = c.exact.distance {
+                check(
+                    "B27",
+                    tiers(|| meets(LENGTH, m.gap, want, db)),
+                    format!("interference gap {:.9} against {want:.9}", m.gap),
+                );
+            }
         }
     }
     checks.extend(marked);
@@ -6936,8 +6978,8 @@ mod tests {
         }
         let want = [
             ("fillet-limits", 7),
-            ("fillet-plate-all-edges-at-half-thickness", 8),
-            ("fillet-rim-takes-the-whole-end", 2),
+            ("fillet-plate-all-edges-at-half-thickness", 16),
+            ("fillet-rim-takes-the-whole-end", 3),
         ];
         assert_eq!(by.into_iter().collect::<Vec<_>>(), want);
     }

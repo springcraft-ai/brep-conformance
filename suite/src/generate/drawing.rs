@@ -7,7 +7,8 @@ use crate::portable::Portable;
 /// Points about a box, cylinder, cone, ball, ring or drilled box, each off the boundary along its
 /// normal by up to a fraction of the local radius, and the principal curvatures where the boundary
 /// lies nearest: zero on a plane, 1/ρ round a cylinder, `cos α/ρ` round a cone whose side leans
-/// `α`, 1/R on a ball, `1/r` and `cos φ/(R + r cos φ)` on a ring, and −1/ρ round a hole.
+/// `α`, 1/R on a ball, `1/r` and `cos φ/(R + r cos φ)` on a ring, and −1/ρ round a hole. The six
+/// solids are taken in turn.
 pub(super) fn curvature_case(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let frame = turned_frame(r, origin);
@@ -25,7 +26,7 @@ pub(super) fn curvature_case(r: &mut Rng) -> Drawn {
         d[(axis + 1) % 3] = 1.0;
         (q, n, small * r.range(-0.1, 0.1), [0.0, 0.0], d)
     };
-    let shape: Shape = match r.next_u64() % 6 {
+    let shape: Shape = match r.turn(6) {
         0 => {
             let size = [r.range(2.0, 8.0), r.range(2.0, 8.0), r.range(2.0, 8.0)];
             for _ in 0..8 {
@@ -405,12 +406,13 @@ fn pieces(body: &Body, curves: &[Curve3], d: Vec3) -> Vec<Piece> {
 /// A box, a cylinder, a ball, a box behind another or a drilled box, drawn looking along a
 /// direction no face is seen edge-on from: every sharp edge and every outline (where the line of
 /// sight grazes a curved face) cut into what the viewer sees and what the solid hides, the cut
-/// points found by bisection on where the ray toward the viewer first meets material.
+/// points found by bisection on where the ray toward the viewer first meets material. The five are
+/// taken in turn.
 pub(super) fn projection_case(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let add = |a: Vec3, b: Vec3| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
     let size = |r: &mut Rng, lo: f64, hi: f64| [r.range(lo, hi), r.range(lo, hi), r.range(lo, hi)];
-    let (shape, body, curves, d): (Shape, Body, Vec<Curve3>, Vec3) = match r.next_u64() % 5 {
+    let (shape, body, curves, d): (Shape, Body, Vec<Curve3>, Vec3) = match r.turn(5) {
         0 => {
             let hi = add(origin, size(r, 1.5, 7.0));
             let d = view(r, 0.15, (0.0, 1.0));
@@ -503,7 +505,8 @@ pub(super) fn projection_case(r: &mut Rng) -> Drawn {
 /// volume and area: a display must cover its boundary and draw exactly those edges, each with the
 /// turn its faces make. Every edge is a convex right angle but two kinds: a cone's rim, which
 /// turns by the cone's half angle more, and the eight lines where a rounded box's rounds meet its
-/// sides, which turn by nothing. A ball has no edge, and a seam is none.
+/// sides, which turn by nothing. A ball has no edge, and a seam is none. The seven are taken in
+/// turn.
 pub(super) fn display_case(r: &mut Rng) -> Drawn {
     use crate::model::add;
     use brep_protocol::profile::rounded;
@@ -546,7 +549,7 @@ pub(super) fn display_case(r: &mut Rng) -> Drawn {
     };
     let mut splits = Vec::new();
     let (shape, surfaces, edges, volume, area): (Shape, Vec<Surface>, Vec<Meet>, f64, f64) =
-        match r.next_u64() % 7 {
+        match r.turn(7) {
             0 => {
                 let s = [r.range(1.5, 7.0), r.range(1.5, 7.0), r.range(1.5, 7.0)];
                 let hi = add(origin, s);

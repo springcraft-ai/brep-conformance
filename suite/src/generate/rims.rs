@@ -289,13 +289,13 @@ fn draw_ellipse(r: &mut Rng) -> Ellipse {
 /// so the prism loses `A·L − 2π·M` and its area changes by `L·r(π/2 − 2) − π·r²(π − 3)` for a round
 /// and `L·d(√2 − 2) + π·d²(1 − √2)` for a chamfer, L by quadrature. A chamfer is drawn at `b²/a` itself,
 /// where the cut's lines meet in the centre of curvature at the ends of the major axis, and a hair
-/// under it; the draw at `b²/a` is at the limit, judged by these closed forms if it builds.
-pub(super) fn elliptic_prism_rim(r: &mut Rng) -> FeatureDraw {
+/// under it; the draw at `b²/a` is at the limit, judged by these closed forms if it builds. A
+/// chamfer's sizes at `b²/a`, a hair under and two at random are taken in turn.
+pub(super) fn elliptic_prism_rim(r: &mut Rng, fillet: bool) -> FeatureDraw {
     let e = draw_ellipse(r);
     let h = r.range(4.0, 8.0);
-    let fillet = r.next_u64().is_multiple_of(2);
     let most = e.tightest().min(0.45 * h);
-    let kind = r.next_u64() % 4;
+    let kind = r.turn(4);
     let near = !fillet && e.tightest() < 0.45 * h;
     let size = match kind {
         0 if near => e.tightest(),
@@ -331,7 +331,11 @@ pub(super) fn elliptic_prism_rim(r: &mut Rng) -> FeatureDraw {
         result_volume: Some(volume),
         result_area: Some(area),
         truth: Some(truth),
-        variant: Some("fillets/elliptic-and-spline-rims"),
+        variant: Some(if fillet {
+            "fillets/elliptic-and-spline-rims"
+        } else {
+            "chamfers/elliptic-and-spline-rims"
+        }),
         at_limit: at.then_some(AtLimit::Formed),
         ..Default::default()
     };
@@ -356,8 +360,8 @@ fn rim_chamfer_area(len: f64, top: f64, side: f64) -> f64 {
 /// top and √3 down the wall by `chamfer_two`, the face named either way. The bean's tightest
 /// convex bend has a radius of about 1.19, so the offsets inward by 1 are regular and the tube
 /// formula with Hopf's whole turn gives the volume from the length alone; the area as for the
-/// ellipse.
-pub(super) fn spline_prism_rim(r: &mut Rng) -> FeatureDraw {
+/// ellipse. The three chamfers are taken in turn.
+pub(super) fn spline_prism_rim(r: &mut Rng, fillet: bool) -> FeatureDraw {
     let o = Outline::Spline(bean());
     let h = 6.0;
     let (len, area) = (o.length(), o.area());
@@ -369,7 +373,8 @@ pub(super) fn spline_prism_rim(r: &mut Rng) -> FeatureDraw {
     let wall = [q[0], q[1], h / 2.0];
     let top_point = [0.0, -4.0, h];
     let s3 = 3f64.sqrt();
-    let (fillet, top, side, feature) = match r.next_u64() % 4 {
+    let kind = if fillet { 0 } else { 1 + r.turn(3) };
+    let (fillet, top, side, feature) = match kind {
         0 => (true, 1.0, 1.0, blend(Act::Fillet, vec![edge], 1.0, vec![])),
         1 => (
             false,
@@ -410,7 +415,11 @@ pub(super) fn spline_prism_rim(r: &mut Rng) -> FeatureDraw {
             1.0,
             base.clone().into(),
         )),
-        variant: Some("fillets/elliptic-and-spline-rims"),
+        variant: Some(if fillet {
+            "fillets/elliptic-and-spline-rims"
+        } else {
+            "chamfers/elliptic-and-spline-rims"
+        }),
         ..Default::default()
     };
     (base.clone(), feature, base.into(), exact)
@@ -421,7 +430,8 @@ pub(super) fn spline_prism_rim(r: &mut Rng) -> FeatureDraw {
 /// from the named face give, `d2 = d1·tan(angle)`, at atan(1/2), atan 2, 30° and 60°. With `t`
 /// across the top and `w` down the wall, both inside the least radius of curvature `b²/a = 3.6`,
 /// Pappus with Hopf gives `V = πabh − ½·t·w·(L − 2π·t/3)` and the area
-/// `2πab + L·h − (t·L − π·t²) − w·L + √(t² + w²)·(L − π·t)`, L by quadrature.
+/// `2πab + L·h − (t·L − π·t²) − w·L + √(t² + w²)·(L − π·t)`, L by quadrature. The six are taken in
+/// turn.
 pub(super) fn elliptic_drum_chamfer_two(r: &mut Rng) -> FeatureDraw {
     let e = Ellipse { a: 10.0, b: 6.0 };
     let o = Outline::Ellipse(e);
@@ -435,7 +445,7 @@ pub(super) fn elliptic_drum_chamfer_two(r: &mut Rng) -> FeatureDraw {
     let top_point = [0.0, 0.0, h];
     let s3 = 3f64.sqrt();
     // (d1, d2, the named face is the top).
-    let (d1, d2, on_top) = match r.next_u64() % 6 {
+    let (d1, d2, on_top) = match r.turn(6) {
         0 => (2.0, 1.0, true),
         1 => (1.0, 2.0, true),
         2 => (2.0, 1.0, false),
@@ -476,7 +486,7 @@ pub(super) fn elliptic_drum_chamfer_two(r: &mut Rng) -> FeatureDraw {
 
 /// An elliptic prism's rim chamfered past `b²/a` by 2·10⁻⁵ or more: the cut's lines would cross
 /// past the centre of curvature at the ends of the major axis and fold, so the call must be
-/// refused.
+/// refused. The three are taken in turn.
 pub(super) fn elliptic_chamfer_past_the_curvature(r: &mut Rng) -> FeatureDraw {
     let a = r.range(8.0, 12.0);
     let e = Ellipse {
@@ -484,12 +494,12 @@ pub(super) fn elliptic_chamfer_past_the_curvature(r: &mut Rng) -> FeatureDraw {
         b: a * r.range(0.4, 0.6),
     };
     let h = 3.0 * e.tightest();
-    let size = e.tightest() + [2e-5, 1e-3, 0.05][(r.next_u64() % 3) as usize];
+    let size = e.tightest() + [2e-5, 1e-3, 0.05][r.turn(3)];
     let base = elliptic_prism(e, 0.0, h);
     let t = r.range(0.0, TAU);
     let (p, ..) = e.at(t);
     let exact = Exact {
-        variant: Some("fillets/elliptic-and-spline-rims"),
+        variant: Some("chamfers/elliptic-and-spline-rims"),
         ..Default::default()
     };
     (
@@ -518,11 +528,11 @@ fn outside_change(fillet: bool, size: f64, len: f64) -> f64 {
 /// The concave and the hole versions: an elliptic boss on a plate, its foot rounded or chamfered
 /// (the blend fills, `A·L + 2π·M`), and an elliptic hole through a plate, its top rim rounded or
 /// chamfered, a countersink (the blend takes `A·L + 2π·M`). Seen from the material the outline
-/// turns the other way, so its offset is regular at any size.
-pub(super) fn elliptic_foot_and_hole(r: &mut Rng) -> Drawn {
+/// turns the other way, so its offset is regular at any size. The boss and the hole are taken in
+/// turn.
+pub(super) fn elliptic_foot_and_hole(r: &mut Rng, fillet: bool) -> Drawn {
     let e = draw_ellipse(r);
-    let fillet = r.next_u64().is_multiple_of(2);
-    let hole = r.next_u64().is_multiple_of(2);
+    let hole = r.turn(2) == 1;
     let size = r.range(0.3, 2.0);
     let len = e.length();
     let (span, low) = (2.0 * e.a + 10.0, -4.0);
@@ -573,7 +583,11 @@ pub(super) fn elliptic_foot_and_hole(r: &mut Rng) -> Drawn {
         result_area: Some(volume.1),
         chain: Some(vec![Step::Act(blend(act, vec![at], size, vec![]))]),
         truth: Some(truth),
-        variant: Some("fillets/elliptic-and-spline-rims"),
+        variant: Some(if fillet {
+            "fillets/elliptic-and-spline-rims"
+        } else {
+            "chamfers/elliptic-and-spline-rims"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -901,11 +915,13 @@ fn sloped_outline(kind: u64) -> SlopedOutline {
 /// where the upright wall meets the slope rounded 1. The ball's centre curve is the outline
 /// offset by `r`, lifted `r·√(1 + 1/16)` off the slope, so every blend point is known (the
 /// truth), and the volume and area are the suite's quadrature along it ([`sloped_measures`]):
-/// the base's by the outline's area and first moment, the round's by the divergence theorem.
+/// the base's by the outline's area and first moment, the round's by the divergence theorem. Each
+/// outline, with a boss and with a hole, is taken in turn.
 pub(super) fn sloped_rim(rng: &mut Rng) -> Drawn {
     let r = 1.0;
-    let boss = rng.next_u64().is_multiple_of(2);
-    let (pieces, lp, bends, spans) = sloped_outline(rng.next_u64() % 3);
+    let [outline, through] = rng.turns([3, 2]);
+    let boss = through == 0;
+    let (pieces, lp, bends, spans) = sloped_outline(outline as u64);
     let profile = Profile {
         loops: vec![lp.clone()],
     };
@@ -1304,8 +1320,9 @@ mod tests {
     fn the_elliptic_foot_and_hole_start_from_the_bases_area() {
         let mut rng = Rng::new(3);
         let mut seen = [false; 2];
-        for _ in 0..16 {
-            let (base, _, exact) = elliptic_foot_and_hole(&mut rng);
+        for i in 0..16 {
+            rng.at_case(i / 2);
+            let (base, _, exact) = elliptic_foot_and_hole(&mut rng, i % 2 == 0);
             let Shape::Bool(op, plate, other) = &base else {
                 panic!("a boolean base")
             };
@@ -1409,8 +1426,9 @@ mod tests {
         let mut rng = Rng::new(7);
         let mut seen = [0; 3];
         for k in 0..36 {
+            rng.at_case(k / 4);
             let (base, f, _, exact) = if k % 2 == 0 {
-                elliptic_prism_rim(&mut rng)
+                elliptic_prism_rim(&mut rng, k % 4 == 0)
             } else {
                 elliptic_drum_chamfer_two(&mut rng)
             };
@@ -1479,17 +1497,11 @@ mod tests {
     fn sloped_rims_bases_meet_their_faces() {
         let r = 1.0;
         let q = lift(1.0);
-        let mut seen = std::collections::BTreeSet::new();
-        let mut seed = 0;
-        while seen.len() < 6 {
-            seed += 1;
-            let mut twin = Rng::new(seed);
-            let boss = twin.next_u64().is_multiple_of(2);
-            let kind = twin.next_u64() % 3;
-            if !seen.insert((kind, boss)) {
-                continue;
-            }
-            let (_, _, exact) = sloped_rim(&mut Rng::new(seed));
+        for i in 0..6 {
+            let (kind, boss) = ((i % 3) as u64, i / 3 == 0);
+            let mut rng = Rng::new(i as u64);
+            rng.at_case(i);
+            let (_, _, exact) = sloped_rim(&mut rng);
             let (pieces, lp, bends, spans) = sloped_outline(kind);
             let (lo, hi) = Profile { loops: vec![lp] }.bounds();
             let (bx, by) = (lo[0].abs().max(hi[0]) + 6.0, lo[1].abs().max(hi[1]) + 6.0);
