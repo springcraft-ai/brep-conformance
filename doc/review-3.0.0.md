@@ -217,6 +217,8 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   name the step it refused on the page.
 - **Also seen on:** `fillets/crowned-bar-on-a-hub`, cases 9–11 and 13–16: kernel B makes the walls'
   and the end's rounds, then refuses the side rounds (rightly), and the page shows no fillet at all.
+- **Also seen on:** `fillets/elliptic-and-spline-rims` cases 29–31, chamfers past the rim's
+  curvature that must be refused: the passing kernels show the plain prism, with no cut drawn.
 - **Release:** a reporting and site change; no verdict moves.
 
 ## 13. Passes by refusal count as 1 µs in a kernel's speed, and look like built passes
