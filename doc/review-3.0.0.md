@@ -207,6 +207,11 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
   another kernel's result under the asked kernel's name. For a refusal, draw the input that was
   refused (here the self-crossing profile, with its crossing marked), labelled with who refused;
   show a kernel that built something only when asked for, labelled as that kernel's wrong answer.
+- **A refusal late in a case drops the whole drawing:** on `constructions/sweep-heavily-twisted`
+  cases 1 and 4, Kernel A built A, B and every boolean, and refused only the closing `section`
+  query. The case is graded refused and no drawing is published at all, so the page shows another
+  kernel's solid under kernel A's name. Publish what a kernel made, whatever step it stopped at, and
+  name the step it refused on the page.
 - **Release:** a reporting and site change; no verdict moves.
 
 ## 13. Passes by refusal count as 1 µs in a kernel's speed, and look like built passes
