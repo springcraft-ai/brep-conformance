@@ -3,6 +3,8 @@ import { GRADES, type Grade } from '@/data/results'
 
 const LABEL: Record<Grade, string> = {
   '1e-7': '1e-7',
+  'refused-as-required': 'refused, as required',
+  'refused-as-allowed': 'refused, as allowed',
   '1e-6': '1e-6',
   '1e-5': '1e-5',
   '1e-3': '1e-3',
@@ -17,8 +19,8 @@ export function gradeLabel(grade: Grade): string {
   return LABEL[grade]
 }
 
-// The swatch alone: lidar ramp for a tier, hatch for unsupported, a red × for fail, a red ! for
-// crash, an empty hairline square for refused and timeout.
+// The swatch alone: lidar ramp for a tier, a quiet tick for a pass by refusal, hatch for
+// unsupported, a red × for fail, a red ! for crash, a short dash for refused and timeout.
 export function GradeMark({ grade, title }: { grade: Grade; title?: string }) {
   const hatch = grade === 'unsupported' ? ' sc-hatch sc-hatch' : ''
   return (
@@ -45,7 +47,10 @@ export function GradeLabel({ grade, children }: { grade: Grade; children?: React
 
 // The grades that draw with one mark share an entry, so a legend never names two things for one
 // symbol.
-const SHARES_MARK_WITH: Partial<Record<Grade, Grade>> = { timeout: 'refused' }
+const SHARES_MARK_WITH: Partial<Record<Grade, Grade>> = {
+  'refused-as-allowed': 'refused-as-required',
+  timeout: 'refused',
+}
 
 // The grades given, those that share a mark gathered under the first of them.
 export function markGroups(grades: readonly Grade[] = GRADES): Grade[][] {

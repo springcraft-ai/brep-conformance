@@ -200,7 +200,7 @@ export function TierBoard({
                 <td>
                   <span
                     className="hm-fig hm-fig--lead"
-                    title={`${n(r.passing)} of ${n(r.total)} cases hold at 1e-7 mm`}
+                    title={`${n(r.passing)} of ${n(r.total)} cases pass at 1e-7 mm`}
                   >
                     <Count value={r.rate * 100} digits={1} suffix="%" />
                   </span>

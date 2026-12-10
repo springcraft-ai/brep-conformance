@@ -553,7 +553,10 @@ fn card(run: &Value, s: &Stats) -> String {
 fn rank(runs: &mut [&Value]) {
     let key = |r: &Value| {
         let cases = r["cases"].as_array().map_or(&[][..], |v| v.as_slice());
-        let passed = cases.iter().filter(|c| c["result"] == "1e-7").count();
+        let passed = cases
+            .iter()
+            .filter(|c| crate::run::passed(&c["result"]))
+            .count();
         let rate = if cases.is_empty() {
             0.0
         } else {

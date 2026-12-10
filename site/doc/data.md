@@ -64,13 +64,14 @@ is published. Every file is a link in the page's own HTML, so it works before th
 runs. A click fetches the file and saves it under its own name, since a browser will not download a
 file from another origin by a link alone; where the fetch fails, the file opens in a new tab.
 
-Under the drawing are the checks the selected kernel failed on the case, and a table of the places
-they found it wrong: sample points on the wrong side, marked over the drawing, and normals off,
-drawn as the normal expected and the kernel's. Where a check of validity failed, the drawing's open,
-overused and folded edges are drawn in red, with a control to close in on them. A view of a result a
-check built again, such as the intersection of the moved operands, is offered beside the case's own
-where that check failed. A test whose results hide a void has a section control, cut at the case's
-own plane where it gives one, else across the test's axis.
+Under the drawing are the checks the selected kernel failed on the case, then any it could not be
+asked, shown as not run with the reason the report gives, and a table of the places they found it
+wrong: sample points on the wrong side, marked over the drawing, and normals off, drawn as the
+normal expected and the kernel's. Where a check of validity failed, the drawing's open, overused and
+folded edges are drawn in red, with a control to close in on them. A view of a result a check built
+again, such as the intersection of the moved operands, is offered beside the case's own where that
+check failed. A test whose results hide a void has a section control, cut at the case's own plane
+where it gives one, else across the test's axis.
 
 The report does not yet say who wrote a kernel's adapter, or which functions a test calls, so the
 site shows neither.
@@ -78,16 +79,24 @@ site shows neither.
 ## Grades
 
 A case's grade is its `result`: the tier it reached, 1e-7, 1e-6, 1e-5 or 1e-3, the tightest ε at
-which every check holds; or, where it reached none, its outcome: unsupported, refused, timeout, fail
-or crash. Grades rank in that order, best first. A kernel's grade on a test is its worst case's.
+which every check holds; a pass by refusal, "refused, as required" or "refused, as allowed"
+(`refused-as-required`, `refused-as-allowed`, from suite 3.0.1); or, where it reached none, its
+outcome: unsupported, refused, timeout, fail or crash. Grades rank best first, a pass by refusal
+right after 1e-7 and before 1e-6. A kernel's grade on a test is its worst case's. A pass by refusal
+measured nothing, so it is no tier. Reports before 3.0.1 grade those cases 1e-7, and read as they
+were written.
 
-On the page, tiers take the lidar ramp, brightest best; unsupported is hatched; fail and crash are
-red type; refused and timeout are quiet ink.
+On the page, tiers take the lidar ramp, brightest best; a pass by refusal is a quiet tick in a table
+and the 1e-7 ink hatched in a bar, both sharing one mark; unsupported is hatched; fail and crash are
+red type; refused and timeout are quiet ink. A line over a case that passed by refusal says it was
+refused as required, at the limit, or as allowed.
 
 ## Pass rate
 
-The headline is the share of all cases graded 1e-7. Every other grade counts against it, so a kernel
-that does not offer a function loses those cases.
+The headline is the share of all cases graded 1e-7 or passed by refusal, as the report's `pass_1e7`
+counts them. Every other grade counts against it, so a kernel that does not offer a function loses
+those cases. A kernel's time is taken over its cases graded 1e-7 only: a pass by refusal ran no
+operation to time.
 
 ## Speed
 

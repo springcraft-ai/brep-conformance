@@ -82,6 +82,14 @@ pub struct Exact {
     pub betti_b: Option<[u64; 3]>,
     pub betti_union: Option<[u64; 3]>,
     pub betti_difference: Option<[u64; 3]>,
+    pub betti_intersection: Option<[u64; 3]>,
+    /// The intersection is far smaller than its operands, whose bound could not tell it from
+    /// nothing: B2 bounds its volume and area by its own area instead. It is no part of the
+    /// case's id.
+    pub small_intersection: bool,
+    /// Points of a boolean's result, or of a feature of it, that the operands' sample need not
+    /// meet. They are no part of the case's id.
+    pub marked: Vec<Marked>,
     /// The limits a sound case's result must keep, where the definition leaves it open.
     pub sound: Option<Sound>,
     /// Placed parts whose interference the case asks for, and the answer.
@@ -156,6 +164,29 @@ pub struct Exact {
     pub fixture: Option<Fixture>,
 }
 
+/// A point of a boolean's result, `op` of `a` and `b`, or of `b` and `a` where `swap`: placed as
+/// the exact result holds it (B9) where `across` is `None`, which puts it clear of the boundary;
+/// on the boundary (B41) where `across` is the unit direction across it there, outward.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Marked {
+    pub op: Op,
+    pub swap: bool,
+    pub at: Vec3,
+    pub across: Option<Vec3>,
+}
+
+impl Marked {
+    /// A point the result `op` holds or leaves, clear of its boundary.
+    pub fn clear(op: Op, swap: bool, at: Vec3) -> Marked {
+        Marked {
+            op,
+            swap,
+            at,
+            across: None,
+        }
+    }
+}
+
 /// How a case at a limit judges a kernel that builds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtLimit {
@@ -178,6 +209,12 @@ pub struct LimitShape {
 /// of either answer without being on the limit.
 pub(crate) fn inside_the_band(off: f64) -> bool {
     off != 0.0 && off.abs() <= 10.0 * crate::run::TOLERANCE
+}
+
+/// Whether a result `thick` across is far enough past the `10·ε` band of nothing that the point
+/// midway across it lies twice the band from its faces, where no answer but "held" is right.
+pub(crate) fn kept_across(thick: f64) -> bool {
+    thick.abs() > 40.0 * crate::run::TOLERANCE
 }
 
 /// A STEP file written by hand, kept in `suite/fixtures/step/`, that a case reads instead of a
@@ -958,7 +995,7 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
     // The crowned bar's side rounds past the end's round they must run on across.
     Family {
         name: "fillet-crowned-bar-side-rounds-too-big",
-        version: 1,
+        version: 2,
         count: 4,
         draw: crowned_bar::crowned_bar_too_big,
     },
@@ -3228,7 +3265,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         name: "rod-nodes",
-        version: 1,
+        version: 2,
         count: 16,
         draw: cuts::rod_node,
     },
@@ -4111,9 +4148,32 @@ fn spheres_nearly_touching(r: &mut Rng) -> (Primitive, Primitive, Exact) {
         radius: r2,
     };
     let (v, area) = sphere_lens(r1, r2, d);
+    // The lens, or the cap one sphere pushes out of the other, is as deep as the overlap: past
+    // the band it must be kept, and the point midway through it is asked.
+    let kept = kept_across(dep);
+    let marked = match (kept, inside, r1 > r2) {
+        (false, ..) => Vec::new(),
+        (true, false, _) => vec![Marked::clear(
+            Op::Intersection,
+            false,
+            [r1 - dep / 2.0, 0.0, 0.0],
+        )],
+        (true, true, true) => vec![Marked::clear(
+            Op::Difference,
+            true,
+            [r1 + dep / 2.0, 0.0, 0.0],
+        )],
+        (true, true, false) => vec![Marked::clear(
+            Op::Difference,
+            false,
+            [dep / 2.0 - r1, 0.0, 0.0],
+        )],
+    };
     let exact = Exact {
         intersection_volume: Some(v),
         intersection_area: Some(area),
+        betti_intersection: kept.then_some([1, 0, 0]),
+        marked,
         distance: None,
         ..Default::default()
     };
@@ -4131,9 +4191,26 @@ fn sphere_shaved(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     };
     let w = 3.0 * rad;
     let b = axis_box([-w, -w, c], [w, w, w]);
+    // A cap past the band must be kept: the point midway through it, and its pole.
+    let kept = kept_across(h);
+    let marked = if kept {
+        vec![
+            Marked::clear(Op::Intersection, false, [0.0, 0.0, c + h / 2.0]),
+            Marked {
+                op: Op::Intersection,
+                swap: false,
+                at: [0.0, 0.0, rad],
+                across: Some([0.0, 0.0, 1.0]),
+            },
+        ]
+    } else {
+        Vec::new()
+    };
     let exact = Exact {
         intersection_volume: Some(PI * h * h * (3.0 * rad - h) / 3.0),
         intersection_area: Some(2.0 * PI * rad * h + PI * (rad * rad - c * c)),
+        betti_intersection: kept.then_some([1, 0, 0]),
+        marked,
         distance: None,
         ..Default::default()
     };
@@ -4191,9 +4268,17 @@ fn coaxial_nearly_equal(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     };
     let len = (za + ha).min(zb + hb) - za.max(zb);
     let rr = ra.min(rb);
+    // The tube between the two sides, past the band, belongs to the wider less the narrower.
+    let marked = if kept_across(ra - rb) {
+        let mid = [(ra + rb) / 2.0, 0.0, za.max(zb) + len / 2.0];
+        vec![Marked::clear(Op::Difference, rb > ra, mid)]
+    } else {
+        Vec::new()
+    };
     let exact = Exact {
         intersection_volume: Some(PI * rr * rr * len),
         intersection_area: Some(2.0 * PI * rr * (rr + len)),
+        marked,
         distance: None,
         ..Default::default()
     };
@@ -4890,9 +4975,27 @@ fn near_coincident_boxes(r: &mut Rng) -> (Primitive, Primitive, Exact) {
         let hi = [s[0] + off(), s[1] + off(), s[2] + off()];
         let span: Vec<f64> = (0..3).map(|k| hi[k].min(s[k]) - lo[k].max(0.0)).collect();
         let (x, y, z) = (span[0], span[1], span[2]);
+        // A face moved past the band leaves a slab one box holds and the other does not: the
+        // point midway through it, over the middle of the face, is asked of that difference.
+        let mid: Vec<f64> = (0..3)
+            .map(|k| (hi[k].min(s[k]) + lo[k].max(0.0)) / 2.0)
+            .collect();
+        let mut marked = Vec::new();
+        for k in 0..3 {
+            for (face, off) in [(0.0, lo[k]), (s[k], hi[k] - s[k])] {
+                if kept_across(off) {
+                    let mut p = [mid[0], mid[1], mid[2]];
+                    p[k] = face + off / 2.0;
+                    // Out past `a`'s face is `b`'s alone, and in from it `a`'s.
+                    let outward = if face == 0.0 { off < 0.0 } else { off > 0.0 };
+                    marked.push(Marked::clear(Op::Difference, outward, p));
+                }
+            }
+        }
         let exact = Exact {
             intersection_volume: Some(x * y * z),
             intersection_area: Some(2.0 * (x * y + y * z + z * x)),
+            marked,
             distance: None,
             ..Default::default()
         };
@@ -5798,18 +5901,21 @@ fn thin_solid(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let w = [r.range(6.0, 12.0), r.range(6.0, 12.0), r.range(6.0, 12.0)];
     let t = 10f64.ppowf(r.range(-3.0, -2.0));
     let block = axis_box([0.0; 3], w);
-    let (thin, inside) = match r.next_u64() % 3 {
+    // What the thin solid keeps outside the block is as thin as it, far past the band: a point
+    // in it is asked of the thin solid less the block.
+    let (thin, inside, outside) = match r.next_u64() % 3 {
         0 => {
             let z = w[2] * r.range(0.2, 0.8);
             let (y0, y1) = (w[1] * r.range(0.1, 0.4), w[1] * r.range(0.6, 0.9));
             let foil = axis_box([-1.0, y0, z], [w[0] * r.range(0.3, 0.7), y1, z + t]);
             let inside = axis_box([0.0, y0, z], [foil_end(&foil), y1, z + t]);
-            (foil, inside)
+            (foil, inside, vec![[-0.5, (y0 + y1) / 2.0, z + t / 2.0]])
         }
         1 => {
             let (y, z) = (w[1] * r.range(0.2, 0.8), w[2] * r.range(0.2, 0.8));
             let needle = rod([-1.0, y, z], [w[0] + 1.0, y, z], t);
-            (needle, rod([0.0, y, z], [w[0], y, z], t))
+            let ends = vec![[-0.5, y, z], [w[0] + 0.5, y, z]];
+            (needle, rod([0.0, y, z], [w[0], y, z], t), ends)
         }
         _ => {
             let rad = r.range(0.5, 1.5);
@@ -5824,12 +5930,16 @@ fn thin_solid(r: &mut Rng) -> (Primitive, Primitive, Exact) {
                 radius: rad,
                 height: t / 2.0,
             };
-            (coin, half)
+            (coin, half, vec![[c[0], c[1], w[2] + t / 4.0]])
         }
     };
     let exact = Exact {
         intersection_volume: Some(inside.volume()),
         intersection_area: Some(inside.area()),
+        marked: outside
+            .into_iter()
+            .map(|p| Marked::clear(Op::Difference, true, p))
+            .collect(),
         distance: Some(0.0),
         ..Default::default()
     };
@@ -9581,13 +9691,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "dcae3d8f9f99599b" {
+        if got != "9a8ecee73d945b2f" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "dcae3d8f9f99599b");
+        assert_eq!(got, "9a8ecee73d945b2f");
     }
 
     #[test]

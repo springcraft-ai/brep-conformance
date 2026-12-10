@@ -121,11 +121,17 @@ pub(super) fn seams_poles(r: &mut Rng) -> (Primitive, Primitive, Exact) {
             let a = rad - depth;
             let seg =
                 rad * rad * (a / rad).pacos() - a * (2.0 * rad * depth - depth * depth).sqrt();
-            (
-                cyl,
-                slice,
-                tagged(seg * h, "booleans/degenerate/cylinder-shaved-at-its-seam"),
-            )
+            let mut exact = tagged(seg * h, "booleans/degenerate/cylinder-shaved-at-its-seam");
+            // A slice past the band must be kept, as one piece: the point midway through it.
+            if kept_across(depth) {
+                exact.betti_intersection = Some([1, 0, 0]);
+                exact.marked = vec![Marked::clear(
+                    Op::Intersection,
+                    false,
+                    framed(&f, [rad - depth / 2.0, 0.0, h / 2.0]).0,
+                )];
+            }
+            (cyl, slice, exact)
         }
         k @ (4 | 5) => {
             let minor = r.range(0.3, 1.5);
@@ -238,7 +244,13 @@ pub(super) fn circle_contact(r: &mut Rng) -> (Primitive, Primitive, Exact) {
             } else {
                 4.0 / 3.0 * PI * (s.ppowi(3) - (s * s - rad * rad).ppowf(1.5))
             };
-            (cyl, ball, exact_volume(v))
+            let mut exact = exact_volume(v);
+            // A ball wider than the bore past the band keeps a band outside it: a point midway.
+            if s > rad && kept_across(s - rad) {
+                let mid = framed(&f, [(s + rad) / 2.0, 0.0, h / 2.0]).0;
+                exact.marked = vec![Marked::clear(Op::Difference, true, mid)];
+            }
+            (cyl, ball, exact)
         }
         1 => {
             let (bottom, h) = (r.range(2.0, 5.0), r.range(4.0, 9.0));
@@ -274,7 +286,16 @@ pub(super) fn circle_contact(r: &mut Rng) -> (Primitive, Primitive, Exact) {
                 let seg = minor * minor * (a / minor).pacos() - a * (minor * minor - a * a).sqrt();
                 TAU * (major * seg - 2.0 / 3.0 * (minor * minor - a * a).ppowf(1.5))
             };
-            (ring, cyl, exact_volume(v))
+            let mut exact = exact_volume(v);
+            // A rod wider than the hole past the band shaves a ring off the tube: one piece round
+            // one tunnel, and a point midway through it.
+            let into = c - (major - minor);
+            if into > 0.0 && kept_across(into) {
+                exact.betti_intersection = Some([1, 1, 0]);
+                let mid = framed(&f, [major - minor + into / 2.0, 0.0, 0.0]).0;
+                exact.marked = vec![Marked::clear(Op::Intersection, false, mid)];
+            }
+            (ring, cyl, exact)
         }
         _ => {
             let minor = r.range(0.3, 1.5);
@@ -412,7 +433,8 @@ pub(super) fn fillet_limit(r: &mut Rng) -> FeatureDraw {
             "fillets/rib-radius-just-under-half-width",
         )
     };
-    let at_limit = (w - 2.0 * rad < 100.0 * crate::run::TOLERANCE).then_some(AtLimit::Formed);
+    let off = w / 2.0 - rad;
+    let at_limit = (off == 0.0 || super::inside_the_band(off)).then_some(AtLimit::Formed);
     let pts = [[0.0, 0.0], [w, 0.0], [w, top], [0.0, top]];
     let z = h * r.range(0.2, 0.8);
     let want = rounded_prism_of(&pts, &[0.0, 0.0, rad, rad], h);
@@ -799,8 +821,10 @@ mod tests {
             let (_, f, _, _) = fillet_over_limit(&mut rng);
             assert!(f.size - f.points[0][0] / 2.0 >= margin, "{f:?}");
             let (_, f, _, e) = fillet_limit(&mut rng);
+            // Each round's ball moves by half the sliver when put at half the width.
             let sliver = f.points[0][0] - 2.0 * f.size;
-            assert_eq!(e.at_limit.is_some(), sliver < margin, "{sliver}");
+            let within = sliver / 2.0 <= 10.0 * crate::run::TOLERANCE;
+            assert_eq!(e.at_limit.is_some(), within, "{sliver}");
             at[usize::from(e.at_limit.is_some())] += 1;
         }
         assert!(at.iter().all(|&n| n > 0), "{at:?}");

@@ -63,7 +63,10 @@ none.
 **A case** takes the loosest of its checks' tiers. One check that holds only at 1e-3 mm makes the
 case 1e-3, however many of its other checks hold at 1e-7. A case fails if any of its checks holds at
 no tier. A case that ends without an answer has no tier: it is unsupported, refused, timed out or
-crashed.
+crashed. A case that passes because the kernel refused its input, as it must or as it may at a
+limit, measured nothing and has no tier either: it is passed by refusal. A check the kernel cannot
+be asked, as a scan of a kernel with no `raycast`, is recorded as not run, and neither holds nor
+fails.
 
 **A test** has no result of its own. For example, if a test has 60 cases, of which 59 hold at 1e-7
 and one fails, it is reported as exactly that. One failed case does not fail the test.
@@ -72,7 +75,7 @@ and one fails, it is reported as exactly that. One failed case does not fail the
 It has one total over every case, of all three kinds. The kinds are exact, where the definition
 fixes one answer; sound, where the definition leaves the answer open within limits; and rejection,
 where the input must be refused. The headline is the share of all cases in that total whose tier is
-1e-7. For example, if a run has 20 cases, with 19 at 1e-7 and one at 1e-3, the headline is 95%, and
+1e-7, or that passed by refusal. For example, if a run has 20 cases, with 19 at 1e-7 and one at 1e-3, the headline is 95%, and
 the one case appears in the count at 1e-3. A case at any other tier, a failed case and a case
 without an answer all count against the headline.
 
@@ -174,6 +177,12 @@ have their own clauses. They count in the same total as every other case:
 | Q12    | Across a curvature-continuous blend the curvature carries on without a jump          |
 | Q13    | The result is unchanged by the motions that leave the case unchanged                 |
 
+A smooth loft has one piece, and a tunnel through each hole its sections have (Q3). Every loft
+built is also crossed with a box through its axis up to half its height, and held to the clauses
+that compare the kernel's results only with each other, as a pair case is: B3 and B4 on the four
+booleans, B12 on the crossing moved, B17 on the union through STEP, and B20 on the crossing asked
+for twice.
+
 Q10 to Q13 examine the result's shape itself, whereas Q5 bounds only its volume:
 
 - **Q10, point for point.** The suite samples 8192 points of the shifted Halton sequence in the
@@ -202,8 +211,10 @@ Three more rules apply to these checks:
 - A point where the kernel gives no normal, such as a point on an edge, does not count as a crease
   by itself. It is halved round like any other.
 - A kernel that gives no normal at more than a fiftieth of the grid's points fails Q11.
-- Q11 to Q13 are skipped for a kernel that offers no `raycast` or no `normal`. A kernel with no
-  `curvature` fails Q12, as it fails Q8.
+- Q11 to Q13 cannot be asked of a kernel that offers no `raycast` or no `normal`, nor where its
+  queries do not reach the grid. Each is then recorded as not run, with why, and the case says it
+  was not scanned rather than passing those clauses. A kernel with no `curvature` fails Q12, as
+  it fails Q8.
 
 The tests that carry these clauses:
 
@@ -329,7 +340,8 @@ as its row in the table above says:
   crosses itself), in one number (such as a radius below zero), or in a point that names no edge or
   face. Every such input lies clear of its limit: an input within `10·ε` of a limit is scored as
   [api.md](api.md#refusals) says, and either answer passes. The suite draws an input it must refuse
-  `100·ε` or more past its limit. An input it draws nearer than that, on either side, is a case at
+  more than `10·ε` past its limit, measured in the geometry as api.md says, and an input it must
+  build more than `10·ε` short of it. An input it draws within `10·ε`, on either side, is a case at
   the limit. There a refusal as `invalid` or `failed` passes, and B18 notes it. A solid is judged as
   built: by the case's closed forms, where the definition says what it gives there, and otherwise by
   B1 alone. Within `10·ε` of the limit, and not on it, a build is judged against what the definition
@@ -339,9 +351,17 @@ as its row in the table above says:
   where they tie, and its detail says which.
 - **B19, Betti numbers.** The suite asks for the Betti numbers where the case knows them. It knows
   them from a primitive's kind, a drilled plate's holes, a solid inside a box, two solids apart, the
-  union of two solids that touch (one piece), and a bore flush to a face (a tunnel). Where a solid
-  pinches to a point or touches itself along a line, the numbers of its closed set and of its
+  union of two solids that touch (one piece), a bore flush to a face (a tunnel), and an
+  intersection far smaller than its operands (one piece, or none where they lie apart). Where a
+  solid pinches to a point or touches itself along a line, the numbers of its closed set and of its
   interior both pass: a horn torus has no tunnel or one.
+- **Results far smaller than their operands.** Where a boolean's result, or a part of it, is a hair
+  thick, the operands' bounds and sample cannot tell it from nothing. Once it is more than `40·ε`
+  thick, past the band where nothing is as right, the case names points midway through it, which
+  B9 asks of that result as it asks the sample's. It may also name points of the result's
+  boundary, which B41 asks as for a feature, so that a face a few `ε` wide that a kernel drops
+  holds only at the tiers wider than it. An intersection held this way meets B2 within its own
+  bound: `10·ε` times its own area, plus `1e-9` of its volume.
 - **B20, repeatability.** `a ∩ b` is asked for twice in one worker, and the volumes and areas are
   compared bit for bit.
 - **B21, section area.** `a ∩ b` is cut by the plane through the middle of its sample box that is

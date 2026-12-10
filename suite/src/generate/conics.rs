@@ -85,9 +85,31 @@ pub(super) fn spheroids(r: &mut Rng) -> Drawn {
             let z0 = c * [0.9, 0.5, -0.3, 1.0 - 1e-6][pick(r, 4)];
             let cap = PI * a * a * ((c - z0) - (c.ppowi(3) - z0.ppowi(3)) / (3.0 * c * c));
             let disc = PI * a * a * (1.0 - z0 * z0 / (c * c));
+            // A cap a hair tall but past the band is far under the operands' bound: the point
+            // midway up it, and its pole, are asked.
+            let hair = c - z0;
+            let marked = if hair < 1e-3 * c && super::kept_across(hair) {
+                vec![
+                    Marked::clear(
+                        Op::Intersection,
+                        false,
+                        at_frame(&f, [0.0, 0.0, c - hair / 2.0]),
+                    ),
+                    Marked {
+                        op: Op::Intersection,
+                        swap: false,
+                        at: at_frame(&f, [0.0, 0.0, c]),
+                        across: Some(framed(&f, [0.0, 0.0, 1.0]).1),
+                    },
+                ]
+            } else {
+                Vec::new()
+            };
             let exact = Exact {
                 intersection_volume: Some(cap),
                 intersection_area: Some(spheroid_zone(a, c, z0, c) + disc),
+                betti_intersection: (!marked.is_empty()).then_some([1, 0, 0]),
+                marked,
                 variant,
                 ..Default::default()
             };
@@ -172,9 +194,30 @@ pub(super) fn paraboloid_tip(r: &mut Rng) -> Drawn {
     let x = 4.0 * h / k;
     let s = (1.0 + x).sqrt();
     let rise = x / (s + 1.0) * (s * s + s + 1.0);
+    // A tip more than ten tolerances high must be kept, as one piece: it is held to its own size,
+    // and points inside it and its apex are asked. One that high or less is within the margin
+    // of nothing.
+    let kept = !super::inside_the_band(h);
+    let marked = if kept {
+        let wide = (4.0 * h).sqrt() / 2.0;
+        let inside = [[0.0, 0.0], [wide, 0.0], [0.0, -wide]]
+            .map(|[x, y]| Marked::clear(Op::Intersection, false, at_frame(&f, [x, y, h / 2.0])));
+        let apex = Marked {
+            op: Op::Intersection,
+            swap: false,
+            at: f.origin,
+            across: Some(framed(&f, [0.0, 0.0, -1.0]).1),
+        };
+        inside.into_iter().chain([apex]).collect()
+    } else {
+        Vec::new()
+    };
     let exact = Exact {
         intersection_volume: Some(PI * k * h * h / 2.0),
         intersection_area: Some(PI * k * h + PI * k * k / 6.0 * rise),
+        betti_intersection: kept.then_some([1, 0, 0]),
+        small_intersection: kept,
+        marked,
         variant: Some("booleans/degenerate/conic-meridian-cut-near-its-pole"),
         ..Default::default()
     };

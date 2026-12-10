@@ -1,4 +1,12 @@
-import { GRADES, KINDS, type CaseRow, type Grade, type Kind } from '@/data/results'
+import {
+  GRADES,
+  KINDS,
+  passes,
+  passingOf,
+  type CaseRow,
+  type Grade,
+  type Kind,
+} from '@/data/results'
 
 // The case table as the page ships it: tests and reasons interned, one short tuple per case, so
 // ~2,900 rows hydrate as tens of kilobytes rather than the report's hundreds.
@@ -103,15 +111,15 @@ export function unpackCases(packed: PackedCases): Row[] {
   })
 }
 
-// 'below' is every case that did not pass at 1e-7: the cases the headline counts against. A set,
-// grades joined by commas in GRADES order, is the cases of any of them: a bar's band can draw
-// several, such as fail with crash and 1e-3, and lists them all.
+// 'below' is every case that passed neither at 1e-7 nor by refusal: the cases the headline counts
+// against. A set, grades joined by commas in GRADES order, is the cases of any of them: a bar's
+// band can draw several, such as fail with crash and 1e-3, and lists them all.
 export type GradeFilter = 'all' | 'below' | Grade | `${Grade},${string}`
 
 // Whether a filter keeps the cases of one grade.
 export function keeps(f: GradeFilter, g: Grade): boolean {
   if (f === 'all') return false
-  if (f === 'below') return g !== '1e-7'
+  if (f === 'below') return !passes(g)
   return gradesOf(f)!.includes(g)
 }
 
@@ -153,8 +161,7 @@ export function isUnfiltered(f: Filter): boolean {
 
 export function matches(row: Row, f: Filter): boolean {
   const grades = gradesOf(f.grade)
-  if (f.grade === 'below' ? row.grade === '1e-7' : grades && !grades.includes(row.grade))
-    return false
+  if (f.grade === 'below' ? passes(row.grade) : grades && !grades.includes(row.grade)) return false
   if (f.operation !== 'all' && row.operation !== f.operation) return false
   if (f.test !== 'all' && row.test !== f.test) return false
   if (f.kind !== 'all' && row.kind !== f.kind) return false
@@ -329,7 +336,7 @@ export function byOperation(rows: Row[]): OperationRow[] {
     .map(([operation, counts]) => ({
       operation,
       counts,
-      passing: counts[0]!,
+      passing: passingOf(counts),
       total: counts.reduce((a, b) => a + b, 0),
     }))
 }

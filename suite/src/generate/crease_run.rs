@@ -309,13 +309,12 @@ impl Crease {
 }
 
 /// The second round's radii drawn below r: what the engine works out, and a hair under the
-/// limit, which a kernel may build or refuse.
+/// limit, 2·10⁻⁶ under it, which is past the limit's `10·ε` margin and must be built.
 const RADII: [f64; 2] = [1.0, R * (1.0 - 1e-6)];
 
 /// `fillets/down-the-crease-of-two-earlier-rounds`: the box's two top edges at a corner rounded,
 /// then the upright there, which runs on down the crease; or the room's floor edges, then its
-/// corner. Exact; at r′ = r the corner is the ball's octant (at the limit, Formed), and so a hair
-/// under it.
+/// corner. Exact; at r′ = r the corner is the ball's octant (at the limit, Formed).
 pub(super) fn down_the_crease(r: &mut Rng) -> Drawn {
     let concave = r.next_u64().is_multiple_of(2);
     let k = (r.next_u64() % 3) as usize;
@@ -348,7 +347,7 @@ pub(super) fn down_the_crease(r: &mut Rng) -> Drawn {
         ]),
         truth: Some(c.truth(concave)),
         variant: Some("fillets/down-the-crease-of-two-earlier-rounds"),
-        at_limit: (k > 0).then_some(AtLimit::Formed),
+        at_limit: (k == 2).then_some(AtLimit::Formed),
         ..Default::default()
     };
     (base.clone(), base, exact)

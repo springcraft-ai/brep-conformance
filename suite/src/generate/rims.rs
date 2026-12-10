@@ -296,12 +296,14 @@ pub(super) fn elliptic_prism_rim(r: &mut Rng) -> FeatureDraw {
     let fillet = r.next_u64().is_multiple_of(2);
     let most = e.tightest().min(0.45 * h);
     let kind = r.next_u64() % 4;
-    let at = kind == 0 && !fillet && e.tightest() < 0.45 * h;
+    let near = !fillet && e.tightest() < 0.45 * h;
     let size = match kind {
-        0 if at => e.tightest(),
-        1 if !fillet && e.tightest() < 0.45 * h => e.tightest() * (1.0 - 1e-6),
+        0 if near => e.tightest(),
+        1 if near => e.tightest() * (1.0 - 1e-6),
         _ => most * r.range(0.15, 0.9),
     };
+    // The hair under is at the limit too where it lies within `10·ε` of it.
+    let at = near && (kind == 0 || (kind == 1 && super::inside_the_band(e.tightest() - size)));
     let len = e.length();
     let base = elliptic_prism(e, 0.0, h);
     let area0 = 2.0 * PI * e.a * e.b + len * h;

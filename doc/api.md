@@ -1247,12 +1247,16 @@ How a refusal is scored, under clause B18 of [contract.md](contract.md):
 
 | The input       | The kernel                       | The case's outcome                |
 | --------------- | -------------------------------- | --------------------------------- |
-| Must be refused | Refuses as `invalid` or `failed` | Pass                              |
+| Must be refused | Refuses as `invalid` or `failed` | Pass by refusal                   |
 | Must be refused | Returns a solid                  | Fail, however plausible the solid |
-| Is at a limit   | Refuses, or returns a solid      | Pass, the solid judged as built   |
+| Is at a limit   | Refuses as `invalid` or `failed` | Pass by refusal                   |
+| Is at a limit   | Returns a solid                  | The solid judged as built         |
 | Is allowed      | Refuses as `invalid` or `failed` | Refused                           |
 | Either          | Refuses as `unsupported`         | Unsupported: no judgement         |
 | Either          | Crashes or hangs                 | Crash or timeout                  |
+
+A pass by refusal counts as a pass, and has a result of its own rather than a tier, since it
+measured nothing: [formats.md](formats.md#passes-by-refusal) gives it.
 
 `unsupported` means that the kernel has not built the function, or has not built it for arguments of
 this sort. The case is scored in the same way as a case for a function that the kernel's `hello`

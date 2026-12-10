@@ -14,10 +14,42 @@ export type Kind = (typeof KINDS)[number]
 export const FAILURES = ['geometry', 'measurement'] as const
 export type Failure = (typeof FAILURES)[number]
 
-// A case's result: the tier it reached, else why it reached none. Ordered best first; a tier ranks
-// above every outcome that reached none.
-export const GRADES = [...TIERS, 'unsupported', 'refused', 'timeout', 'fail', 'crash'] as const
+// A pass by refusal (suite 3.0.1 on): the input had to be refused, or was at a limit where refusing
+// is one of the right answers, and the kernel refused it. It measured nothing, so it is no tier.
+export const REFUSAL_PASSES = ['refused-as-required', 'refused-as-allowed'] as const
+export type RefusalPass = (typeof REFUSAL_PASSES)[number]
+
+// A case's result: the tier it reached, a pass by refusal, else why it reached none. Ordered best
+// first; a pass by refusal counts toward the headline as 1e-7 does, so it ranks just after it.
+export const GRADES = [
+  '1e-7',
+  ...REFUSAL_PASSES,
+  '1e-6',
+  '1e-5',
+  '1e-3',
+  'unsupported',
+  'refused',
+  'timeout',
+  'fail',
+  'crash',
+] as const
 export type Grade = (typeof GRADES)[number]
+
+// The grades the headline counts as passed.
+export const PASSES: readonly Grade[] = ['1e-7', ...REFUSAL_PASSES]
+
+export function passes(g: Grade | null): boolean {
+  return g !== null && PASSES.includes(g)
+}
+
+export function passedByRefusal(g: Grade | null): g is RefusalPass {
+  return (REFUSAL_PASSES as readonly (Grade | null)[]).includes(g)
+}
+
+// The passed cases among counts in GRADES order.
+export function passingOf(counts: readonly number[]): number {
+  return PASSES.reduce((n, g) => n + (counts[GRADES.indexOf(g)] ?? 0), 0)
+}
 export const RESULTS = GRADES
 export type Result = Grade
 
@@ -85,10 +117,12 @@ export interface Count {
 }
 
 // A check a case failed at the suite's tolerance, as the flat report carries it from suite 3.0.1;
-// earlier reports carry none.
+// earlier reports carry none. A check the kernel could not be asked is carried as not run.
 export interface Check {
   clause: string
-  // The loosest tier it still holds at, or 'fail'.
+  // False where the kernel could not be asked it: it neither held nor failed, and `detail` says why.
+  ran: boolean
+  // The loosest tier it still holds at, 'fail', or 'not run'.
   tier: string
   detail: string
   measures: Measure[]
@@ -291,9 +325,11 @@ function each<T>(list: unknown, read: (o: Obj) => T | null): T[] {
 
 function checkOf(o: Obj): Check | null {
   if (typeof o.clause !== 'string') return null
+  const ran = o.ran !== false
   return {
     clause: o.clause,
-    tier: typeof o.tier === 'string' ? o.tier : 'fail',
+    ran,
+    tier: !ran ? 'not run' : typeof o.tier === 'string' ? o.tier : 'fail',
     detail: typeof o.detail === 'string' ? o.detail : '',
     measures: each(o.measures, m =>
       typeof m.measure === 'string' && isNum(m.error) && isNum(m.bound)
@@ -464,7 +500,8 @@ export interface Summary {
   kinds: Record<Kind, { total: number; passing: number }>
 }
 
-// The headline: the share of all cases that pass at 1e-7. Every other outcome counts against it.
+// The headline: the share of all cases that pass at 1e-7 or by refusal. Every other outcome counts
+// against it.
 export function summarize(cases: CaseRow[]): Summary {
   const grades = count(GRADES)
   const failures = count(FAILURES)
@@ -475,9 +512,9 @@ export function summarize(cases: CaseRow[]): Summary {
     grades[c.grade]++
     if (c.failure) failures[c.failure]++
     kinds[c.kind].total++
-    if (c.grade === '1e-7') kinds[c.kind].passing++
+    if (passes(c.grade)) kinds[c.kind].passing++
   }
-  const passing = grades['1e-7']
+  const passing = passingOf(GRADES.map(g => grades[g]))
   return {
     total: cases.length,
     passing,
@@ -585,8 +622,8 @@ export function geomean(v: readonly number[]): number {
   return Math.exp(v.reduce((s, t) => s + Math.log(Math.max(t, TIME_FLOOR_MS)), 0) / v.length)
 }
 
-// A kernel's case times over its own passed cases, so no other kernel's results move them. Null
-// when it passed no timed case.
+// A kernel's case times over its own cases passed at 1e-7, so no other kernel's results move them;
+// a pass by refusal ran no operation to time. Null when it passed no timed case.
 export function caseTime(r: Report): CaseTime | null {
   const v = r.cases
     .filter(c => c.result === '1e-7' && c.timeMs !== null)

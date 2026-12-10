@@ -11,6 +11,7 @@ import {
   keep,
   licenseTitle,
   matchesQuery,
+  passing,
   relativeTimes,
   shortLicense,
   shownShare,
@@ -103,6 +104,13 @@ describe('keep', () => {
     expect(keep(gridTest(['1e-7'], ['1e-7', '1e-7']), 'pass')).toBe(true)
     expect(keep(gridTest(['1e-7'], ['1e-7', '1e-6']), 'pass')).toBe(false)
     expect(keep(gridTest(['1e-7'], null), 'pass')).toBe(false)
+  })
+
+  it('counts a pass by refusal as passed, not as failed', () => {
+    const t = gridTest(['1e-7', 'refused-as-required', 'refused-as-allowed'])
+    expect(passing(t.cells[0]!)).toBe(3)
+    expect(keep(t, 'pass')).toBe(true)
+    expect(keep(t, 'failed')).toBe(false)
   })
 
   it('asks only the kernel in scope', () => {
@@ -264,6 +272,7 @@ describe('bandGrades', () => {
     // A crash has its own band, apart from the failures.
     expect(bandGrades('crash')).toEqual(['crash'])
     expect(bandGrades('refused')).toEqual(['refused', 'timeout'])
+    expect(bandGrades('refused-as-allowed')).toEqual(['refused-as-required', 'refused-as-allowed'])
   })
 })
 

@@ -63,8 +63,8 @@ A case's fields:
 | `at_limit`   | On a case within `10·ε` of a limit, where a refusal passes: `formed`, a build judged by the closed forms                                                                                                      |
 | `section`    | On a boolean case where one operand's box holds the other's: the plane its drawing is best cut at to show a void, as `origin` and `normal`                                                                    |
 | `outcome`    | `pass`, `fail`, `unsupported`, `refused`, `timeout` or `crash`                                                                                                                                                |
-| `result`     | The tier it passes at, `1e-7`, `1e-6`, `1e-5` or `1e-3`; else its outcome                                                                                                                                     |
-| `why`        | Where the result is not `1e-7`: the failed clause and its detail, or the error                                                                                                                                |
+| `result`     | The tier it passes at, `1e-7`, `1e-6`, `1e-5` or `1e-3`; for a pass by refusal, `refused-as-required` or `refused-as-allowed` ([below](#passes-by-refusal)); else its outcome                                 |
+| `why`        | Where the result is no pass: the failed clause and its detail, B1 first, else the first of the loosest tier; or the error                                                                                     |
 | `failure`    | Where a check failed: `geometry`, or `measurement` when every failed check weighed one                                                                                                                        |
 | `over`       | On a failed case: its worst measure's error as a multiple of its bound                                                                                                                                        |
 | `a`, `b`     | The operands, as [Operands](#operands) writes them                                                                                                                                                            |
@@ -123,6 +123,26 @@ counted:
   places: each with its `p`, the normal expected as `want` and the kernel's as `got`, either null
   for none, as at a crease. Absent where none is off.
 
+A check the case asks for and the kernel cannot be asked, as Q11 to Q13 of a kernel with no
+`raycast` or no `normal`, has `ran` false, `ok` and `tier` null, no measures or counts, and a
+`detail` that starts `not run:` and says why, such as `not run: the kernel has no raycast`. It
+neither holds nor fails, and does not loosen the case's tier. Every other check has no `ran`.
+
+### Passes by refusal
+
+A case passed by a refusal measured nothing, so its `result` is no tier:
+
+| `result`              | The case                                                                         |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `refused-as-required` | Its input must be refused, and the kernel refused it (`kind` is `rejection`)     |
+| `refused-as-allowed`  | A refusal is one of the right answers, as at a limit, and the kernel refused it  |
+
+Its `outcome` is `pass`, it has no `why`, and its one check is B18, whose `detail` starts
+`refused`. Each counts as passed toward the headline as a `1e-7` does, and neither is a tier: a
+reader shows it as passed by refusal, not as a precision. A refused input that the kernel instead
+read and found invalid, where that is allowed, was measured and keeps the tier `1e-7`. Results
+written before 3.0.1 give `1e-7` for both.
+
 ## Reports
 
 A run's `--html FILE` option, and the command `brep-conformance-report RESULTS.json... --out FILE`,
@@ -134,8 +154,9 @@ the results file, not a format to read back.
 site reads. It holds `format` (the same number as the results file's), `kernel`, `adapter`, `assets`
 (the URL of the folder its files are published in, where it wrote any), `suite`, `run` (`unix`, and
 `verified` when the suite's own benchmark machine ran it), `environment`, `unsupported`,
-`stand_ins`, a `summary` (the number of `cases`, the headline `pass_1e7`, the count of each
-result, and the kernel's time over its cases that pass at 1e-7: `time_geomean_ms`, their geometric
+`stand_ins`, a `summary` (the number of `cases`, the headline `pass_1e7`, the share that pass at
+1e-7 or by refusal, the count of each result, and the kernel's time over its cases that pass at
+1e-7, a pass by refusal left out as it ran nothing to time: `time_geomean_ms`, their geometric
 mean with each time counted as at least 1 µs, and `time_median_ms`, their median; both null where
 no such case has a time, and absent from reports written before 3.0.0) and `cases`. `run` also carries the results file's timings: `started_unix`, `wall_ms`,
 `calibration_ms` and `time_limit_ms`. `cases` has one row per case, with `id`, `test`, `operation`,
@@ -147,9 +168,9 @@ it was recorded), `ops` (each step's `op`, `outcome` and `ms`, as the results fi
 keys, below the kernel's folder of [Assets](#assets). From suite 3.0.1 a row may also carry, each
 absent where it does not apply and from earlier reports: `at_limit` and `section`, as the results
 file has them; `feature`, the request of a blend or an edit (its `act`, the `points` naming edges or
-faces, its `size`, and `radii` where it has several); and `checks`, the checks that failed, each
-with its `clause`, `tier`, `detail`, `measures` and `counts`, and its `points` and `normals` where
-it has them, as the results file has them.
+faces, its `size`, and `radii` where it has several); and `checks`, the checks that failed or did
+not run, each with its `clause`, `tier`, `detail`, `measures` and `counts`, `ran: false` where it
+did not run, and its `points` and `normals` where it has them, as the results file has them.
 
 With `--bench DIR --run ID`, where `DIR` is the folder a benchmark session left beside the results
 ([bench/README.md](../bench/README.md)) and `ID` its workflow run and attempt, the report also

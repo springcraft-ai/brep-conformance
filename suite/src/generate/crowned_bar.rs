@@ -1096,11 +1096,11 @@ pub(super) fn crowned_bar_two_calls(rg: &mut Rng) -> Drawn {
 /// The same with the crown's side rounds past the end's: along the end's round the ball would
 /// have to touch it from inside its tube, which only a ball of r_a or less can do. The refusal
 /// table's row "A radius too large for the faces its ball must fit on": the third call must be
-/// refused.
+/// refused. The hair over is 8·10⁻⁶, past the limit's `10·ε` margin, where a refusal is due.
 pub(super) fn crowned_bar_too_big(rg: &mut Rng) -> Drawn {
     let ra = 0.8;
     let rb = if rg.next_u64().is_multiple_of(2) {
-        ra * (1.0 + 1e-6)
+        ra * (1.0 + 1e-5)
     } else {
         ra * rg.range(1.1, 1.4)
     };

@@ -891,8 +891,10 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
         result_volume: Some(volume),
         result_area: Some(area),
         variant: Some("fillets/rim-blend-takes-the-whole-end"),
-        // At the radius, or 10⁻⁷ of it under, the blend takes the whole end: either answer.
-        at_limit: (kind != 2).then_some(AtLimit::Formed),
+        // At the radius, or 10⁻⁷ of it under where that is within `10·ε`, the blend takes the
+        // whole end: either answer.
+        at_limit: (kind < 2 || (kind == 3 && super::inside_the_band(big * 1e-7)))
+            .then_some(AtLimit::Formed),
         limit_shape,
         ..Default::default()
     };
@@ -1008,9 +1010,9 @@ pub(super) fn rides_a_rim_along_its_edge(r: &mut Rng) -> Drawn {
             2 => 1.0,
             _ => r.range(1.1, 1.5),
         };
-    // The ledge at the radius, or a millionth of it under, is at the limit where the ball stops
-    // riding the rim: either answer.
-    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
+    // The ledge at the radius is at the limit where the ball stops riding the rim: either
+    // answer. A millionth of it under moves the ledge more than `10·ε`, and must be built.
+    let at_limit = (kind == 2 || super::inside_the_band(rad - g)).then_some(AtLimit::Formed);
     let (section, reach, h) = ridden(rad, g);
     let ledge = block([10.0, 30.0, 4.0]);
     let wall = axis_box([g, 5.0, 4.0], [g + 4.0, 25.0, 10.0]);
@@ -1104,9 +1106,9 @@ pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
             2 => 1.0,
             _ => r.range(1.1, 1.5),
         };
-    // The ledge at the radius, or a millionth of it under, is at the limit where the ball stops
-    // riding the rim: either answer.
-    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
+    // The ledge at the radius is at the limit where the ball stops riding the rim: either
+    // answer. A millionth of it under moves the ledge more than `10·ε`, and must be built.
+    let at_limit = (kind == 2 || super::inside_the_band(rad - g)).then_some(AtLimit::Formed);
     let disc = r.range(9.0, 12.0);
     let boss = disc - g;
     let lp = ridden_meridian(disc, g, rad);
@@ -1152,9 +1154,9 @@ pub(super) fn rides_a_rim_inside(r: &mut Rng) -> Drawn {
             2 => 1.0,
             _ => r.range(1.1, 1.5),
         };
-    // The front face as tall as the radius, or a millionth of it under, is at the limit where the
-    // ball stops riding the edge: either answer.
-    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
+    // The front face as tall as the radius is at the limit where the ball stops riding the edge:
+    // either answer. A millionth of it under moves the face more than `10·ε`, and must be built.
+    let at_limit = (kind == 2 || super::inside_the_band(rad - g)).then_some(AtLimit::Formed);
     let (section, reach, h) = ridden(rad, g);
     let top = 6.0 + g;
     let slab = block([12.0, 30.0, 6.0]);
@@ -1256,9 +1258,9 @@ pub(super) fn rides_a_rim_inside_turned(r: &mut Rng) -> FeatureDraw {
             2 => 1.0,
             _ => r.range(1.1, 1.5),
         };
-    // The boss as tall as the radius, or a millionth of it under, is at the limit where the ball
-    // stops riding its foot: either answer.
-    let at_limit = (kind == 1 || kind == 2).then_some(AtLimit::Formed);
+    // The boss as tall as the radius is at the limit where the ball stops riding its foot: either
+    // answer. A millionth of it under moves the boss more than `10·ε`, and must be built.
+    let at_limit = (kind == 2 || super::inside_the_band(rad - g)).then_some(AtLimit::Formed);
     let disc = r.range(10.0, 13.0);
     let boss = disc - 3.0;
     let top = 6.0 + g;
@@ -1379,9 +1381,10 @@ pub(super) fn corner_radius_equals_round(r: &mut Rng) -> FeatureDraw {
         ),
         result_area: Some(a + l * z + ai + FRAC_PI_2 * rad * li + TAU * rad * rad),
         variant: Some("fillets/corner-radius-equals-round"),
-        // At the corners' radius, or a millionth of it under, the ball's centre stands still at
-        // each corner: either answer.
-        at_limit: (kind != 2).then_some(AtLimit::Formed),
+        // At the corners' radius, or a millionth of it under where that is within `10·ε`, the
+        // ball's centre stands still at each corner: either answer.
+        at_limit: (kind == 0 || (kind == 1 && super::inside_the_band(eps)))
+            .then_some(AtLimit::Formed),
         ..Default::default()
     };
     (extruded(outer.loops[0].clone(), h), feature, shape, exact)
