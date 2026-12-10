@@ -134,6 +134,9 @@ fixed yet. Kernels are lettered A–F, as CLAUDE.md keeps their names to the reg
 - **Fix:** add the four tests to `SECTIONS`. Then have the suite record a section plane per case
   where a cavity is off-centre (a point and normal through it), carried in the flat report, which
   the site uses before the test's axis.
+- **Also:** `fillets/pocket-floor-loop` (and other blends inside a pocket or hole): the round on the
+  pocket's floor edges is hidden from the default view, so cases 1–4 look unfilleted. A section
+  through the pocket, or a default camera looking into it, would show it.
 - **Release:** the list is a site change and needs no suite release; the per-case plane goes with
   3.0.1.
 
