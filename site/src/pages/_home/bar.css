@@ -38,11 +38,6 @@
 .hm-bar__seg[data-grade='1e-7'] {
   background: var(--grade-1e-7);
 }
-/* Passed by refusal: the 1e-7 ink, hatched, as a pass that measured nothing. */
-.hm-bar__seg:is([data-grade='refused-as-required'], [data-grade='refused-as-allowed']) {
-  background: repeating-linear-gradient(135deg, var(--grade-1e-7) 0 1px, transparent 1px 3px);
-  box-shadow: inset 0 0 0 var(--hair) var(--grade-1e-7);
-}
 .hm-bar__seg[data-grade='1e-6'] {
   background: var(--grade-1e-6);
 }

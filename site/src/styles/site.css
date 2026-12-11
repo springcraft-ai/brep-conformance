@@ -455,11 +455,11 @@ body {
   color: var(--grade-1e-3);
 }
 
-/* A pass by refusal measured nothing: a tick, as a pass, in quiet ink, as no tier. */
+/* A pass by refusal is a pass: the 1e-7 tick in the pass colour, its word saying it refused. */
 .bc-mark:is([data-grade='refused-as-required'], [data-grade='refused-as-allowed']) {
   position: relative;
   border: none;
-  color: var(--grade-quiet);
+  color: var(--grade-1e-7);
 }
 .bc-mark:is([data-grade='refused-as-required'], [data-grade='refused-as-allowed'])::before {
   content: '';
@@ -525,8 +525,7 @@ body {
 }
 :is(.bc-legend:not(.bc-legend--table), .hm-key)
   .bc-mark:is([data-grade='refused-as-required'], [data-grade='refused-as-allowed']) {
-  background: repeating-linear-gradient(135deg, var(--grade-1e-7) 0 1px, transparent 1px 3px);
-  box-shadow: inset 0 0 0 var(--hair) var(--grade-1e-7);
+  background: var(--grade-1e-7);
 }
 :is(.bc-legend:not(.bc-legend--table), .hm-key)
   .bc-mark:is([data-grade='refused-as-required'], [data-grade='refused-as-allowed'])::before {

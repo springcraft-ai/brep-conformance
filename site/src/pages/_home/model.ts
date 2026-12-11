@@ -1,6 +1,7 @@
 import {
   GRADES,
   passingOf,
+  REFUSAL_PASSES,
   TIERS,
   worstGrade,
   type CaseTime,
@@ -17,19 +18,27 @@ import { markGroups } from '@/components/Grade'
 // Case counts in GRADES order, best first.
 export type Counts = number[]
 
-// Counts as the page draws them. The board reads passes at 1e-7 and at 1e-5 and nothing else, so a
-// case held at 1e-6 is drawn with those held at 1e-5, and one held only at 1e-3 passes neither and
-// is drawn with the failures.
-export function drawn(counts: Counts): Counts {
+function fold(counts: Counts, from: Grade, into: Grade): void {
+  const f = GRADES.indexOf(from)
+  const i = GRADES.indexOf(into)
+  counts[i] = (counts[i] ?? 0) + (counts[f] ?? 0)
+  counts[f] = 0
+}
+
+// Counts with every pass in one band: a pass by refusal is drawn with 1e-7, in the pass colour.
+export function passBand(counts: Counts): Counts {
   const out = counts.slice()
-  const fold = (from: Grade, into: Grade) => {
-    const f = GRADES.indexOf(from)
-    const i = GRADES.indexOf(into)
-    out[i] = (out[i] ?? 0) + (out[f] ?? 0)
-    out[f] = 0
-  }
-  fold('1e-6', '1e-5')
-  fold('1e-3', 'fail')
+  for (const g of REFUSAL_PASSES) fold(out, g, '1e-7')
+  return out
+}
+
+// Counts as the page draws them. The board reads passes at 1e-7 and at 1e-5 and nothing else, so a
+// pass by refusal is drawn with 1e-7, a case held at 1e-6 with those held at 1e-5, and one held only
+// at 1e-3 passes neither and is drawn with the failures.
+export function drawn(counts: Counts): Counts {
+  const out = passBand(counts)
+  fold(out, '1e-6', '1e-5')
+  fold(out, '1e-3', 'fail')
   return out
 }
 
@@ -38,6 +47,7 @@ export function drawn(counts: Counts): Counts {
 export function bandGrades(g: Grade): Grade[] {
   const group = markGroups().find(m => m.includes(g)) ?? [g]
   const into: Grade[] = [...group]
+  if (into.includes('1e-7')) into.push(...REFUSAL_PASSES)
   if (into.includes('1e-5')) into.push('1e-6')
   if (into.includes('fail')) into.push('1e-3')
   return GRADES.filter(x => into.includes(x))

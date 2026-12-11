@@ -86,10 +86,10 @@ right after 1e-7 and before 1e-6. A kernel's grade on a test is its worst case's
 measured nothing, so it is no tier. Reports before 3.0.1 grade those cases 1e-7, and read as they
 were written.
 
-On the page, tiers take the lidar ramp, brightest best; a pass by refusal is a quiet tick in a table
-and the 1e-7 ink hatched in a bar, both sharing one mark; unsupported is hatched; fail and crash are
-red type; refused and timeout are quiet ink. A line over a case that passed by refusal says it was
-refused as required, at the limit, or as allowed.
+On the page, tiers take the lidar ramp, brightest best; a pass by refusal is a pass, drawn in the
+1e-7 colour: the 1e-7 tick in a table, beside its words, and part of the 1e-7 block in every bar;
+unsupported is hatched; fail and crash are red type; refused and timeout are quiet ink. A line over
+a case that passed by refusal says it was refused as required, at the limit, or as allowed.
 
 ## Pass rate
 
