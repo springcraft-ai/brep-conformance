@@ -366,6 +366,18 @@
           "seconds": 521
         }
       }
+    },
+    {
+      "run": "48680776949-1",
+      "suite": "3.0.1",
+      "scope": "named",
+      "reports": {
+        "springrep": {
+          "file": "springrep-3d814cd87a72fa27.json",
+          "complete": true,
+          "seconds": 519
+        }
+      }
     }
   ],
   "leaderboard": {
