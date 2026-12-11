@@ -64,7 +64,7 @@ async function fetchAll(indexFile: string, dir: string): Promise<void> {
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`
 const ms = (r: Report) => {
   const t = caseTime(r)
-  return t ? t.median.toFixed(1) : '–'
+  return t ? t.geomean.toFixed(1) : '–'
 }
 
 function row(kernel: string, now: Report, before: Report | null, entry: RunEntry): string {
@@ -137,7 +137,7 @@ async function add(indexFile: string, runDir: string, bodyFile: string): Promise
       `- ${changeText(change, entry)}`,
       '- Each report is on the CDN under `reports/' + entry.run + '/`, named by its hash.',
       '',
-      '| Kernel | Version | At 1e-7 | P50 ms | On the leaderboard now | Change |',
+      '| Kernel | Version | At 1e-7 | Geomean ms | On the leaderboard now | Change |',
       '| --- | --- | --- | --- | --- | --- |',
       ...rows,
       '',
