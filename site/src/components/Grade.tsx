@@ -19,7 +19,7 @@ export function gradeLabel(grade: Grade): string {
   return LABEL[grade]
 }
 
-// The swatch alone: lidar ramp for a tier, a quiet tick for a pass by refusal, hatch for
+// The swatch alone: lidar ramp for a tier, the 1e-7 tick for a pass by refusal, hatch for
 // unsupported, a red × for fail, a red ! for crash, a short dash for refused and timeout.
 export function GradeMark({ grade, title }: { grade: Grade; title?: string }) {
   const hatch = grade === 'unsupported' ? ' sc-hatch sc-hatch' : ''

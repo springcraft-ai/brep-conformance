@@ -11,6 +11,7 @@ import {
   keep,
   licenseTitle,
   matchesQuery,
+  passBand,
   passing,
   relativeTimes,
   shortLicense,
@@ -262,11 +263,26 @@ describe('drawn', () => {
     expect(out[at('fail')]).toBe(counts[at('fail')]! + counts[at('1e-3')]!)
     expect(out.reduce((a, b) => a + b, 0)).toBe(counts.reduce((a, b) => a + b, 0))
   })
+
+  it('draws a pass by refusal in the pass band, with 1e-7', () => {
+    const counts = GRADES.map((_, i) => i + 1)
+    for (const out of [drawn(counts), passBand(counts)]) {
+      expect(out[at('refused-as-required')]).toBe(0)
+      expect(out[at('refused-as-allowed')]).toBe(0)
+      expect(out[at('1e-7')]).toBe(
+        counts[at('1e-7')]! +
+          counts[at('refused-as-required')]! +
+          counts[at('refused-as-allowed')]!,
+      )
+    }
+    // Only passes are folded where every grade has its own block.
+    expect(passBand(counts)[at('1e-6')]).toBe(counts[at('1e-6')])
+  })
 })
 
 describe('bandGrades', () => {
   it('lists the grades a band draws, in GRADES order', () => {
-    expect(bandGrades('1e-7')).toEqual(['1e-7'])
+    expect(bandGrades('1e-7')).toEqual(['1e-7', 'refused-as-required', 'refused-as-allowed'])
     expect(bandGrades('1e-5')).toEqual(['1e-6', '1e-5'])
     expect(bandGrades('fail')).toEqual(['1e-3', 'fail'])
     // A crash has its own band, apart from the failures.

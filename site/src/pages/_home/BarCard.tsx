@@ -6,8 +6,7 @@ import './bar.css'
 
 // What a band means, in a few words. Keyed by the first grade of each group that shares a mark.
 const MEANING: Partial<Record<Grade, string>> = {
-  '1e-7': 'every check held at 1e-7 mm',
-  'refused-as-required': 'refused where refusing is a right answer, which passes',
+  '1e-7': 'passed: every check held at 1e-7 mm, or refused where refusing is a right answer',
   '1e-5': 'held at 1e-5 or 1e-6 mm, not 1e-7',
   unsupported: 'an operation the kernel does not offer',
   refused: 'declined, or out of time',

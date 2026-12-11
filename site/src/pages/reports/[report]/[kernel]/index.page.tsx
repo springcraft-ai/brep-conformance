@@ -14,6 +14,7 @@ import {
   onlyGrade,
   unpackCases,
   type Filter,
+  type GradeFilter,
 } from './cases'
 import { CaseTable } from './CaseTable'
 import type { Props } from './index.data'
@@ -45,7 +46,11 @@ export default function ReportPage(props: Props) {
     e.preventDefault()
     applyFilter(f)
   }
-  const blockFilter = (g: Grade): Filter => ({ ...filter, grade: filter.grade === g ? 'all' : g })
+  // The pass block holds every pass, so it lists passes by refusal with those at 1e-7.
+  const blockFilter = (g: Grade): Filter => {
+    const grade: GradeFilter = g === '1e-7' ? `1e-7,${REFUSAL_PASSES.join(',')}` : g
+    return { ...filter, grade: filter.grade === grade ? 'all' : grade }
+  }
   const casesHref = (f: Filter) => `./${filterToSearch(f)}`
 
   const id = identity

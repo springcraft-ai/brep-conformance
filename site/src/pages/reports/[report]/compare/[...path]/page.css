@@ -665,6 +665,11 @@
   flex: none;
   flex-wrap: nowrap;
 }
+/* The grade sets its words at line-height 1; in this row it takes the kernel name's 20px line, so
+   its text sits on the row's line and not above it. */
+.bc-casekernels__result > .bc-grade {
+  line-height: 20px;
+}
 .bc-casekernels__status .bc-why {
   flex: 1;
   font: var(--fw-voice) 13px / 1.4 var(--font-voice);
