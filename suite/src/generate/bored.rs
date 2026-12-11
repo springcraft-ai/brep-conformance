@@ -422,9 +422,10 @@ const BORE_FIGURES: [[f64; 2]; 4] = [
 
 /// `fillets/rim-of-a-bore-across-a-tangent-edge`: a bore slanted through a block's side beside
 /// its rounded upright corner, so that its mouth runs across the tangent edge onto the corner
-/// round; its rim rounded in one call (exact, by the tube formula round the loop of centres).
+/// round; its rim rounded in one call (exact, by the tube formula round the loop of centres). The
+/// bores are taken in turn.
 pub(super) fn rim_across_a_tangent_edge(r: &mut Rng) -> Drawn {
-    let k = (r.next_u64() % BORES.len() as u64) as usize;
+    let k = r.turn(BORES.len());
     let b = config(k);
     let path = b.path();
     let base = b.base();

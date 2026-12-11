@@ -593,9 +593,10 @@ fn lean(k: usize) -> Lean {
 
 /// `fillets/down-the-crease-of-two-earlier-rounds`, the room with its end wall leaning 6° forward
 /// or back: its floor edges at the corner rounded, then its upright, which runs on along the
-/// edge the higher floor round makes with the other wall and down the crease. Exact.
+/// edge the higher floor round makes with the other wall and down the crease. Exact. The leans are
+/// taken in turn.
 pub(super) fn down_the_crease_leaning(r: &mut Rng) -> Drawn {
-    let k = (r.next_u64() % LEANS.len() as u64) as usize;
+    let k = r.turn(LEANS.len());
     let c = lean(k);
     let [v, a] = LEAN_FIGURES[k];
     let base = c.room();

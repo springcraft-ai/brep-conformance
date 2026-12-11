@@ -53,11 +53,11 @@ fn decade(r: &mut Rng, lo: f64, hi: f64) -> f64 {
 /// Intersections aimed at the places parametrizations degenerate, in a frame turned anyhow: a rod
 /// along a ball's polar axis through both poles, half-spaces whose planes hold a ball's, a
 /// cylinder's or a ring's seam, a slice a hair deep shaved off a cylinder along its seam, and a rod
-/// through a cone's apex. Each intersection is a closed form.
+/// through a cone's apex. Each intersection is a closed form. The seven are taken in turn.
 pub(super) fn seams_poles(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = turned_frame(r, origin);
-    match r.next_u64() % 7 {
+    match r.turn(7) {
         0 => {
             let rad = r.range(1.0, 5.0);
             let rho = rad * r.range(0.1, 0.9);
@@ -177,9 +177,10 @@ pub(super) fn seams_poles(r: &mut Rng) -> (Primitive, Primitive, Exact) {
 }
 
 /// A case of an exact family turned anyhow and moved 10³ to 10⁶ mm from the origin, against the
-/// same absolute tolerance: a part a few mm across there keeps ten fewer bits of its size.
+/// same absolute tolerance: a part a few mm across there keeps ten fewer bits of its size. The five
+/// families are taken in turn.
 pub(super) fn far_away(r: &mut Rng) -> (Primitive, Primitive, Exact) {
-    let ((a, b, e), variant) = match r.next_u64() % 5 {
+    let ((a, b, e), variant) = match r.turn(5) {
         0 => (sphere_sphere(r), "booleans/scale/far-from-origin-spheres"),
         1 => (
             steinmetz(r),
@@ -788,7 +789,8 @@ mod tests {
     fn every_hard_pair_s_closed_form_meets_a_sample() {
         let mut r = Rng::new(23);
         for draw in [seams_poles, circle_contact, far_away, near_steinmetz] {
-            for _ in 0..12 {
+            for i in 0..12 {
+                r.at_case(i);
                 let (a, b, e) = draw(&mut r);
                 let both = Shape::bool(Op::Intersection, a, b);
                 // A far pair drawn from crossing cylinders states no volume to check.

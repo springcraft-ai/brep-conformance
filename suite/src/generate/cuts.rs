@@ -6,11 +6,6 @@
 
 use super::*;
 
-/// One of `n` choices.
-fn pick(r: &mut Rng, n: usize) -> usize {
-    (r.next_u64() % n as u64) as usize
-}
-
 fn plus(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
@@ -115,12 +110,14 @@ pub(super) fn disc_overlap(p: f64, q: f64, d: f64) -> f64 {
 /// the axis or through it, so that the cut circle passes a hair beside both poles; or through one
 /// pole, its normal leaning π/4, 1.1 or 2.0 from the axis. Each plane is turned 0, 1, π/2, π, 3π/2
 /// or 4 about the axis, so the cut meets the ball's seam or not. What the ball keeps beyond the
-/// plane is a cap of height h: `πh²(3r − h)/3`, its skin `2πrh` and the disc of the cut.
+/// plane is a cap of height h: `πh²(3r − h)/3`, its skin `2πrh` and the disc of the cut. The seven
+/// planes, and the six turns, are each taken in turn.
 pub(super) fn sphere_pole_cut(r: &mut Rng) -> Drawn {
     let rad = 10.0;
     let c = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, c);
-    let turn = [0.0, 1.0, FRAC_PI_2, PI, 3.0 * FRAC_PI_2, 4.0][pick(r, 6)];
+    let (plane, turned) = (r.turn(7), r.turn(6));
+    let turn = [0.0, 1.0, FRAC_PI_2, PI, 3.0 * FRAC_PI_2, 4.0][turned];
     let (s, co) = turn.psin_cos();
     let across = toward(&f, [co, s, 0.0]);
     let pole = if r.next_u64().is_multiple_of(2) {
@@ -128,10 +125,10 @@ pub(super) fn sphere_pole_cut(r: &mut Rng) -> Drawn {
     } else {
         scale3(f.z, -1.0)
     };
-    let (normal, dist) = if r.next_u64().is_multiple_of(2) {
-        (across, [1e-2, 1e-4, 1e-6, 0.0][pick(r, 4)])
+    let (normal, dist) = if plane < 4 {
+        (across, [1e-2, 1e-4, 1e-6, 0.0][plane])
     } else {
-        let lean = [FRAC_PI_4, 1.1, 2.0][pick(r, 3)];
+        let lean = [FRAC_PI_4, 1.1, 2.0][plane - 4];
         let (sl, cl) = lean.psin_cos();
         (plus(scale3(pole, cl), scale3(across, sl)), rad * cl)
     };
@@ -159,17 +156,23 @@ pub(super) fn sphere_pole_cut(r: &mut Rng) -> Drawn {
 /// cone only at its apex (d = 9). The piece beyond the plane is the cone over a segment of its
 /// base, of half-angle `φ = acos(d/a)`: volume `(H/3)·a²(φ − sin φ cos φ)`; its skin the base
 /// segment, the side over 2φ of the base, `a·L·φ` with L the slant, and the triangle of the cut,
-/// `a·sin φ·√(H² + d²)`. The frustum keeps that less the same piece scaled by ½ about the apex;
-/// the plane meeting the cone only at its apex misses the frustum, whose top rim comes nearest,
-/// `H(d − a)/(2√(H² + d²))` from it.
+/// `a·sin φ·√(H² + d²)`. The frustum keeps that less the same piece scaled by ½ about the apex; the
+/// plane meeting the cone only at its apex misses the frustum, whose top rim comes nearest, `H(d −
+/// a)/(2√(H² + d²))` from it. The nine planes, the chord's six turns among them, are taken in turn.
 pub(super) fn cone_apex_cut(r: &mut Rng) -> Drawn {
     let (a, hgt) = (6.0, 8.0);
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
-    let d: f64 = [0.0, 3.0, 3.0, 3.0, 6.0, 9.0][pick(r, 6)];
+    let plane = r.turn(9);
+    let d: f64 = match plane {
+        0 => 0.0,
+        1..=6 => 3.0,
+        7 => 6.0,
+        _ => 9.0,
+    };
     let phi = (d / a).min(1.0).pacos();
     let turn = if d == 3.0 {
-        [0.0, phi, -phi, 1.0, PI, 4.0][pick(r, 6)]
+        [0.0, phi, -phi, 1.0, PI, 4.0][plane - 1]
     } else {
         r.range(0.0, TAU)
     };
@@ -235,10 +238,11 @@ pub(super) fn half_space_millionth(r: &mut Rng) -> Drawn {
 /// x = 0: from 10⁻⁵ inside to 10⁻⁵ past it, through the tolerance. What the rod keeps of the block
 /// is its disc less the segment past the face, `10·(25π − segment)`. The block less the rod is a
 /// ring while the rod stays inside, and one piece with no tunnel once it breaks through; within
-/// ten tolerances of the face either is right, so its Betti numbers are asked only farther out.
+/// ten tolerances of the face either is right, so its Betti numbers are asked only farther out. The
+/// nine offsets are taken in turn.
 pub(super) fn hole_near_breaking(r: &mut Rng) -> Drawn {
     let rad = 5.0;
-    let g: f64 = [1e-6, 5e-8, -5e-8, -9e-8, -1.5e-7, -3e-7, -1e-6, 1e-5, -1e-5][pick(r, 9)];
+    let g: f64 = [1e-6, 5e-8, -5e-8, -9e-8, -1.5e-7, -3e-7, -1e-6, 1e-5, -1e-5][r.turn(9)];
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
     let block = frame_box(&f, [0.0; 3], [20.0, 20.0, 10.0]);
@@ -274,9 +278,9 @@ pub(super) fn hole_near_breaking(r: &mut Rng) -> Drawn {
 /// passes through the circle's top point (0, 4), the box reaching past it by s from 90 tolerances
 /// to half of one. What they share is the part of the box's plan under the arc,
 /// `8·asin(√7/4) − 1.5√7` whatever s is, times 6: the union is right only if the box's face past
-/// the circle, narrower than any feature, is kept.
+/// the circle, narrower than any feature, is kept. The three reaches are taken in turn.
 pub(super) fn box_past_cylinder_top(r: &mut Rng) -> Drawn {
-    let s = [9e-6, 2e-7, 5e-8][pick(r, 3)];
+    let s = [9e-6, 2e-7, 5e-8][r.turn(3)];
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
     let cyl = Primitive::Cylinder {
@@ -343,7 +347,7 @@ pub(super) fn ball_in_ring_tube(r: &mut Rng) -> Drawn {
         variant: Some("booleans/touching/ball-in-a-ring-tube-along-a-meridian"),
         ..Default::default()
     };
-    match pick(r, 3) {
+    match r.turn(5) {
         0 => {
             let ball = sphere(at(&f, [on_spine[0], on_spine[1], minor + 1.0]), 1.0);
             (ring.into(), ball.into(), exact(0.0, 0.0, None))
@@ -352,7 +356,7 @@ pub(super) fn ball_in_ring_tube(r: &mut Rng) -> Drawn {
             let rad = if k == 1 {
                 minor
             } else {
-                minor * (1.0 - [1e-9, 1e-7, 1e-5][pick(r, 3)])
+                minor * (1.0 - [1e-9, 1e-7, 1e-5][k - 2])
             };
             let ball = sphere(at(&f, on_spine), rad);
             let e = exact(
@@ -369,11 +373,11 @@ pub(super) fn ball_in_ring_tube(r: &mut Rng) -> Drawn {
 /// six faces, a void touching each along a point, `[1, 0, 1]`; a 10 × 10 × 8 prism less the
 /// cylinder touching its four sides, which leaves four corners joined along the lines of contact
 /// in a ring, `[1, 1, 0]`; and a cube of 10 less a rod of radius 2 and length 6 lying against its
-/// face x = 0 inside, a void touching it along a line, `[1, 0, 1]`.
+/// face x = 0 inside, a void touching it along a line, `[1, 0, 1]`. The three are taken in turn.
 pub(super) fn void_touching_skin(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
-    let (a, b, vol, area, betti) = match pick(r, 3) {
+    let (a, b, vol, area, betti) = match r.turn(3) {
         0 => (
             frame_box(&f, [0.0; 3], [10.0; 3]),
             Primitive::Sphere {
@@ -450,12 +454,13 @@ fn rods(f: &Frame, big: f64, small: f64, d: f64) -> (Primitive, Primitive) {
 /// twin of radii 4 and 1.5 touching from outside at d = 5.5, and 5.5 ± 5·10⁻⁸ and 10⁻⁵. Within ten
 /// tolerances of touching the twins may share a lens or nothing; 10⁻⁵ past it they share one lens
 /// 10⁻⁵ thick, far under the operands' bound, or nothing at all, so the lens's pieces and a point
-/// in its middle are asked.
+/// in its middle are asked. The fifteen placings are taken in turn.
 pub(super) fn rod_node(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
-    let (big, small, d) = if r.next_u64().is_multiple_of(3) {
-        let d = 5.5 + [0.0, 5e-8, -5e-8, 1e-5, -1e-5][pick(r, 5)];
+    let k = r.turn(15);
+    let (big, small, d) = if k < 5 {
+        let d = 5.5 + [0.0, 5e-8, -5e-8, 1e-5, -1e-5][k];
         (4.0, 1.5, d)
     } else {
         let d = [
@@ -469,7 +474,7 @@ pub(super) fn rod_node(r: &mut Rng) -> Drawn {
             3.0 - 1e-7,
             3.0 + 1e-5,
             3.0 - 1e-5,
-        ][pick(r, 10)];
+        ][k - 5];
         (5.0, 2.0, d)
     };
     let (a, b) = rods(&f, big, small, d);
@@ -501,12 +506,13 @@ pub(super) fn rod_node(r: &mut Rng) -> Drawn {
 
 /// Rods crossing square whose radii differ by a hair: 2 and 2 + δ through each other's axes, δ from
 /// half a tolerance to 10⁻⁴; or both of radius 2 with their axes δ apart. They share
-/// `∫ 4·√(r² − z²)·√(R² − z²) dz`, about `16r³/3 + 8r²δ`.
+/// `∫ 4·√(r² − z²)·√(R² − z²) dz`, about `16r³/3 + 8r²δ`. Each δ with each kind is taken in turn.
 pub(super) fn rods_a_hair_apart(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
-    let delta = [5e-8, 1e-7, 2e-7, 1e-6, 1e-4][pick(r, 5)];
-    let (big, small, d) = if r.next_u64().is_multiple_of(2) {
+    let [hair, kind] = r.turns([5, 2]);
+    let delta = [5e-8, 1e-7, 2e-7, 1e-6, 1e-4][hair];
+    let (big, small, d) = if kind == 0 {
         (2.0 + delta, 2.0, 0.0)
     } else {
         (2.0, 2.0, delta)
@@ -542,7 +548,7 @@ pub(super) fn ball_and_rod(big: f64, small: f64, d: f64) -> f64 {
 /// the rod runs out over the ball's pole; a ball of radius 2 at 3 − 10⁻⁶ from the axis of a rod of
 /// radius 3, its poles where the two meet; balls and rods of radius 5 with their centre and axis
 /// 10⁻³ apart; a ball of radius 1 touching a rod of radius 2 from inside (d = 1), and one of radius
-/// 3 touching it from outside (d = 5).
+/// 3 touching it from outside (d = 5). The five are taken in turn.
 pub(super) fn ball_beside_rod(r: &mut Rng) -> Drawn {
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
@@ -552,7 +558,7 @@ pub(super) fn ball_beside_rod(r: &mut Rng) -> Drawn {
         (5.0, 5.0, 1e-3),
         (1.0, 2.0, 1.0),
         (3.0, 2.0, 5.0),
-    ][pick(r, 5)];
+    ][r.turn(5)];
     let ball = Primitive::Sphere {
         frame: f,
         radius: big,
@@ -595,7 +601,8 @@ pub(super) fn ring_beyond(major: f64, minor: f64, c: f64) -> f64 {
 /// A ring of major radius 6 and tube radius 2 cut by the plane x = c parallel to its axis: at 8,
 /// touching its outside; at 7; at 4, through the node of the lemniscate it cuts from the ring's
 /// skin, where the plane touches the hole; and at 4 ± δ. Beyond the plane is `ring_beyond`; what
-/// is left is a ring while the plane misses the hole, and one piece once it crosses it.
+/// is left is a ring while the plane misses the hole, and one piece once it crosses it. The nine
+/// planes are taken in turn.
 pub(super) fn torus_parallel_cut(r: &mut Rng) -> Drawn {
     let (major, minor) = (6.0, 2.0);
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
@@ -610,7 +617,7 @@ pub(super) fn torus_parallel_cut(r: &mut Rng) -> Drawn {
         4.0 - 1e-6,
         4.0 + 1e-3,
         4.0 - 1e-3,
-    ][pick(r, 9)];
+    ][r.turn(9)];
     let ring = Primitive::Torus {
         frame: f,
         major,
@@ -689,17 +696,18 @@ pub(super) fn shared_solid_angle(h1: f64, h2: f64, s: f64) -> (f64, f64, f64) {
 /// apexes at its centre and their axes s apart: five pairs of half-angles, a hemisphere among
 /// them, and three separations between where one cone holds the other's axis and where they only
 /// just meet. They share the sector over the solid angle Ω both cones hold: `V = r³Ω/3`, its skin
-/// `r²(Ω + ψ₁sin h₁ + ψ₂sin h₂)`.
+/// `r²(Ω + ψ₁sin h₁ + ψ₂sin h₂)`. Each pair with each separation is taken in turn.
 pub(super) fn sectors_sharing_apex(r: &mut Rng) -> Drawn {
     let rad = 5.0;
+    let [pair, apart] = r.turns([5, 3]);
     let (h1, h2) = [
         (0.5, 0.5),
         (0.4, 0.7),
         (1.0, 0.6),
         (FRAC_PI_2, 0.8),
         (1.2, 1.0),
-    ][pick(r, 5)];
-    let k = [0.25, 0.5, 0.75][pick(r, 3)];
+    ][pair];
+    let k = [0.25, 0.5, 0.75][apart];
     let (lo, hi) = ((h1 - h2).abs(), h1 + h2);
     let s = lo + k * (hi - lo);
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
@@ -725,10 +733,11 @@ pub(super) fn sectors_sharing_apex(r: &mut Rng) -> Drawn {
 /// it, the shaft's axis 4·10⁻⁴, 3.8·10⁻⁴ or 10⁻⁵ from the bore's: the commonest placement in an
 /// assembly, with equal cylinders a hair apart along their whole length. What they share is the
 /// crescent of the shaft outside the bore, `L·(πr² − lens(r, r, d))`; its outline is the whole
-/// circle's length, as much of the bore's circle bounds it as the shaft's circle gives up.
+/// circle's length, as much of the bore's circle bounds it as the shaft's circle gives up. The
+/// three offsets are taken in turn.
 pub(super) fn shaft_off_bore(r: &mut Rng) -> Drawn {
     let (rad, len) = (2.0, 10.0);
-    let d = [4e-4, 3.8e-4, 1e-5][pick(r, 3)];
+    let d = [4e-4, 3.8e-4, 1e-5][r.turn(3)];
     let origin = [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)];
     let f = any_frame(r, origin);
     let tube = Primitive::Extrude {

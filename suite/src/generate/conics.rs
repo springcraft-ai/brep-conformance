@@ -70,9 +70,10 @@ pub(super) fn spheroid_zone(a: f64, c: f64, z0: f64, z1: f64) -> f64 {
 /// a plane square to its axis near its pole, across it or near its equator; inside a box; touching
 /// a copy pole to pole, or round the equator; or against itself turned about its axis by 1 rad, so
 /// that the seams cross. Above the plane at z0 it keeps `πa²((c − z0) − (c³ − z0³)/(3c²))`, its skin
-/// the zone and the disc of the cut.
+/// the zone and the disc of the cut. The five cases and the three spheroids are taken in turn.
 pub(super) fn spheroids(r: &mut Rng) -> Drawn {
-    let (a, c) = [(6.0, 3.0), (3.0, 6.0), (4.0, 4.0)][pick(r, 3)];
+    let [case, shape] = r.turns([5, 3]);
+    let (a, c) = [(6.0, 3.0), (3.0, 6.0), (4.0, 4.0)][shape];
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let solid = spheroid(f, a, c);
@@ -80,7 +81,7 @@ pub(super) fn spheroids(r: &mut Rng) -> Drawn {
     let skin = spheroid_zone(a, c, -c, c);
     let reach = a.max(c) + 2.0;
     let variant = Some("booleans/spheroids");
-    match pick(r, 5) {
+    match case {
         0 => {
             let z0 = c * [0.9, 0.5, -0.3, 1.0 - 1e-6][pick(r, 4)];
             let cap = PI * a * a * ((c - z0) - (c.ppowi(3) - z0.ppowi(3)) / (3.0 * c * c));
@@ -174,9 +175,10 @@ pub(super) fn spheroids(r: &mut Rng) -> Drawn {
 /// A paraboloid x² + y² ≤ 8z up to z = 8, turned from a parabola, a conic of weight 1, that meets
 /// the axis square to it: its pole is no quadric primitive's. Cut at z = h, 10⁻² to 10⁻⁶ above
 /// the pole, it keeps the tip `πkh²/2` with k = 8, its skin `πkh + (πk²/6)((1 + 4h/k)^{3/2} − 1)`.
+/// The three heights are taken in turn.
 pub(super) fn paraboloid_tip(r: &mut Rng) -> Drawn {
     let k = 8.0;
-    let h = [1e-2, 1e-4, 1e-6][pick(r, 3)];
+    let h = [1e-2, 1e-4, 1e-6][r.turn(3)];
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let solid = turned(
@@ -338,12 +340,13 @@ fn hyperbola_ends() -> (f64, f64) {
 /// chord: conics of weight 1 and above it, which the suite otherwise draws only in gear flanks.
 /// Extruded 5 and halved across its height, or turned whole clear of the axis and halved through
 /// it. The parabola's segment is 4/3, the hyperbola's `2kr − √2·(k√(1 + k²) + asinh k)`, and
-/// their turns follow by Pappus; the hyperbola's arc length is the suite's own integral.
+/// their turns follow by Pappus; the hyperbola's arc length is the suite's own integral. The two
+/// conics, each extruded and turned, are taken in turn.
 pub(super) fn conic_profiles(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
-    let parabola = r.next_u64().is_multiple_of(2);
-    let extrude = r.next_u64().is_multiple_of(2);
+    let [conic_kind, made] = r.turns([2, 2]);
+    let (parabola, extrude) = (conic_kind == 0, made == 0);
     let shift = if parabola && !extrude { 3.0 } else { 0.0 };
     let (k, rr) = hyperbola_ends();
     // The loop, its area, its outline's length, and ∫x ds round it.
@@ -430,11 +433,12 @@ fn ring_spline(c: [f64; 2], rad: f64) -> Spline {
 /// ellipse 9 along the axis and 4 across it tangent at the end of its minor axis; and a periodic
 /// spline whose control polygon alone crosses the axis. Each is held whole by a box round it.
 /// Volumes by Pappus: a quarter turn of the parabola is `(π/2)·20q`, of the ellipse `(π/2)·b·πab`.
+/// Each profile with each turn is taken in turn.
 pub(super) fn tangent_to_axis(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
-    let angle = [FRAC_PI_2, PI, 3.0 * FRAC_PI_2][pick(r, 3)];
-    let kind = pick(r, 4);
+    let [kind, quarters] = r.turns([4, 3]);
+    let angle = [FRAC_PI_2, PI, 3.0 * FRAC_PI_2][quarters];
     let (solid, volume, area) = match kind {
         0 => {
             let rho = r.range(1.0, 4.0);
@@ -514,7 +518,8 @@ pub(super) fn tangent_to_axis(r: &mut Rng) -> Drawn {
 }
 
 /// Profiles whose ends lie on the axis and that dip past it between them, which must be refused:
-/// an arc, two quarter ellipses, a hyperbola, and a periodic spline round a point 1 from the axis.
+/// an arc, two quarter ellipses, a hyperbola, and a periodic spline round a point 1 from the axis,
+/// taken in turn.
 pub(super) fn dips_past_axis(r: &mut Rng) -> Drawn {
     let f = Frame::at([0.0; 3]);
     let s = r.range(1.5, 3.0);
@@ -527,7 +532,7 @@ pub(super) fn dips_past_axis(r: &mut Rng) -> Drawn {
     };
     let mut lp = box_side(r.range(2.0, 5.0));
     let dip = r.range(0.5, 1.5);
-    let profile = match pick(r, 4) {
+    let profile = match r.turn(4) {
         0 => {
             // The arc from (0, s) to (0, −s) through (−dip, 0).
             let c = (s * s - dip * dip) / (2.0 * dip);
@@ -636,6 +641,7 @@ mod tests {
     fn conic_profiles_meet_the_protocols_own_measures() {
         for seed in 0..16 {
             let mut r = Rng::new(seed);
+            r.at_case(seed as usize);
             let (a, _, e) = conic_profiles(&mut r);
             let Shape::Prim(p) = a else { unreachable!() };
             let half = e.intersection_volume.unwrap();

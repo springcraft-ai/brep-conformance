@@ -247,12 +247,13 @@ fn largest_round(big: f64, lean: f64) -> f64 {
 /// stands on the plate from its axis's crossing of the plate's top, `πR²h` above it for an axis
 /// `h` long, the slant cut through a point of the axis gaining on one side what it loses on the
 /// other; the hole takes `πR²T/cos α` from a plate `T` thick (Cavalieri). The area is the
-/// base's, less what the round takes from the plate and the cylinder, plus the round's.
+/// base's, less what the round takes from the plate and the cylinder, plus the round's. The rod and
+/// the hole are taken in turn.
 pub(super) fn leaning_cylinder_foot(r: &mut Rng) -> Drawn {
     let lean = r.range(5.0, 60.0).to_radians();
     let big = r.range(2.0, 4.0);
     let rad = r.range(0.3, 1.0) * largest_round(big, lean).min(1.0);
-    let hole = r.next_u64().is_multiple_of(2);
+    let hole = r.turn(2) == 1;
     let (axis, e1, e2) = leaning(lean);
     let (sl, cl) = lean.psin_cos();
     let span = big / cl + 10.0;
@@ -534,7 +535,8 @@ mod tests {
     fn leaning_cylinder_feet_draw_on_every_seed() {
         for seed in 1..=32 {
             let mut rng = Rng::new(seed ^ fnv("fillet-leaning-cylinder-foot"));
-            for _ in 0..6 {
+            for case in 0..6 {
+                rng.at_case(case);
                 leaning_cylinder_foot(&mut rng);
             }
         }

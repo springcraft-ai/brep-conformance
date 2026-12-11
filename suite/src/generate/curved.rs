@@ -96,20 +96,21 @@ pub(super) fn two_balls(big: f64, h: f64, lens: bool) -> (Vec<Seg>, [f64; 2]) {
 /// or chamfered. The solid stays turned, so the result is its meridian with the corner rounded by
 /// circle tangency, or cut by the chord between the two points `d` straight from the corner: for
 /// equal balls a band of a cylinder. Half the cases are the draft's worked pair, balls of radius 5
-/// six apart, at 1.
-pub(super) fn analytic_pairs_sphere_sphere(r: &mut Rng) -> FeatureDraw {
+/// six apart, at 1; the worked pair and the drawn one, and the union and the intersection, are
+/// taken in turn.
+pub(super) fn analytic_pairs_sphere_sphere(r: &mut Rng, fillet: bool) -> FeatureDraw {
+    let [pair, op] = r.turns([2, 2]);
     loop {
-        let worked = r.next_u64().is_multiple_of(2);
+        let worked = pair == 0;
         let (big, h, size) = if worked {
             (5.0, 3.0, 1.0)
         } else {
             let big = r.range(4.0, 7.0);
             (big, big * r.range(0.4, 0.75), big * r.range(0.1, 0.25))
         };
-        let lens = r.next_u64().is_multiple_of(2);
+        let lens = op == 1;
         let (lp, corner) = two_balls(big, h, lens);
         let at = plane::ending_at(&lp, corner);
-        let fillet = r.next_u64().is_multiple_of(2);
         let done = if fillet {
             plane::round(&lp, at, size)
         } else {
@@ -122,7 +123,11 @@ pub(super) fn analytic_pairs_sphere_sphere(r: &mut Rng) -> FeatureDraw {
         let edge = [corner[0] * phi.pcos(), corner[0] * phi.psin(), 0.0];
         let act = if fillet { Act::Fillet } else { Act::Chamfer };
         let exact = Exact {
-            variant: Some("fillets/analytic-pairs-off-axis"),
+            variant: Some(if fillet {
+                "fillets/analytic-pairs-off-axis"
+            } else {
+                "chamfers/analytic-pairs-off-axis"
+            }),
             ..Default::default()
         };
         return (
@@ -216,16 +221,15 @@ fn slab_edge_point(side: usize, s: f64) -> Vec3 {
 /// the end faces. The round is the wedge from its centre line between the two contacts, less the
 /// cylinder about that line; the chamfer the half-space past the plane through its two contacts,
 /// each `d` straight from the edge. By Cavalieri the volume is the section square to the edge
-/// times the edge's length.
-pub(super) fn edge_of_a_slab_top(r: &mut Rng) -> FeatureDraw {
-    let worked = r.next_u64().is_multiple_of(2);
+/// times the edge's length. The worked edge and a drawn one are taken in turn.
+pub(super) fn edge_of_a_slab_top(r: &mut Rng, fillet: bool) -> FeatureDraw {
+    let worked = r.turn(2) == 0;
     let side = if worked {
         0
     } else {
         (r.next_u64() % 4) as usize
     };
     let size = if worked { 1.0 } else { r.range(0.5, 2.0) };
-    let fillet = r.next_u64().is_multiple_of(2);
     let base = plane_slab();
     let (n1, _, _) = slab_side(side);
     let n2 = slab_normal();
@@ -275,7 +279,11 @@ pub(super) fn edge_of_a_slab_top(r: &mut Rng) -> FeatureDraw {
     let exact = Exact {
         result_volume: Some(volume),
         result_area: Some(area),
-        variant: Some("fillets/edge-of-a-slab-top"),
+        variant: Some(if fillet {
+            "fillets/edge-of-a-slab-top"
+        } else {
+            "chamfers/edge-of-a-slab-top"
+        }),
         ..Default::default()
     };
     let want = Shape::bool(Op::Difference, base.clone(), taken);
@@ -365,9 +373,10 @@ fn post_plan(kind: usize) -> ([f64; 2], [f64; 2]) {
 /// A round or chamfer whose upright edge ends on a spline face: a post standing on the plane
 /// slab, a pit sunk into it, or a post flush with its front face, so the edge ends where the
 /// spline top and the front face meet. The blend runs on to the top and is cut by it: the
-/// section in plan times the height over the top at its centroid, the top being a plane.
-pub(super) fn ends_on_a_spline_face(r: &mut Rng) -> Drawn {
-    let kind = (r.next_u64() % 3) as usize;
+/// section in plan times the height over the top at its centroid, the top being a plane. The
+/// post, the pit and the flush post are taken in turn.
+pub(super) fn ends_on_a_spline_face(r: &mut Rng, fillet: bool) -> Drawn {
+    let kind = r.turn(3);
     let (lo, hi) = post_plan(kind);
     let worked = r.next_u64().is_multiple_of(2);
     let (corner, out) = if worked {
@@ -387,7 +396,6 @@ pub(super) fn ends_on_a_spline_face(r: &mut Rng) -> Drawn {
             ],
         )
     };
-    let fillet = r.next_u64().is_multiple_of(2);
     let s = if worked { 1.0 } else { r.range(0.5, 1.8) };
     let slab = plane_slab();
     let (base, holder) = if kind == 1 {
@@ -448,7 +456,11 @@ pub(super) fn ends_on_a_spline_face(r: &mut Rng) -> Drawn {
             s,
             vec![],
         ))]),
-        variant: Some("fillets/ends-on-a-spline-face"),
+        variant: Some(if fillet {
+            "fillets/ends-on-a-spline-face"
+        } else {
+            "chamfers/ends-on-a-spline-face"
+        }),
         ..Default::default()
     };
     (base, want, exact)
@@ -729,7 +741,10 @@ pub(super) mod tests {
         let mut rng = Rng::new(5);
         // The draws still wanted: concave and convex, at r = 1 and drawn.
         let mut wanted = [[1u32, 2], [1, 2]];
+        let mut case = 0;
         while wanted != [[0; 2]; 2] {
+            rng.at_case(case);
+            case += 1;
             let (_, want, exact) = edge_turning_convex_to_concave(&mut rng);
             let Some(Step::Act(f)) = exact.chain.as_ref().map(|c| c[0].clone()) else {
                 unreachable!()
@@ -1173,7 +1188,10 @@ pub(super) mod tests {
         let mut rng = Rng::new(7);
         let mut jitter = Rng::new(11);
         let mut seen = [false; 2];
+        let mut case = 0;
         while seen != [true; 2] {
+            rng.at_case(case);
+            case += 1;
             let (base, want, exact) = edge_turning_convex_to_concave(&mut rng);
             let v = exact.result_volume.unwrap();
             let convex = v < 4500.0;
@@ -1519,9 +1537,11 @@ fn seamed_cylinder(from: Vec3, axis: Vec3, radius: f64, len: f64, turn: f64) -> 
 /// radius (a bore of 0.8 leaves the ball no room in the bar, so bores take the first two). The
 /// bar's seam is drawn on the junction, opposite it or anywhere. The ball's centre runs on the
 /// meeting of two cylinders offset by 1, a closed form; the round's volume is the tube formula
-/// over its section, found in polar coordinates about the centre.
+/// over its section, found in polar coordinates about the centre. Each seam, united and bored, is
+/// taken in turn.
 pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
-    let union = r.next_u64().is_multiple_of(2);
+    let [at, joined] = r.turns([3, 2]);
+    let union = joined == 0;
     let ratios: &[f64] = if union { &[0.3, 0.5, 0.8] } else { &[0.3, 0.5] };
     let ratio = ratios[(r.next_u64() % ratios.len() as u64) as usize];
     let tee = Tee {
@@ -1530,7 +1550,7 @@ pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
         r: 1.0,
         union,
     };
-    let seam = match r.next_u64() % 3 {
+    let seam = match at {
         0 => FRAC_PI_2,
         1 => -FRAC_PI_2,
         _ => r.range(0.0, TAU),
@@ -1591,9 +1611,11 @@ pub(super) fn pipe_tee_junction(r: &mut Rng) -> Drawn {
 
 /// [`pipe_tee_junction`] chamfered: the saddle edge where the stem meets the bar, or the bore's
 /// upper rim, chamfered 1, or 1 along the bar and 0.5 along the stem, by the general pair solver.
-/// Judged by the truth; the volume by the tube formula over the chamfer's ruled section.
+/// Judged by the truth; the volume by the tube formula over the chamfer's ruled section. Each seam
+/// with each chamfer is taken in turn.
 pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
     use super::pairs::{Blend, Join, Pair, Surf, case};
+    let [at, uneven] = r.turns([3, 2]);
     let union = r.next_u64().is_multiple_of(2);
     let ratios: &[f64] = if union { &[0.3, 0.5, 0.8] } else { &[0.3, 0.5] };
     let ratio = ratios[(r.next_u64() % ratios.len() as u64) as usize];
@@ -1603,12 +1625,12 @@ pub(super) fn pipe_tee_chamfers(r: &mut Rng) -> Drawn {
         r: 1.0,
         union,
     };
-    let blend = if r.next_u64().is_multiple_of(2) {
+    let blend = if uneven == 0 {
         Blend::Chamfer(1.0, 1.0)
     } else {
         Blend::Chamfer(1.0, 0.5)
     };
-    let seam = match r.next_u64() % 3 {
+    let seam = match at {
         0 => FRAC_PI_2,
         1 => -FRAC_PI_2,
         _ => r.range(0.0, TAU),
@@ -1956,14 +1978,15 @@ impl HoleRim {
     }
 }
 
-/// The plane-wall setup of `rides-a-hole-rim`: a plate (0, 0, −4) to (24, 12, 0) and a wall (12, 0,
-/// 0) to (15, 12, 9), one solid, a hole of radius 2.5 through the wall along x about (y, z) = (6,
-/// 3.25), its lowest point 0.75 above the floor, and the wall's foot rounded 1.5. Its mirror is a
-/// block (0, 0, 0) to (12, 12, 9) with a rod of the hole's size from x = 9 to 17, the block's bottom
-/// edge at x = 12 rounded alike: the same section taken instead of filled. The round's volume is
-/// the square section where the ball touches the wall, and the tube formula where it rides the
-/// rim.
-pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
+/// The plane-wall setup of `fillets/rides-a-hole-rim`: a plate (0, 0, −4) to (24, 12, 0) and a wall
+/// (12, 0, 0) to (15, 12, 9), one solid, a hole of radius 2.5 through the wall along x about
+/// (y, z) = (6, 3.25), its lowest point 0.75 above the floor, and the wall's foot rounded 1.5. Its
+/// mirror, `fillets/rides-a-rod-root` where `mirror`, is a block (0, 0, 0) to (12, 12, 9) with a
+/// solid rod of the hole's size from x = 9 to 17, the block's bottom edge at x = 12 rounded alike,
+/// riding over the rod's root: the same section taken instead of filled, so its figures check the
+/// hole's. The round's volume is the square section where the ball touches the wall, and the tube
+/// formula where it rides the rim.
+pub(super) fn rides_a_hole_rim(r: &mut Rng, mirror: bool) -> Drawn {
     let rim = HoleRim {
         wall: 12.0,
         r: 1.5,
@@ -1974,7 +1997,6 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
     };
     let len = 12.0;
     let swept = rim.swept_volume(len);
-    let mirror = r.next_u64().is_multiple_of(2);
     let hole = rod([9.0, 6.0, 3.25], [17.0, 6.0, 3.25], 2.5);
     // The faces: the block's 720 with the rod's side past the face and its end, or the plate and
     // wall's 1134 less the hole's mouths and with its side; less the strips the round takes from
@@ -2014,7 +2036,11 @@ pub(super) fn rides_a_hole_rim(r: &mut Rng) -> Drawn {
             vec![],
         ))]),
         truth: Some(truth),
-        variant: Some("fillets/rides-a-hole-rim"),
+        variant: Some(if mirror {
+            "fillets/rides-a-rod-root"
+        } else {
+            "fillets/rides-a-hole-rim"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -2053,11 +2079,12 @@ pub(super) fn turning_edge_area(r: f64, convex: bool) -> f64 {
 /// rounded `r` in one call. Where an edge line's convexity flips the tangent chain stops, so each
 /// round ends there as at a vertex with one named edge: it runs on and is cut by the plane of the
 /// face at its end. The two rounds that end at a saddle lie on opposite sides of z = 10 and do not
-/// meet, so each takes or fills its square section along its whole edge.
+/// meet, so each takes or fills its square section along its whole edge. The convex and the concave
+/// are taken in turn.
 pub(super) fn edge_turning_convex_to_concave(r: &mut Rng) -> Drawn {
     let worked = r.next_u64().is_multiple_of(2);
     let rad = if worked { 1.0 } else { r.range(0.5, 2.0) };
-    let convex = r.next_u64().is_multiple_of(2);
+    let convex = r.turn(2) == 0;
     let block = axis_box([-10.0, -10.0, 0.0], [10.0, 10.0, 10.0]);
     let boss = axis_box([5.0, -5.0, 10.0], [15.0, 5.0, 15.0]);
     let base = Shape::bool(Op::Union, block, boss);
@@ -2167,10 +2194,10 @@ pub(super) fn thin_wedge(angle: f64, len: f64) -> Vec<Seg> {
 /// An edge whose faces meet at 0°: a side wall tangent to a groove along its top, and the planar
 /// limit, two planes at 0.1° to 1°. Rounded or chamfered; the ball still fits by the contract's
 /// definition, touching the wall far down it and the groove. The result is the prism on the
-/// profile the round or chord leaves.
-pub(super) fn knife_edge_at_zero_degrees(r: &mut Rng) -> FeatureDraw {
+/// profile the round or chord leaves. The groove and the planes are taken in turn.
+pub(super) fn knife_edge_at_zero_degrees(r: &mut Rng, fillet: bool) -> FeatureDraw {
+    let grooved = r.turn(2) == 0;
     loop {
-        let grooved = r.next_u64().is_multiple_of(2);
         let (lp, corner, size) = if grooved {
             let big = r.range(6.0, 12.0);
             let h = big + r.range(3.0, 6.0);
@@ -2183,7 +2210,6 @@ pub(super) fn knife_edge_at_zero_degrees(r: &mut Rng) -> FeatureDraw {
             (thin_wedge(angle, len), [0.0, 0.0], size)
         };
         let at = plane::ending_at(&lp, corner);
-        let fillet = r.next_u64().is_multiple_of(2);
         let done = if fillet {
             plane::round(&lp, at, size)
         } else {
@@ -2201,7 +2227,11 @@ pub(super) fn knife_edge_at_zero_degrees(r: &mut Rng) -> FeatureDraw {
         let act = if fillet { Act::Fillet } else { Act::Chamfer };
         let edge = [corner[0], corner[1], depth * r.range(0.2, 0.8)];
         let exact = Exact {
-            variant: Some("fillets/knife-edge-at-zero-degrees"),
+            variant: Some(if fillet {
+                "fillets/knife-edge-at-zero-degrees"
+            } else {
+                "chamfers/knife-edge-at-zero-degrees"
+            }),
             ..Default::default()
         };
         return (

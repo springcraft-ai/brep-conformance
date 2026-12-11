@@ -372,7 +372,8 @@ fn planes_shape(planes: &[(Vec3, f64)]) -> Shape {
 /// r. Either way the concave upright is filled first, and the result is the union of the balls of
 /// radius r inside the L so filled, which rolls the rims over the fill. Volume and area by
 /// Steiner's formula on its core ([`DraftedL::figures`]); the shape point for point by the
-/// filled L less each convex edge's rolling sweep and each convex corner's cone.
+/// filled L less each convex edge's rolling sweep and each convex corner's cone. One call and two
+/// are taken in turn.
 pub(super) fn drafted_l_rounded_all_over(r: &mut Rng) -> Drawn {
     let t = r.range(5.5, 7.0);
     let l = DraftedL {
@@ -384,7 +385,7 @@ pub(super) fn drafted_l_rounded_all_over(r: &mut Rng) -> Drawn {
         rho: 0.0,
         r: r.range(1.0, 1.5),
     };
-    let one = r.next_u64().is_multiple_of(2);
+    let one = r.turn(2) == 0;
     let l = DraftedL {
         rho: if one { l.r } else { l.r * r.range(0.7, 1.4) },
         ..l

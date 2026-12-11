@@ -184,10 +184,11 @@ fn slab_case(test: &'static str) -> (Shape, f64, f64, Exact) {
 
 const BLEND: &str = "step/blend-a-read-solid";
 
-/// The slab as read: its top a degree-1 B-spline surface lying exactly in the plane, the file's
-/// uncertainty 10⁻⁵ and its edges' lines up to 10⁻⁵ off the faces they bound.
+/// The slab the blends read, read alone: its top a degree-1 B-spline surface lying exactly in the
+/// plane, the file's uncertainty 10⁻⁵ and its edges' lines up to 10⁻⁵ off the faces they bound.
+/// It blends nothing, so it is one more kind of spline surface read.
 pub(super) fn slab_read(_r: &mut Rng) -> Drawn {
-    let (a, v, s, mut exact) = slab_case(BLEND);
+    let (a, v, s, mut exact) = slab_case(KINDS);
     exact.result_volume = Some(v);
     exact.result_area = Some(s);
     (a.clone(), a, exact)

@@ -362,9 +362,10 @@ const DECK_FIGURES: [[f64; 2]; 3] = [
 
 /// `fillets/foot-across-a-flat-onto-a-deck`: a leaning rod's foot, which crosses from a flat
 /// floor onto a cylindrical deck tangent to it, rounded in one call: the ball touches the rod
-/// and the flat, then the rod and the deck, along the one tangent chain. Volume and area exact.
+/// and the flat, then the rod and the deck, along the one tangent chain. Volume and area exact. The
+/// leans are taken in turn.
 pub(super) fn foot_across_a_flat_onto_a_deck(r: &mut Rng) -> Drawn {
-    let k = (r.next_u64() % LEANS.len() as u64) as usize;
+    let k = r.turn(LEANS.len());
     let d = DeckRod::new(LEANS[k], ROUND);
     let base = d.base();
     // Name the foot on the flat (toward −y) or on the deck (toward +y).
@@ -518,7 +519,8 @@ mod tests {
     fn the_family_draws_quickly() {
         let mut r = Rng::new(7);
         let start = std::time::Instant::now();
-        for _ in 0..3 {
+        for case in 0..3 {
+            r.at_case(case);
             let (_, _, e) = foot_across_a_flat_onto_a_deck(&mut r);
             assert!(e.result_volume.unwrap() > 600.0);
         }

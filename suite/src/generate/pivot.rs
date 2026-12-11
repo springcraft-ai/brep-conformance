@@ -187,12 +187,12 @@ fn moved(m: &Rigid, (base, want, steps): (Shape, Shape, Vec<Step>)) -> (Shape, S
 /// `r = ρ`, its top rim, its floor rim, or the floor rim and then the top rim. The top rim alone
 /// is [`drafted_top_rim`]; the floor rim alone is the same on the box turned over, its walls
 /// drafted the other way; both rims are the core (the walls, floor and top each moved in ρ)
-/// swelled by ρ, by Steiner's formula.
+/// swelled by ρ, by Steiner's formula. The three are taken in turn.
 pub(super) fn drafted_box_rims_at_the_corner_radius(r: &mut Rng) -> Drawn {
     let (w, d, h) = (r.range(9.0, 14.0), r.range(7.0, 11.0), r.range(5.0, 8.0));
     let al = r.range(2.0, 5.0).to_radians();
     let rho = r.range(1.0, 2.0);
-    let kind = r.next_u64() % 3;
+    let kind = r.turn(3) as u64;
     drafted_box(w, d, h, al, rho, kind)
 }
 
@@ -339,7 +339,7 @@ pub(super) fn corners_rounded_by_a_call_then_the_top_loop(r: &mut Rng) -> Drawn 
     let pts = convex_polygon(r);
     let n = pts.len();
     let rho = (round_limit(&pts) * r.range(0.4, 1.0)).min(1.0);
-    let kind = r.next_u64() % 3;
+    let kind = r.turn(3) as u64;
     let size = rho
         * match kind {
             0 => 1.0,

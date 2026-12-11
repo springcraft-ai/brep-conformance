@@ -181,11 +181,13 @@ fn prism(lp: &[Seg], z: f64, h: f64) -> Shape {
 /// order is determined, and they differ. The house's corners are rounded in its outline or by a
 /// first call on its four uprights, each run cut flush by the floor and the underside. The eaves
 /// are named by one point, or by a point on every edge of their loop in one call, the same chain.
+/// The gaps are taken in turn: meeting, clear, and under the reach twice as often.
 pub(super) fn eaves_under_a_rolled_rim(rng: &mut Rng) -> Drawn {
+    let reach = rng.turn(4);
     loop {
         let r1 = rng.range(0.6, 1.0);
         let r2 = rng.range(0.3, 0.5);
-        let gap = match rng.next_u64() % 4 {
+        let gap = match reach {
             0 => r1 + r2,
             1 => r1 + r2 + rng.range(0.2, 0.6),
             _ => r1 + r2 * rng.range(0.2, 0.9),
@@ -401,12 +403,14 @@ impl Lone {
 /// rounds' reach the second lands on the first. Eaves first, past the eave's flat end the round the
 /// rim's ball touches ends at a convex sharp edge, which a ball inside the solid cannot ride, so
 /// the rim runs straight on with the section it has over the eave, out to the slab's ends, cut
-/// there by the faces it meets: past the eave only the part above the underside is taken.
+/// there by the faces it meets: past the eave only the part above the underside is taken. Every
+/// fourth case has the gap past the two rounds' reach.
 pub(super) fn rim_onto_a_lone_eave(rng: &mut Rng) -> Drawn {
+    let clear = rng.turn(4) == 0;
     loop {
         let r1 = rng.range(0.6, 1.0);
         let r2 = rng.range(0.3, 0.5);
-        let gap = if rng.next_u64().is_multiple_of(4) {
+        let gap = if clear {
             r1 + r2 + rng.range(0.2, 0.6)
         } else {
             r1 + r2 * rng.range(0.25, 0.75)

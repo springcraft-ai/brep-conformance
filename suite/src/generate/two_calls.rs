@@ -481,12 +481,13 @@ fn finish(d: Draw, turn: Option<Rigid>, variant: &'static str) -> Drawn {
 /// round the first round's end, inside it, which it fits up to the first's radius. At that radius,
 /// or a millionth under it with the first at most 1 so that the gap lies within `10·ε`, it is at
 /// the limit, its centre all but standing still. Past it the second chain turns at the first round
-/// more tightly than its ball, which [`second_round_wider_than_the_first`] draws.
+/// more tightly than its ball, which [`second_round_wider_than_the_first`] draws. The three
+/// corners, and the four pairs of radii, are each taken in turn.
 pub(super) fn two_calls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
-    let kind = r.next_u64() % 3;
+    let kind = r.turn(3) as u64;
     let one = r.next_u64().is_multiple_of(3);
     let turned = r.next_u64().is_multiple_of(2);
-    let (r1, r2) = match r.next_u64() % 4 {
+    let (r1, r2) = match r.turn(4) {
         0 => {
             let r1 = r.range(1.2, 2.0);
             (r1, r1)
@@ -519,10 +520,12 @@ pub(super) fn two_calls_at_a_sharp_corner(r: &mut Rng) -> Drawn {
 /// A fillet and a chamfer at the same corners, one call after the other in either order: on a
 /// box (over the round's end the chamfer is a cone; after the chamfer the round runs on and is cut
 /// by its plane), at a pocket's rim and at a boss's foot (each trimmed against the first's surface
-/// run on). The second is at most the first, so that it ends within the first's section.
+/// run on). The second is at most the first, so that it ends within the first's section. Each
+/// corner in each order is taken in turn.
 pub(super) fn fillet_and_chamfer_at_a_sharp_corner(r: &mut Rng) -> Drawn {
-    let kind = r.next_u64() % 3;
-    let chamfer_first = r.next_u64().is_multiple_of(2);
+    let [corner, order] = r.turns([3, 2]);
+    let kind = corner as u64;
+    let chamfer_first = order == 1;
     let turned = r.next_u64().is_multiple_of(2);
     let s1 = r.range(1.4, 2.2);
     let s2 = s1 * r.range(0.5, 0.9);
@@ -581,7 +584,7 @@ fn then(first: &Rigid, second: &Rigid) -> Rigid {
 pub(super) fn second_round_wider_than_the_first(rng: &mut Rng) -> Drawn {
     let turned = rng.next_u64().is_multiple_of(2);
     let variant = "fillets/two-calls-at-a-sharp-corner";
-    if rng.next_u64().is_multiple_of(2) {
+    if rng.turn(2) == 0 {
         let (l1, l2, h) = (
             rng.range(9.0, 14.0),
             rng.range(9.0, 14.0),
@@ -907,7 +910,8 @@ mod tests {
     fn a_second_round_wider_than_the_first_is_at_the_limit_or_sound() {
         let mut rng = Rng::new(37);
         let mut seen = [0usize; 2];
-        for _ in 0..40 {
+        for case in 0..40 {
+            rng.at_case(case);
             let (base, _, e) = second_round_wider_than_the_first(&mut rng);
             let steps = e.chain.as_ref().unwrap();
             let size = |k: usize| match &steps[k] {

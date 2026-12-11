@@ -204,7 +204,7 @@ fn plain(clause: &str) -> &'static str {
         "B19" | "Q3" => "wrong number of pieces, tunnels or voids",
         "B20" => "a different answer the second time",
         "B26" => "ray crossings in the wrong places",
-        "B27" => "wrong clashing pairs",
+        "B27" => "wrong clashing pairs, shared volume or gap",
         "B30" => "wrong normals",
         "B33" => "a box that is not the least round the solid",
         "B34" => "pieces that miss part of the solid or hold it on the wrong side",

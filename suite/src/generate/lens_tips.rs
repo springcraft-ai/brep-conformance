@@ -97,12 +97,12 @@ fn prism(outline: Vec<Seg>, len: f64) -> Primitive {
 /// whole length and on past its ends into the air, where the caps' planes cut it, so the result is
 /// the prism on the lens rounded in plan: its volume `len` times the plan's area, its area twice
 /// that and `len` times the perimeter. Rounds from a tenth to 0.9 of `big − d`, past which no
-/// circle inside both discs is tangent to both.
+/// circle inside both discs is tangent to both. One tip and both are taken in turn.
 pub(super) fn tip_edges_alone(r: &mut Rng) -> FeatureDraw {
     let big = r.range(4.0, 10.0);
     let len = big * r.range(2.0, 3.0);
     let d = big * r.range(0.2, 0.6);
-    let both = r.next_u64().is_multiple_of(2);
+    let both = r.turn(2) == 1;
     let rad = (big - d) * r.range(0.1, 0.9);
     let tip = (big * big - d * d).sqrt();
     let m = len / 2.0;
@@ -193,7 +193,8 @@ mod tests {
     fn the_family_draws_quickly() {
         let mut r = Rng::new(7);
         let start = std::time::Instant::now();
-        for _ in 0..8 {
+        for case in 0..8 {
+            r.at_case(case);
             let (base, _, _, e) = tip_edges_alone(&mut r);
             let Primitive::Extrude {
                 profile, height, ..

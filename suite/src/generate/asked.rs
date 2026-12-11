@@ -5,10 +5,6 @@
 use super::cuts::frame_box;
 use super::*;
 
-fn pick(r: &mut Rng, n: usize) -> usize {
-    (r.next_u64() % n as u64) as usize
-}
-
 fn any_origin(r: &mut Rng) -> Vec3 {
     [r.range(-5.0, 5.0), r.range(-5.0, 5.0), r.range(-5.0, 5.0)]
 }
@@ -53,22 +49,25 @@ fn sectioned(
 
 /// A plane lying in a face cuts the part of the plane the solid holds: a 10 × 20 × 30 box at its
 /// bottom or top, the 10 × 20 rectangle of 60 round; a step, 20 × 20 × 5 under 10 × 20 × 5, at the
-/// ledge, the whole 20 × 20 outline and not the ledge alone or the upper block's section; a
-/// cylinder of radius 5 and height 10 through its axis, the rectangle 2r × h.
-pub(super) fn section_in_face(r: &mut Rng) -> Drawn {
+/// ledge, the whole 20 × 20 outline and not the ledge alone or the upper block's section. The
+/// three are taken in turn. Or, under `queries/section-through-a-cylinders-axis`, a plane lying in
+/// no face: a cylinder of radius 5 and height 10 cut through its axis, which crosses its side along
+/// two lines, one of them often the seam, leaving the rectangle 2r × h.
+pub(super) fn section_in_face(r: &mut Rng, cylinder: bool) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let test = "queries/section-in-a-face";
-    match pick(r, 3) {
-        0 => {
-            let z = [0.0, 30.0][pick(r, 2)];
+    let kind = if cylinder { 3 } else { r.turn(3) };
+    match kind {
+        0 | 1 => {
+            let z = [0.0, 30.0][kind];
             let p = Primitive::Box {
                 frame: f,
                 size: [10.0, 20.0, 30.0],
             };
             sectioned(p, [0.0, 0.0, z], [0.0, 0.0, 1.0], 60.0, f64::INFINITY, test)
         }
-        1 => {
+        2 => {
             // The step's side, x across and up the frame's z, run 20 along the side's normal.
             let side = Frame {
                 origin,
@@ -103,17 +102,24 @@ pub(super) fn section_in_face(r: &mut Rng) -> Drawn {
                 radius: 5.0,
                 height: 10.0,
             };
-            sectioned(p, [0.0; 3], [c, s, 0.0], 40.0, f64::INFINITY, test)
+            sectioned(
+                p,
+                [0.0; 3],
+                [c, s, 0.0],
+                40.0,
+                f64::INFINITY,
+                "queries/section-through-a-cylinders-axis",
+            )
         }
     }
 }
 
 /// A ball of radius 5 cut along (−1, −1, 1) at 4.5 and at 4.999 from its centre, a hair below its
-/// crest: one small circle of radius `√(25 − d²)`.
+/// crest, taken in turn: one small circle of radius `√(25 − d²)`.
 pub(super) fn section_near_crest(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
-    let d: f64 = [4.5, 4.999][pick(r, 2)];
+    let d: f64 = [4.5, 4.999][r.turn(2)];
     let s = 1.0 / 3f64.sqrt();
     let n = [-s, -s, s];
     let rho = (25.0 - d * d).sqrt();
@@ -159,13 +165,15 @@ pub(super) fn closest_past_apex(r: &mut Rng) -> Drawn {
 /// Solids apart by a closed form: a dowel of radius 10 − c in a hole of radius 10 through a
 /// plate, c = 0.002, 0.02 and 0.2, at c; rods of radii 1 and 1.5 crossing square with their axes 4
 /// apart, at 1.5; a unit ball 6 up the axis of a ring of major radius 10 and tube 2, at √136 − 3;
-/// and unit cubes corner to corner, at √2.
+/// and unit cubes corner to corner, at √2. The four pairs are taken in turn, and the dowel's three
+/// clearances in turn among its cases.
 pub(super) fn clearances(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
-    let (a, b, gap, tunnels): (Shape, Shape, f64, u64) = match pick(r, 4) {
+    let [pair, clear] = r.turns([4, 3]);
+    let (a, b, gap, tunnels): (Shape, Shape, f64, u64) = match pair {
         0 => {
-            let c = [0.002, 0.02, 0.2][pick(r, 3)];
+            let c = [0.002, 0.02, 0.2][clear];
             let plate = Primitive::Extrude {
                 frame: f,
                 profile: Profile {
@@ -237,12 +245,15 @@ pub(super) fn clearances(r: &mut Rng) -> Drawn {
 
 /// Solids whose boxes overlap while they stay clear, or that touch: an L with a 2 mm cube in its
 /// notch, 1.5 from it; a cube in a closed cavity, 1 from its walls; a block over a cube, overlapping
-/// it in plan, 1 above; a pin of radius 2 in a hole of radius 2, touching, and 10⁻⁶ oversize,
-/// sharing `π((2 + 10⁻⁶)² − 4)·L`.
+/// it in plan, 1 above; a pin of radius 2 in a hole of radius 2, touching, and 10⁻⁴ oversize,
+/// sharing `π((2 + 10⁻⁴)² − 4)·L`, about ten times what the operands' bound lets pass for nothing.
+/// The five are taken in turn. Each asks `interference` too, held to the same shared volume and
+/// gap.
 pub(super) fn clear_inside_the_box(r: &mut Rng) -> Drawn {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
-    let (a, b, gap, shared): (Shape, Shape, f64, f64) = match pick(r, 5) {
+    let kind = r.turn(5);
+    let (a, b, gap, shared): (Shape, Shape, f64, f64) = match kind {
         0 => {
             let pts = [
                 [0.0, 0.0],
@@ -276,7 +287,7 @@ pub(super) fn clear_inside_the_box(r: &mut Rng) -> Drawn {
             0.0,
         ),
         _ => {
-            let over = [0.0, 1e-6][pick(r, 2)];
+            let over = [0.0, 1e-4][kind - 3];
             let plate = Primitive::Extrude {
                 frame: f,
                 profile: Profile {
@@ -307,6 +318,7 @@ pub(super) fn clear_inside_the_box(r: &mut Rng) -> Drawn {
     let exact = Exact {
         intersection_volume: Some(shared),
         distance: Some(gap),
+        interference: true,
         variant: Some("queries/interference-inside-the-box-but-clear"),
         ..Default::default()
     };

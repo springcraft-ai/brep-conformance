@@ -83,11 +83,12 @@ pub(super) fn ellipse_arc(a: f64, b: f64, t0: f64, t1: f64) -> Seg {
 /// Steiner's formula gives the volume `V + S·d + M·d² + 4πd³/3` and the area `S + 2M·d + 4πd²`,
 /// with `M = ½ΣLθ` over the edges, θ the turn of the normal across each: `πh + πP/2` for a prism
 /// of perimeter P. The grown solid is the prism grown sideways, the prism grown up and down,
-/// rods along its top and bottom edges and balls at its corners.
+/// rods along its top and bottom edges and balls at its corners. The three distances are taken in
+/// turn.
 pub(super) fn offset_polyhedron(r: &mut Rng) -> FeatureDraw {
     let pts = [[0.0, 0.0], [5.0, 0.0], [1.0, 3.0]];
     let h = 2.5;
-    let d = [0.1, 1.0, 4.0][pick(r, 3)];
+    let d = [0.1, 1.0, 4.0][r.turn(3)];
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let n = pts.len();
@@ -154,12 +155,13 @@ pub(super) fn offset_polyhedron(r: &mut Rng) -> FeatureDraw {
 /// Shells open at two faces: a box 10 × 8 × 6 shelled 1 open at its top and bottom, a tube
 /// `480 − 8·6·6`; the same open at its top and one side, which share an edge, `480 − 9·6·5`; and a
 /// plate 10 × 4 × 2 with a bore of radius 1 through it, shelled 0.4 open at its top, whose cavity
-/// keeps a wall 0.4 thick round the bore: `80 − 2π − (9.2·3.2·1.6 − π·1.4²·1.6)`.
+/// keeps a wall 0.4 thick round the bore: `80 − 2π − (9.2·3.2·1.6 − π·1.4²·1.6)`. The three are
+/// taken in turn.
 pub(super) fn shell_two_faces(r: &mut Rng) -> FeatureDraw {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let variant = Some("modify/shell-open-at-two-faces");
-    match pick(r, 3) {
+    match r.turn(3) {
         k @ (0 | 1) => {
             let (a, b, c, t) = (10.0, 8.0, 6.0, 1.0);
             let base = frame_box(&f, [0.0; 3], [a, b, c]);
@@ -254,7 +256,8 @@ pub(super) fn shell_two_faces(r: &mut Rng) -> FeatureDraw {
 /// 20 × 20 × 10 thickened by +1 (toward its axis) and −1, tubes of radii 2–3 and 3–4; a 10 × 4 × 2
 /// plate's bore of radius 1 by +0.4 and −0.5, and its top, which the bore pierces, by +1; and the
 /// two walls of an L prism that meet at its concave edge thickened together by ±1, whose slabs
-/// join with no notch and no overlap: 50 outward, 60 inward.
+/// join with no notch and no overlap: 50 outward, 60 inward. The four are taken in turn, each both
+/// ways where it has two.
 pub(super) fn thicken_bores(r: &mut Rng) -> FeatureDraw {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
@@ -296,9 +299,10 @@ pub(super) fn thicken_bores(r: &mut Rng) -> FeatureDraw {
         };
         (want, exact)
     };
-    match pick(r, 4) {
+    let [kind, way] = r.turns([4, 2]);
+    match kind {
         0 => {
-            let t = [1.0, -1.0][pick(r, 2)];
+            let t = [1.0, -1.0][way];
             let base = holed(20.0, 20.0, 10.0, 3.0);
             let (r0, r1) = if t > 0.0 { (2.0, 3.0) } else { (3.0, 4.0) };
             let (want, exact) = tube(10.0, 10.0, r0, r1, 10.0);
@@ -306,7 +310,7 @@ pub(super) fn thicken_bores(r: &mut Rng) -> FeatureDraw {
             (base, act(Act::Thicken, vec![p], t), want, exact)
         }
         1 => {
-            let t = [0.4, -0.5][pick(r, 2)];
+            let t = [0.4, -0.5][way];
             let base = holed(10.0, 4.0, 2.0, 1.0);
             let (r0, r1) = if t > 0.0 { (0.6, 1.0) } else { (1.0, 1.5) };
             let (want, exact) = tube(5.0, 2.0, r0, r1, 2.0);
@@ -335,7 +339,7 @@ pub(super) fn thicken_bores(r: &mut Rng) -> FeatureDraw {
             (base, act(Act::Thicken, vec![p], 1.0), slab, exact)
         }
         _ => {
-            let t = [1.0, -1.0][pick(r, 2)];
+            let t = [1.0, -1.0][way];
             let pts = [
                 [0.0, 0.0],
                 [9.0, 0.0],
@@ -398,7 +402,7 @@ pub(super) fn thicken_bores(r: &mut Rng) -> FeatureDraw {
 /// flats at |x| = 4, an elliptic cylinder 5 × 3 cut flat at x = 4, a 4 × 3 × 2 block with a
 /// nick 1 wide and 1 deep across one side, and a box 8 × 6 under the sloping top z = 1.8 − 0.2x
 /// with its high top edge chamfered 0.5, restored to `6·∫₀⁸(1.8 − 0.2x) dx = 48` whatever the
-/// chamfer.
+/// chamfer. The six are taken in turn.
 pub(super) fn delete_closing(r: &mut Rng) -> FeatureDraw {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
@@ -410,7 +414,7 @@ pub(super) fn delete_closing(r: &mut Rng) -> FeatureDraw {
         profile: Profile { loops: vec![lp] },
         angle: TAU,
     };
-    let (base, points, want) = match pick(r, 6) {
+    let (base, points, want) = match r.turn(6) {
         0 => {
             let rho = (25.0f64 - 9.0).sqrt();
             let start = -FRAC_PI_2;
@@ -560,11 +564,12 @@ pub(super) fn delete_closing(r: &mut Rng) -> FeatureDraw {
 }
 
 /// A 4 × 3 × 2.5 box with one upright edge chamfered 0.6, every face moved in by t = 0.3, 0.9 and
-/// 1.1. The chamfer's legs shrink by `(2 − √2)·t`, so its face closes at t ≈ 1.024 and the box
-/// is sharp again: `((a − 2t)(b − 2t) − ℓ²/2)(h − 2t)` with `ℓ = max(0.6 − (2 − √2)t, 0)`.
+/// 1.1, taken in turn. The chamfer's legs shrink by `(2 − √2)·t`, so its face closes at t ≈ 1.024
+/// and the box is sharp again: `((a − 2t)(b − 2t) − ℓ²/2)(h − 2t)` with `ℓ = max(0.6 − (2 − √2)t,
+/// 0)`.
 pub(super) fn shrink_chamfered_box(r: &mut Rng) -> FeatureDraw {
     let (a, b, h, c) = (4.0, 3.0, 2.5, 0.6);
-    let t = [0.3, 0.9, 1.1][pick(r, 3)];
+    let t = [0.3, 0.9, 1.1][r.turn(3)];
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let outline = |lo: f64, hi: [f64; 2], leg: f64| {
@@ -614,12 +619,12 @@ pub(super) fn shrink_chamfered_box(r: &mut Rng) -> FeatureDraw {
 /// reaches the flat, which goes, and a ball of radius 4 is left; a 40 × 30 × 10 block's top and
 /// the round of radius 3 on one of its top edges moved 6 up, `40·30·16 − (1 − π/4)·9·40`; and
 /// every face of a turned or extruded part moved, closing a round or a face, in
-/// [`every_face_moved`].
+/// [`every_face_moved`]. The ten are taken in turn.
 pub(super) fn faces_past_closing(r: &mut Rng) -> FeatureDraw {
     let origin = any_origin(r);
     let f = turned_frame(r, origin);
     let variant = Some("modify/offset-faces-past-a-closing");
-    let k = pick(r, 10);
+    let k = r.turn(10);
     if k >= 3 {
         return every_face_moved(f, k - 3);
     }
@@ -954,7 +959,8 @@ mod tests {
     fn thicken_states_the_figures_of_the_solid_it_must_give() {
         let mut r = Rng::new(3);
         let mut seen = 0;
-        for _ in 0..64 {
+        for i in 0..64 {
+            r.at_case(i);
             let (_, _, want, exact) = thicken_bores(&mut r);
             let Shape::Prim(p) = want else { continue };
             let (v, a) = (exact.result_volume.unwrap(), exact.result_area.unwrap());

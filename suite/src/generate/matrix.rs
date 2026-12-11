@@ -487,15 +487,10 @@ fn swept_body(r: &mut Rng, kind: u64) -> Body {
     }
 }
 
-/// Draws a body and a tool, and places the tool through the body's face along a line leaning up
-/// to 0.3 rad from the face's normal: the tool's face then crosses the body's at 30° or more all
-/// the way round, and the tool's inner end lies deep in the body and its outer end well out.
-pub(super) fn place(r: &mut Rng) -> Placed {
-    let kind = r.next_u64() % 11;
-    place_kind(r, kind)
-}
-
-/// [`place`] on a body of the given kind.
+/// Draws a tool for a body of the given kind, one of 11, the first [`ANALYTIC_BODIES`] analytic and
+/// the rest swept from a loop, and places the tool through the body's face along a line leaning
+/// up to 0.3 rad from the face's normal: the tool's face then crosses the body's at 30° or more
+/// all the way round, and the tool's inner end lies deep in the body and its outer end well out.
 fn place_kind(r: &mut Rng, kind: u64) -> Placed {
     let (body, a, p, n, lean, face, least_body, body_kind) = body(r, kind);
     // Through a ring, the tool may also be a box cutting off the tube's outer part.
@@ -745,14 +740,23 @@ pub(super) fn faces(placed: &Placed, blend: Blend) -> f64 {
     2.0 * doubling(&g, 0.0, PI, density)
 }
 
-/// `fillets/surface-pair-matrix`: a placement from [`place`], united (the edge concave) or the
+/// The bodies [`place_kind`] draws whose faces are analytic, the first of its kinds.
+const ANALYTIC_BODIES: usize = 5;
+
+/// `fillets/surface-pair-matrix`: a placement from [`place_kind`], united (the edge concave) or the
 /// tool cut from the body (convex), rounded by r, chamfered by r, or chamfered r along the body
 /// and r/2 along the tool, with r from 0.6 to 1 of a quarter of the least radius of curvature of
 /// both faces near the crossing and of the edge, and at most 1; on a face swept from a loop,
 /// rounded only. Judged by the truth; the volume by the tube formula, the base's by [`shared`],
-/// and the area by [`result_area`].
-pub(super) fn surface_pair_matrix(r: &mut Rng) -> Drawn {
-    let mut placed = place(r);
+/// and the area by [`result_area`]. A round takes every body in turn, and a chamfer, under
+/// `chamfers/surface-pair-matrix`, every analytic one with its one distance and two.
+pub(super) fn surface_pair_matrix(r: &mut Rng, fillet: bool) -> Drawn {
+    let [kind, cut] = if fillet {
+        [r.turn(11), 0]
+    } else {
+        r.turns([ANALYTIC_BODIES, 2])
+    };
+    let mut placed = place_kind(r, kind as u64);
     let union = r.next_u64().is_multiple_of(2);
     placed.pair.join = if union { Join::Union } else { Join::Difference };
     let quarter = 0.25 * placed.least.min(edge_radius(&placed.pair));
@@ -760,10 +764,10 @@ pub(super) fn surface_pair_matrix(r: &mut Rng) -> Drawn {
     // A chamfer on a loop face is left for later: its section's cuts, where a ray from the
     // chamfer's edge grazes the face, are not yet found steadily enough for the quadrature.
     let looped = placed.pair.a.lp().is_some() || placed.pair.b.lp().is_some();
-    let blend = match r.next_u64() % 3 {
-        _ if looped => Blend::Round(size),
-        0 => Blend::Round(size),
-        1 => Blend::Chamfer(size, size),
+    assert!(fillet || !looped, "a chamfer on an analytic body");
+    let blend = match (fillet, cut) {
+        (true, _) => Blend::Round(size),
+        (false, 0) => Blend::Chamfer(size, size),
         _ => Blend::Chamfer(size, 0.5 * size),
     };
     let t = r.range(0.0, 2.0 * PI);
@@ -787,7 +791,11 @@ pub(super) fn surface_pair_matrix(r: &mut Rng) -> Drawn {
         blend,
         t,
         placed.face,
-        "fillets/surface-pair-matrix",
+        if fillet {
+            "fillets/surface-pair-matrix"
+        } else {
+            "chamfers/surface-pair-matrix"
+        },
     );
     drawn.2.result_area = Some(result_area(&placed, blend));
     drawn
@@ -1134,10 +1142,11 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..32 {
             let mut r = Rng::new(seed);
-            let kinds = place(&mut Rng::new(seed)).kinds;
+            r.at_case(seed as usize / 2);
+            let kinds = place_kind(&mut Rng::new(seed), seed % 11).kinds;
             seen.insert(kinds);
             let started = std::time::Instant::now();
-            let (_, _, exact) = surface_pair_matrix(&mut r);
+            let (_, _, exact) = surface_pair_matrix(&mut r, seed % 2 == 0);
             let took = started.elapsed();
             eprintln!("{kinds:?}: {:.6} in {took:?}", exact.result_volume.unwrap());
         }

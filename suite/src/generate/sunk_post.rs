@@ -599,9 +599,10 @@ pub(super) const POST_FIGURES: [[f64; 2]; 3] = [
 /// parallel to its face and sunk into it; one call rounds the post's foot and the wall's foot
 /// either side, both concave, and they meet at the post's line into the wall, concave too: the
 /// rounds run to their edges' ends and are trimmed against each other, as the corner table has
-/// it for two named edges and a sharp edge of the same convexity. Volume and area exact.
+/// it for two named edges and a sharp edge of the same convexity. Volume and area exact. The leans
+/// are taken in turn.
 pub(super) fn post_sunk_into_a_leaning_wall(r: &mut Rng) -> Drawn {
-    let k = (r.next_u64() % LEANS.len() as u64) as usize;
+    let k = r.turn(LEANS.len());
     let p = config(k);
     let base = p.base();
     let exact = Exact {

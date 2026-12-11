@@ -970,10 +970,11 @@ impl TwoCalls {
 /// The cases drawn: the walls' rounds 0.8, the one call 0.4 or 0.7.
 const BARS: [Bar; 2] = [Bar { rw: 0.8, r: 0.4 }, Bar { rw: 0.8, r: 0.7 }];
 
-/// `fillets/crowned-bar-on-a-hub`: the bar's walls rounded beside the hub, then its end's top
-/// edge and its crown's side edges in one call, trimmed at the end corners. Exact.
+/// `fillets/crowned-bar-on-a-hub`: the bar's walls rounded beside the hub, then its end's top edge
+/// and its crown's side edges in one call, trimmed at the end corners. Exact. The two radii are
+/// taken in turn.
 pub(super) fn crowned_bar_one_call(rg: &mut Rng) -> Drawn {
-    let k = (rg.next_u64() % BARS.len() as u64) as usize;
+    let k = rg.turn(BARS.len());
     let c = BARS[k];
     let [v, a] = BAR_FIGURES[k];
     let base = Bar::base();
@@ -1076,8 +1077,9 @@ fn three_calls(rg: &mut Rng, c: &TwoCalls) -> Vec<Step> {
 /// `fillets/crowned-bar-on-a-hub`, in two calls after the walls': the end's top edge, then the
 /// crown's side edges, whose chain runs on across the end's round and down the end. Exact below
 /// r_a; at r_a the ball stands still where it turns, and so a hair under it: at the limit, Formed.
+/// The radii are taken in turn.
 pub(super) fn crowned_bar_two_calls(rg: &mut Rng) -> Drawn {
-    let k = (rg.next_u64() % TWOS.len() as u64) as usize;
+    let k = rg.turn(TWOS.len());
     let c = TWOS[k];
     let [v, a] = TWO_FIGURES[k];
     let base = Bar::base();

@@ -628,12 +628,12 @@ pub(super) fn kinked_arcs(rng: &mut Rng, index: usize) -> Drawn {
 /// by `τ` from 1° to 5°, out (a convex apex, the far corners turning 90° − τ/2) or in (a concave
 /// apex where the ball swings τ, the far corners turning 90° + τ/2), its top loop rounded `r` with
 /// every edge named. Removed `= S·L − Σ 2 tan(turn/2)·S·x̄` over the crossed corners `+ τ·S·x̄`
-/// at a swing.
+/// at a swing. The apex out and in are taken in turn.
 pub(super) fn slight_corners(rng: &mut Rng) -> Drawn {
     let (w, d, h) = (rng.range(14.0, 18.0), rng.range(8.0, 12.0), 6.0);
     let r = rng.range(0.8, 1.5);
     let tau = rng.range(1.0, 5.0).to_radians();
-    let out = rng.next_u64().is_multiple_of(2);
+    let out = rng.turn(2) == 0;
     let e = w / 2.0 * (tau / 2.0).ptan();
     let apex = [w / 2.0, if out { d + e } else { d - e }];
     let pts = [[0.0, 0.0], [w, 0.0], [w, d], apex, [0.0, d]];
@@ -1033,7 +1033,8 @@ mod tests {
     fn slight_corners_meet_their_slices() {
         let mut rng = Rng::new(13);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..30 {
+        for case in 0..30 {
+            rng.at_case(case);
             let (base, want, e) = slight_corners(&mut rng);
             let Shape::Prim(Primitive::Extrude {
                 profile, height: h, ..

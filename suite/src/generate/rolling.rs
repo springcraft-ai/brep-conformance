@@ -64,7 +64,7 @@ fn two_rounds(
 /// two make an S-curve; in a third the rounds exactly meet; in the rest they stay clear. Two convex
 /// corners cannot do this: a first round that fits leaves room before it for any second one
 /// small enough to land on it. The result is the prism on the loop the rounds leave, worked in the
-/// profile: circle tangency, times the height.
+/// profile: circle tangency, times the height. The concave round's three radii are taken in turn.
 pub(super) fn onto_an_earlier_round_prism(r: &mut Rng) -> Drawn {
     loop {
         let (t, s, arm) = (r.range(4.0, 7.0), r.range(2.0, 3.5), r.range(5.0, 9.0));
@@ -80,7 +80,7 @@ pub(super) fn onto_an_earlier_round_prism(r: &mut Rng) -> Drawn {
         let (inner, outer) = ([arm, t], [w, t]);
         // The convex round fits the arm t thick; the concave one is drawn against the step.
         let ro = t * r.range(0.15, 0.45);
-        let ri = match r.next_u64() % 3 {
+        let ri = match r.turn(3) {
             0 => (s - ro) * r.range(0.3, 0.95),
             1 => s - ro,
             _ => (s - ro) + r.range(0.3, 1.5),
@@ -130,11 +130,13 @@ pub(super) fn onto_an_earlier_round_prism(r: &mut Rng) -> Drawn {
 /// round reaches past the far side the two regions overlap; where the sides beside AB lean apart
 /// at 120° they overlap too, and a draw is kept only where the second round's arc crosses the
 /// first's and nothing else, so that the trim closes. The result is the prism on the loop the
-/// rounds leave, worked in the profile by circle tangency and the circles' crossing.
+/// rounds leave, worked in the profile by circle tangency and the circles' crossing. The sides
+/// upright and leaning, on a prism and in a pocket, are taken in turn.
 pub(super) fn onto_an_earlier_round_short_side(r: &mut Rng) -> Drawn {
+    let [leans, inside] = r.turns([2, 2]);
     loop {
         let len = r.range(1.5, 3.0);
-        let lean = r.next_u64().is_multiple_of(2);
+        let lean = leans == 1;
         let r1 = len
             * if lean {
                 r.range(1.3, 1.6)
@@ -147,7 +149,7 @@ pub(super) fn onto_an_earlier_round_short_side(r: &mut Rng) -> Drawn {
             lean,
             r1,
             r2,
-            pocket: r.next_u64().is_multiple_of(2),
+            pocket: inside == 1,
             a_first: r.next_u64().is_multiple_of(2),
         };
         if side.rounded().is_none() {
@@ -281,9 +283,10 @@ type Pair = ([f64; 2], [f64; 2]);
 
 /// A turned part's meridian, counter-clockwise from the axis, and the corners off the axis two
 /// rounds may take, each with the next corner along: a shoulder between two cylinders, a cone
-/// running into a cylinder, a ball's cap on a cylinder, and a blind bore's mouth and floor.
+/// running into a cylinder, a ball's cap on a cylinder, and a blind bore's mouth and floor. Taken
+/// in turn.
 fn meridian(r: &mut Rng) -> (Vec<Seg>, Vec<Pair>) {
-    match r.next_u64() % 4 {
+    match r.turn(4) {
         0 => {
             let (big, small) = (r.range(6.0, 10.0), r.range(2.5, 4.5));
             let (h1, h2) = (r.range(3.0, 6.0), r.range(9.0, 13.0));
@@ -418,10 +421,12 @@ pub(super) fn onto_an_earlier_round_turned(r: &mut Rng) -> Drawn {
 /// its outer rim rounded about a circle `√((ρ − r)² − r²)` out from the tube's centre. The
 /// result is the meridian with that corner rounded or cut, turned; a chamfer's cut is the cone
 /// through its two contact circles, each the straight distance from the edge. Pappus gives its
-/// area from the meridian.
-pub(super) fn turned_rim(r: &mut Rng) -> FeatureDraw {
+/// area from the meridian. The sphere and the torus are taken in turn, and a chamfer's one distance
+/// and two.
+pub(super) fn turned_rim(r: &mut Rng, fillet: bool) -> FeatureDraw {
+    let [ball, cut] = r.turns([2, 2]);
     loop {
-        let (lp, corner, rho) = if r.next_u64().is_multiple_of(2) {
+        let (lp, corner, rho) = if ball == 0 {
             let big = r.range(6.0, 12.0);
             let lp = vec![
                 Seg::Line {
@@ -464,9 +469,9 @@ pub(super) fn turned_rim(r: &mut Rng) -> FeatureDraw {
         let size = rho * r.range(0.08, 0.3);
         let phi = r.range(0.0, TAU);
         let edge = turned(corner, phi);
-        let (act, done, radii, points) = match r.next_u64() % 3 {
-            0 => (Act::Fillet, plane::round(&lp, at, size), vec![], vec![edge]),
-            1 => (
+        let (act, done, radii, points) = match (fillet, cut) {
+            (true, _) => (Act::Fillet, plane::round(&lp, at, size), vec![], vec![edge]),
+            (false, 0) => (
                 Act::Chamfer,
                 plane::chamfer(&lp, at, size, size),
                 vec![],
@@ -490,7 +495,11 @@ pub(super) fn turned_rim(r: &mut Rng) -> FeatureDraw {
         let want = revolved(done);
         let exact = Exact {
             result_area: Some(want.area()),
-            variant: Some("fillets/turned-rim-on-a-sphere-spheroid-or-torus"),
+            variant: Some(if fillet {
+                "fillets/turned-rim-on-a-sphere-spheroid-or-torus"
+            } else {
+                "chamfers/turned-rim-on-a-sphere-spheroid-or-torus"
+            }),
             ..Default::default()
         };
         let feature = blend(act, points, size, radii);
@@ -546,9 +555,11 @@ impl Spheroid {
 /// θ where `c·sin θ − r·n_z(θ) = c/2 + r`, found by Brent's method. A chamfer's contacts lie the
 /// straight distance from the rim along the flat and on the spheroid, the latter by Brent's method,
 /// and its cut is the cone through the two contact circles. The result is the meridian so cut,
-/// turned: Pappus gives its volume and area from the meridian.
-pub(super) fn spheroid_cap_rim(r: &mut Rng) -> FeatureDraw {
-    let (a, c) = [(3.0, 2.0), (2.0, 3.0), (2.0, 2.0)][(r.next_u64() % 3) as usize];
+/// turned: Pappus gives its volume and area from the meridian. The three spheroids are taken in
+/// turn, and a chamfer's one distance and two.
+pub(super) fn spheroid_cap_rim(r: &mut Rng, fillet: bool) -> FeatureDraw {
+    let [shape, cut] = r.turns([3, 2]);
+    let (a, c) = [(3.0, 2.0), (2.0, 3.0), (2.0, 2.0)][shape];
     let sp = Spheroid { a, c };
     let h = c / 2.0;
     let t0 = FRAC_PI_6;
@@ -563,8 +574,7 @@ pub(super) fn spheroid_cap_rim(r: &mut Rng) -> FeatureDraw {
         0 => 0.3,
         _ => r.range(0.15, 0.35),
     };
-    let kind = r.next_u64() % 3;
-    let (lp, feature) = if kind == 0 {
+    let (lp, feature) = if fillet {
         let th = crate::swept::brent(
             |t| sp.point(t)[1] - size * sp.normal(t)[1] - (h + size),
             t0,
@@ -592,7 +602,7 @@ pub(super) fn spheroid_cap_rim(r: &mut Rng) -> FeatureDraw {
         (lp, blend(Act::Fillet, vec![edge], size, vec![]))
     } else {
         // The first distance along the flat, the second on the spheroid.
-        let (d1, d2) = if kind == 1 {
+        let (d1, d2) = if cut == 0 {
             (size, size)
         } else {
             (size, size * r.range(0.4, 0.9))
@@ -619,7 +629,7 @@ pub(super) fn spheroid_cap_rim(r: &mut Rng) -> FeatureDraw {
             sp.arc(th, FRAC_PI_2),
             axis,
         ];
-        let feature = if kind == 1 {
+        let feature = if cut == 0 {
             blend(Act::Chamfer, vec![edge], d1, vec![])
         } else {
             let face = turned([corner[0] - 1.5 * d1, h], phi);
@@ -642,7 +652,11 @@ pub(super) fn spheroid_cap_rim(r: &mut Rng) -> FeatureDraw {
     let exact = Exact {
         result_volume: Some(want.volume()),
         result_area: Some(want.area()),
-        variant: Some("fillets/turned-rim-on-a-sphere-spheroid-or-torus"),
+        variant: Some(if fillet {
+            "fillets/turned-rim-on-a-sphere-spheroid-or-torus"
+        } else {
+            "chamfers/turned-rim-on-a-sphere-spheroid-or-torus"
+        }),
         ..Default::default()
     };
     (revolved(base), feature, want.into(), exact)
@@ -738,17 +752,17 @@ fn top_edge_taken(act: Act, size: f64) -> (Shape, f64, f64) {
     }
 }
 
-/// A box with a hole of ⌀1.6 along x, or a cube void of 1, wholly in what a chamfer of 4 or a
-/// fillet of 8 on its top edge at y = 0 takes away: the hole or void goes with the wedge, and the
-/// result is the box blended as if it had none.
-pub(super) fn removes_a_hole_in_its_wedge(r: &mut Rng) -> Drawn {
-    let (act, size) = if r.next_u64().is_multiple_of(2) {
-        (Act::Chamfer, 4.0)
-    } else {
+/// A box with a hole of ⌀1.6 along x, or a cube void of 1, taken in turn, wholly in what a chamfer
+/// of 4 or a fillet of 8 on its top edge at y = 0 takes away: the hole or void goes with the wedge,
+/// and the result is the box blended as if it had none.
+pub(super) fn removes_a_hole_in_its_wedge(r: &mut Rng, fillet: bool) -> Drawn {
+    let (act, size) = if fillet {
         (Act::Fillet, 8.0)
+    } else {
+        (Act::Chamfer, 4.0)
     };
     let (shift, y) = (r.range(-0.1, 0.1), r.range(-0.1, 0.1));
-    let gone: Primitive = if r.next_u64().is_multiple_of(2) {
+    let gone: Primitive = if r.turn(2) == 0 {
         rod_x(1.2 + y, 18.8 + y, -1.0, 41.0, 0.8)
     } else {
         let lo = [20.0 + 10.0 * shift, 0.7 + y, 18.3 + y];
@@ -761,7 +775,11 @@ pub(super) fn removes_a_hole_in_its_wedge(r: &mut Rng) -> Drawn {
         result_volume: Some(volume),
         result_area: Some(area),
         chain: Some(vec![Step::Act(blend(act, vec![point], size, vec![]))]),
-        variant: Some("fillets/removes-a-hole-in-its-wedge"),
+        variant: Some(if fillet {
+            "fillets/removes-a-hole-in-its-wedge"
+        } else {
+            "chamfers/removes-a-hole-in-its-wedge"
+        }),
         ..Default::default()
     };
     (base, want, exact)
@@ -796,7 +814,8 @@ pub(super) fn edge_named_twice(r: &mut Rng) -> FeatureDraw {
 /// turned, the meridian's rectangle `ε` wide and the half disc beside it, a spindle torus's outer
 /// part. `V = πR²H − 2π(R − x̄)·r²(1 − π/4)`, `x̄` the section's centroid in from the wall.
 /// Filleted a part in 10⁷ under, within `10·ε` of the radius, a build may meet the dome instead.
-pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
+/// A fillet's three radii are taken in turn.
+pub(super) fn rim_takes_the_whole_end(r: &mut Rng, fillet: bool) -> FeatureDraw {
     let big = r.range(4.0, 12.0);
     let h = big * r.range(2.0, 2.5);
     let phi = r.range(0.0, TAU);
@@ -819,7 +838,7 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
         let ball = sphere([0.0, 0.0, h - big], big);
         (Shape::bool(Op::Union, stem(h - big), ball), v, a)
     };
-    let kind = r.next_u64() % 4;
+    let kind = if fillet { 1 + r.turn(3) } else { 0 };
     let mut limit_shape = None;
     let (act, size, want, volume, area) = match kind {
         0 => {
@@ -890,7 +909,11 @@ pub(super) fn rim_takes_the_whole_end(r: &mut Rng) -> FeatureDraw {
     let exact = Exact {
         result_volume: Some(volume),
         result_area: Some(area),
-        variant: Some("fillets/rim-blend-takes-the-whole-end"),
+        variant: Some(if fillet {
+            "fillets/rim-blend-takes-the-whole-end"
+        } else {
+            "chamfers/rim-blend-takes-the-whole-end"
+        }),
         // At the radius, or 10⁻⁷ of it under where that is within `10·ε`, the blend takes the
         // whole end: either answer.
         at_limit: (kind < 2 || (kind == 3 && super::inside_the_band(big * 1e-7)))
@@ -928,7 +951,7 @@ pub(super) fn rim_past_the_radius(r: &mut Rng) -> FeatureDraw {
 /// An L prism, legs 40 × 10 and 10 × 30, 20 high, the top edge of its inner face y = 10 chamfered
 /// or filleted. That edge ends on the other inner face, x = 10, which grows by the blend's end
 /// section: `V = 12000 − 30·S`, the section `S` along the 30 of the edge.
-pub(super) fn edge_ending_at_an_inner_corner(r: &mut Rng) -> FeatureDraw {
+pub(super) fn edge_ending_at_an_inner_corner(r: &mut Rng, chamfer: bool) -> FeatureDraw {
     let pts = [
         [0.0, 0.0],
         [40.0, 0.0],
@@ -939,7 +962,6 @@ pub(super) fn edge_ending_at_an_inner_corner(r: &mut Rng) -> FeatureDraw {
     ];
     let base = extruded(plane::sharp(&pts), 20.0);
     let size = r.range(0.5, 4.0);
-    let chamfer = r.next_u64().is_multiple_of(2);
     let along_x = Frame {
         origin: [10.0, 0.0, 0.0],
         x: [0.0, 1.0, 0.0],
@@ -972,7 +994,11 @@ pub(super) fn edge_ending_at_an_inner_corner(r: &mut Rng) -> FeatureDraw {
     let exact = Exact {
         result_volume: Some(12000.0 - 30.0 * section),
         result_area: Some(4000.0 - 60.0 * size + 30.0 * face),
-        variant: Some("chamfers/edge-ending-at-an-inner-corner"),
+        variant: Some(if chamfer {
+            "chamfers/edge-ending-at-an-inner-corner"
+        } else {
+            "fillets/edge-ending-at-an-inner-corner"
+        }),
         ..Default::default()
     };
     let point = [r.range(15.0, 35.0), 10.0, 20.0];
@@ -999,10 +1025,11 @@ fn ridden(r: f64, g: f64) -> (f64, f64, f64) {
 /// A wall standing `g` back from a low ledge's front edge, its foot in front rounded by `r`: with
 /// `g` under `r` the ball rides the ledge's front rim all along, a hair under `r`, at `r` or past
 /// it. On a ledge 10 × 4 × 30 with a wall 4 × 6 × 20, `V = 1680 + 20·S` with the section `S` of
-/// [`ridden`]; on a disc with a boss standing on it, turned, by Pappus.
+/// [`ridden`]; on a disc with a boss standing on it, turned, by Pappus. The kinds are taken in
+/// turn.
 pub(super) fn rides_a_rim_along_its_edge(r: &mut Rng) -> Drawn {
     let rad = r.range(1.5, 3.0);
-    let kind = r.next_u64() % 4;
+    let kind = r.turn(4) as u64;
     let g = rad
         * match kind {
             0 => r.range(0.3, 0.7),
@@ -1095,10 +1122,10 @@ fn ridden_meridian(disc: f64, g: f64, rad: f64) -> Vec<Seg> {
 
 /// [`rides_a_rim_along_its_edge`] turned: a disc of radius `R` 4 thick with a boss `g` inside its
 /// rim, 6 higher, the boss's foot rounded by `r`. Pappus gives the result's area from the
-/// meridian.
+/// meridian. The kinds are taken in turn.
 pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
     let rad = r.range(1.5, 3.0);
-    let kind = r.next_u64() % 4;
+    let kind = r.turn(4) as u64;
     let g = rad
         * match kind {
             0 => r.range(0.3, 0.7),
@@ -1143,10 +1170,10 @@ pub(super) fn rides_a_rim_turned(r: &mut Rng) -> FeatureDraw {
 /// turned inside out: the rectangle `h` along the top and `g` down the front less the disc's part
 /// in it, the top in the wall's place and the front in the floor's; with `g ≥ r` the plain
 /// round's. On a slab 12 × 30 × 6 with a block 8 × 20 × `g` flush with its back,
-/// `V = 2160 + 160g − 20·S`; on a disc with a boss, turned, by Pappus.
+/// `V = 2160 + 160g − 20·S`; on a disc with a boss, turned, by Pappus. The kinds are taken in turn.
 pub(super) fn rides_a_rim_inside(r: &mut Rng) -> Drawn {
     let rad = r.range(1.5, 3.0);
-    let kind = r.next_u64() % 4;
+    let kind = r.turn(4) as u64;
     let g = rad
         * match kind {
             0 => r.range(0.3, 0.7),
@@ -1247,10 +1274,11 @@ fn ridden_inside_meridian(disc: f64, boss: f64, g: f64, rad: f64) -> Vec<Seg> {
 
 /// [`rides_a_rim_inside`] turned: a disc of radius `R` 6 thick with a boss 3 inside its rim
 /// standing `g` on it, the boss's top rim rounded by `r`, the ball inside riding the boss's foot
-/// where `g` is under `r`. Pappus gives the result's volume and area from the meridian.
+/// where `g` is under `r`. Pappus gives the result's volume and area from the meridian. The kinds
+/// are taken in turn.
 pub(super) fn rides_a_rim_inside_turned(r: &mut Rng) -> FeatureDraw {
     let rad = r.range(1.5, 3.0);
-    let kind = r.next_u64() % 4;
+    let kind = r.turn(4) as u64;
     let g = rad
         * match kind {
             0 => r.range(0.3, 0.7),
@@ -1326,12 +1354,13 @@ pub(super) fn balls_about_a_disc(centre: Vec3, eps: f64, r: f64) -> Primitive {
 /// or a part in a million or a thousand under it, which the chain families never draw. At `r = ρ`
 /// the ball's centre stands still at each corner, which closes with a ball. The result is the
 /// prism to `h − r` and the inset prism, of corner radius `ρ − r`, swelled by `r` above it:
-/// `V = A(h − r) + A′r + πr²L′/4 + 2πr³/3`, `S = A + L(h − r) + A′ + πrL′/2 + 2πr²`.
+/// `V = A(h − r) + A′r + πr²L′/4 + 2πr³/3`, `S = A + L(h − r) + A′ + πrL′/2 + 2πr²`. The kinds are
+/// taken in turn.
 pub(super) fn corner_radius_equals_round(r: &mut Rng) -> FeatureDraw {
     let pts = convex_polygon(r);
     let n = pts.len();
     let rho = round_limit(&pts) * r.range(0.4, 1.0);
-    let kind = r.next_u64() % 3;
+    let kind = r.turn(3) as u64;
     let rad = rho
         * match kind {
             0 => 1.0,
@@ -1433,11 +1462,13 @@ fn swelled_by_a_frustum(core: &[[f64; 2]], z0: f64, z1: f64, r0: f64, r1: f64) -
 /// `d < ρ` or at `d = ρ`, where each corner's cone runs to its apex on the corner's axis. The top
 /// at depth `s` is the core polygon swelled by `ρ − s`, so
 /// `V = A·h − (d²/2)(L + 2π(ρ − d/3))`, `L` the core's perimeter, the straight run; or a rounded
-/// pocket through a plate, its rim chamfered, `V = V₀ − (d²/2)(L + 2π(ρ + d/3))`.
+/// pocket through a plate, its rim chamfered, `V = V₀ − (d²/2)(L + 2π(ρ + d/3))`. The pocket every
+/// third case, and the prism's two distances, are taken in turn.
 pub(super) fn chamfered_top_loop(r: &mut Rng) -> FeatureDraw {
     let variant = Some("chamfers/top-loop-of-a-rounded-prism");
     let root2 = SQRT_2;
-    if r.next_u64().is_multiple_of(3) {
+    let [pocket, apex] = r.turns([3, 2]);
+    if pocket == 0 {
         let (w, dp, t) = (60.0, 40.0, 10.0);
         let (cw, cd) = (r.range(18.0, 28.0), r.range(4.0, 8.0));
         let rho = r.range(2.0, 4.0);
@@ -1500,7 +1531,7 @@ pub(super) fn chamfered_top_loop(r: &mut Rng) -> FeatureDraw {
     let pts = convex_polygon(r);
     let n = pts.len();
     let rho = round_limit(&pts) * r.range(0.4, 1.0);
-    let d = if r.next_u64().is_multiple_of(2) {
+    let d = if apex == 0 {
         rho
     } else {
         rho * r.range(0.2, 0.9)
@@ -1655,13 +1686,14 @@ impl Polytope {
 /// over the core's edges of their length times half the angle between their faces' normals (J.
 /// Steiner, 1840; see R. Schneider, *Convex Bodies: The Brunn–Minkowski Theory*, 2nd ed., 2014,
 /// §4.2). The octahedron `|x| + |y| + |z| ≤ 10`, four faces at a corner; a pyramid whose apex no
-/// ball fits, so its core is a hip roof; and a parallelepiped with no square corner.
+/// ball fits, so its core is a hip roof; and a parallelepiped with no square corner. The kinds are
+/// taken in turn.
 pub(super) fn every_edge_of_a_convex_polyhedron(r: &mut Rng) -> Drawn {
     let plane_through = |n: Vec3, p: Vec3| {
         let n = unit_3(n);
         (n, dot3(n, p))
     };
-    let (planes, rad): (Vec<(Vec3, f64)>, f64) = match r.next_u64() % 3 {
+    let (planes, rad): (Vec<(Vec3, f64)>, f64) = match r.turn(3) {
         0 => {
             let a = r.range(8.0, 12.0);
             let mut out = Vec::new();
@@ -1958,12 +1990,13 @@ fn sharp_round_area_change(r: f64, len: f64, crossed: f64, swung: f64) -> f64 {
 /// A block with a square pocket, its upright corners rounded ρ in a first call (ρ = 0 leaves them
 /// sharp), then its top rim rounded `r`. The rim's ball rolls round each concave corner, about a
 /// torus of major radius `ρ + r`, a horn torus at ρ = 0 where it swings round the sharp edge:
-/// removed `= (4a − (8 − 2π)ρ)·r²(1 − π/4) + π·r³(5/3 − π/2)` for every ρ.
+/// removed `= (4a − (8 − 2π)ρ)·r²(1 − π/4) + π·r³(5/3 − π/2)` for every ρ. The four corner radii
+/// are taken in turn.
 pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
     let (w, a, depth) = (20.0, r.range(9.0, 11.0), r.range(3.5, 5.0));
     let h = 10.0;
     let rad = r.range(1.0, 2.0);
-    let rho = [0.0, 0.5, 1.5, 3.0][(r.next_u64() % 4) as usize] * a / 10.0;
+    let rho = [0.0, 0.5, 1.5, 3.0][r.turn(4)] * a / 10.0;
     let lo = [(w - a) / 2.0; 2];
     let hi = [(w + a) / 2.0; 2];
     let pocket_pts = rect(lo, hi);
@@ -2031,17 +2064,16 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
 /// top rim, now one tangent chain round that round's arc, rounded `r`: in two calls, or with
 /// `ρ = r` in one, where by the odd-edge rule the concave upright is made first. The rim runs to
 /// the inner legs' ends at the convex corners, where it is cut by their end faces. The result, its
-/// volume and its area are [`l_rim_over_round`]'s with both legs `w` long.
-fn after_a_concave_round(r: &mut Rng) -> (Primitive, Vec<Step>, Feature, Shape, f64, f64) {
+/// volume and its area are [`l_rim_over_round`]'s with both legs `w` long. Where `equal`, `ρ = r`.
+fn after_a_concave_round(
+    r: &mut Rng,
+    equal: bool,
+) -> (Primitive, Vec<Step>, Feature, Shape, f64, f64) {
     let w = r.range(18.0, 22.0);
     let t = w * r.range(0.45, 0.55);
     let h = r.range(8.0, 12.0);
     let rad = r.range(1.0, 2.0);
-    let rho = if r.next_u64().is_multiple_of(2) {
-        rad
-    } else {
-        r.range(0.8, 2.5)
-    };
+    let rho = if equal { rad } else { r.range(0.8, 2.5) };
     let (base, want, volume, area) = l_rim_over_round(w, w, t, h, rho, rad);
     let z = h * r.range(0.3, 0.7);
     let upright = blend(Act::Fillet, vec![[t, t, z]], rho, vec![]);
@@ -2107,9 +2139,9 @@ pub(super) fn l_rim_over_round(
     (base, want, volume, area)
 }
 
-/// [`after_a_concave_round`] in two calls.
+/// [`after_a_concave_round`] in two calls, at equal radii and a drawn ρ taken in turn.
 pub(super) fn rim_after_a_concave_round(r: &mut Rng) -> Drawn {
-    let (base, steps, _, want, volume, area) = after_a_concave_round(r);
+    let (base, steps, _, want, volume, area) = after_a_concave_round(r, r.turn(2) == 0);
     let exact = Exact {
         result_volume: Some(volume),
         result_area: Some(area),
@@ -2122,22 +2154,14 @@ pub(super) fn rim_after_a_concave_round(r: &mut Rng) -> Drawn {
 
 /// [`after_a_concave_round`] in one call, its upright and both rim edges named at one radius.
 pub(super) fn rim_after_a_concave_round_at_once(r: &mut Rng) -> FeatureDraw {
-    loop {
-        let (base, steps, one, want, volume, area) = after_a_concave_round(r);
-        let Some(Step::Act(first)) = steps.first() else {
-            unreachable!()
-        };
-        if first.size != one.size {
-            continue;
-        }
-        let exact = Exact {
-            result_volume: Some(volume),
-            result_area: Some(area),
-            variant: Some("fillets/rim-after-a-concave-round"),
-            ..Default::default()
-        };
-        return (base, one, want, exact);
-    }
+    let (base, _, one, want, volume, area) = after_a_concave_round(r, true);
+    let exact = Exact {
+        result_volume: Some(volume),
+        result_area: Some(area),
+        variant: Some("fillets/rim-after-a-concave-round"),
+        ..Default::default()
+    };
+    (base, one, want, exact)
 }
 
 /// The middle of each side of the closed polygon `pts`, at height `z`: one point naming each edge
@@ -2160,13 +2184,13 @@ fn mids(pts: &[[f64; 2]], z: f64) -> Vec<Vec3> {
 /// n_swung·(π/4)·r³(5/3 − π/2)`, and a foot adds what a rim removes. A sharp corner ends a
 /// tangent chain, so the call names every edge of the loop or run, by its middle. The area is
 /// the solid's less what [`sharp_round_area_change`] says, and a foot's two flush ends add a
-/// spandrel `S` each.
+/// spandrel `S` each. The kinds are taken in turn.
 pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
     let rad = r.range(1.0, 2.0);
     let (q, _) = spandrel(rad);
     let c = corner_term(rad);
     let variant = Some("fillets/sharp-chain-mixed-corners");
-    let (base, want, volume, area, point): (Shape, Shape, f64, f64, _) = match r.next_u64() % 4 {
+    let (base, want, volume, area, point): (Shape, Shape, f64, f64, _) = match r.turn(4) {
         0 => {
             let size = [r.range(8.0, 14.0), r.range(8.0, 14.0), r.range(5.0, 8.0)];
             let pts = rect([0.0, 0.0], [size[0], size[1]]);
@@ -2296,7 +2320,8 @@ mod tests {
     fn the_short_side_family_stays_clear_or_trims() {
         let mut rng = Rng::new(3);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..300 {
+        for case in 0..300 {
+            rng.at_case(case);
             let (_, want, _) = onto_an_earlier_round_short_side(&mut rng);
             let Shape::Prim(Primitive::Extrude { profile, .. }) = want else {
                 panic!("a prism");
@@ -2488,7 +2513,8 @@ mod tests {
     fn the_prism_family_lands_meets_and_stays_clear() {
         let mut rng = Rng::new(7);
         let (mut lands, mut meets, mut clear) = (0, 0, 0);
-        for _ in 0..60 {
+        for case in 0..60 {
+            rng.at_case(case);
             let (_, want, _) = onto_an_earlier_round_prism(&mut rng);
             let Shape::Prim(Primitive::Extrude { profile, .. }) = want else {
                 unreachable!()
@@ -2643,7 +2669,8 @@ mod tests {
     fn a_pocket_rim_round_takes_what_its_definition_does() {
         let mut rng = Rng::new(5);
         let mut checked = 0;
-        for _ in 0..12 {
+        for case in 0..12 {
+            rng.at_case(case);
             let (_, want, e) = pocket_rim_over_corner_rounds(&mut rng);
             let Some(steps) = &e.chain else {
                 unreachable!()
@@ -2737,7 +2764,8 @@ mod tests {
     fn a_pocket_rim_rounds_area_is_its_top_as_a_graph() {
         let mut rng = Rng::new(17);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..40 {
+        for case in 0..40 {
+            rng.at_case(case);
             let (base, _, e) = pocket_rim_over_corner_rounds(&mut rng);
             let Some(steps) = &e.chain else {
                 unreachable!()
@@ -2784,7 +2812,8 @@ mod tests {
     fn sharp_chains_areas_are_their_tops_as_graphs() {
         let mut rng = Rng::new(19);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..40 {
+        for case in 0..40 {
+            rng.at_case(case);
             let (base, _, e) = sharp_chain_mixed_corners(&mut rng);
             let Some([Step::Act(f)]) = e.chain.as_deref() else {
                 unreachable!()
@@ -2929,8 +2958,9 @@ mod tests {
     fn spheroid_caps_meet_their_closed_forms() {
         let mut rng = Rng::new(9);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..60 {
-            let (base, feature, want, exact) = spheroid_cap_rim(&mut rng);
+        for i in 0..60 {
+            rng.at_case(i / 2);
+            let (base, feature, want, exact) = spheroid_cap_rim(&mut rng, i % 2 == 0);
             let Primitive::Revolve { profile, .. } = &base else {
                 panic!("a turned cap");
             };
@@ -2985,8 +3015,9 @@ mod tests {
     fn turned_rims_state_their_face_by_face_area() {
         let mut rng = Rng::new(21);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..60 {
-            let (base, feature, _, exact) = turned_rim(&mut rng);
+        for i in 0..60 {
+            rng.at_case(i / 2);
+            let (base, feature, _, exact) = turned_rim(&mut rng, i % 2 == 0);
             let Primitive::Revolve { profile, .. } = &base else {
                 panic!("a turned part");
             };
@@ -3046,8 +3077,9 @@ mod tests {
         };
         let mut rng = Rng::new(23);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..60 {
-            let (base, feature, want, exact) = spheroid_cap_rim(&mut rng);
+        for i in 0..60 {
+            rng.at_case(i / 2);
+            let (base, feature, want, exact) = spheroid_cap_rim(&mut rng, i % 2 == 0);
             let (
                 Primitive::Revolve { profile: was, .. },
                 Shape::Prim(Primitive::Revolve { profile, .. }),
@@ -3143,7 +3175,8 @@ mod tests {
         assert!((kept - corner).abs() < 1e-12, "{kept} {corner}");
         let mut rng = Rng::new(31);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..40 {
+        for case in 0..40 {
+            rng.at_case(case);
             let (_, _, exact) = rides_a_rim_inside(&mut rng);
             let Some(Step::Act(act)) = exact.chain.as_ref().and_then(|c| c.first()) else {
                 panic!("one round");
@@ -3174,7 +3207,8 @@ mod tests {
     fn a_turned_inside_ride_states_its_volume_and_area() {
         let mut rng = Rng::new(37);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..40 {
+        for case in 0..40 {
+            rng.at_case(case);
             let (base, feature, _, exact) = rides_a_rim_inside_turned(&mut rng);
             let Primitive::Revolve { profile, .. } = &base else {
                 panic!("a turned part");
@@ -3217,7 +3251,8 @@ mod tests {
     fn a_turned_ride_states_its_face_by_face_area() {
         let mut rng = Rng::new(25);
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..40 {
+        for case in 0..40 {
+            rng.at_case(case);
             let (base, feature, _, exact) = rides_a_rim_turned(&mut rng);
             let Primitive::Revolve { profile, .. } = &base else {
                 panic!("a turned part");
@@ -3285,7 +3320,8 @@ mod tests {
         };
         let mut rng = Rng::new(27);
         let mut kinds = std::collections::BTreeSet::new();
-        for _ in 0..12 {
+        for case in 0..12 {
+            rng.at_case(case);
             let (base, _, exact) = rim_after_a_concave_round(&mut rng);
             let Some(chain) = &exact.chain else {
                 panic!("a chain");
@@ -3299,7 +3335,8 @@ mod tests {
             kinds.insert(upright.size == rim.size);
         }
         assert_eq!(kinds.len(), 2, "{kinds:?}");
-        for _ in 0..4 {
+        for case in 0..4 {
+            rng.at_case(case);
             let (base, feature, _, exact) = rim_after_a_concave_round_at_once(&mut rng);
             let area = sliced(&base.into(), feature.size, feature.size);
             let got = exact.result_area.unwrap();

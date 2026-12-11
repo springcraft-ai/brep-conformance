@@ -22,7 +22,7 @@ pub(super) fn post_on_a_ball(r: &mut Rng) -> (Primitive, Primitive, Exact) {
     let floor = 0.3 * big;
     let side = big * r.range(0.2, 0.5);
     let half = side / 2.0;
-    let (x0, y0) = match r.next_u64() % 4 {
+    let (x0, y0) = match r.turn(4) {
         0 => (-half, -half),
         1 => {
             // Off centre, its far corner well inside the circle where the floor meets the ball.
@@ -532,7 +532,7 @@ pub(super) fn post_foot_chamfer(r: &mut Rng) -> Drawn {
     let floor = 0.3 * big;
     let side = big * r.range(0.25, 0.45);
     let half = side / 2.0;
-    let x0 = match r.next_u64() % 3 {
+    let x0 = match r.turn(3) {
         0 => -half,
         1 => -big * r.range(0.1, 0.3),
         _ => [1e-2, 1e-3, 1e-6, 0.0][(r.next_u64() % 4) as usize],
@@ -584,7 +584,7 @@ pub(super) fn post_foot_chamfer(r: &mut Rng) -> Drawn {
             d,
             vec![],
         ))]),
-        variant: Some("fillets/posts-on-a-ball"),
+        variant: Some("chamfers/posts-on-a-ball"),
         // The wall's contact runs off the wall near each end: refused, or cut as if it ran on.
         at_limit: Some(AtLimit::Formed),
         ..Default::default()
@@ -1076,14 +1076,15 @@ pub(super) fn post_foot_round(r: &mut Rng) -> Drawn {
 /// plane of the wall it ends on: its edge is the section's nearest point to the axis square to
 /// the wall.
 pub(super) fn post_feet_round(r: &mut Rng) -> Drawn {
-    if r.next_u64().is_multiple_of(4) {
+    let [post, one] = r.turns([4, 2]);
+    if post == 3 {
         let big = r.range(5.0, 10.0);
         let k = big / 41.23;
         let walls: Vec<(Wall, f64)> = [Wall::XLow, Wall::YLow, Wall::XHigh, Wall::YHigh]
             .into_iter()
             .map(|w| (w, k * r.range(0.5, 1.3)))
             .collect();
-        let radii = r.next_u64().is_multiple_of(2);
+        let radii = one == 1;
         let walls: Vec<(Wall, f64)> = if radii {
             walls
         } else {
@@ -1099,12 +1100,12 @@ pub(super) fn post_feet_round(r: &mut Rng) -> Drawn {
     }
     let (big, floor, sq, top) = post_square(r);
     let side = sq.1[0] - sq.0[0];
-    let which: &[Wall] = match r.next_u64() % 3 {
+    let which: &[Wall] = match post {
         0 => &[Wall::XLow, Wall::YLow],
         1 => &[Wall::XLow, Wall::XHigh],
         _ => &[Wall::XLow, Wall::YLow, Wall::XHigh, Wall::YHigh],
     };
-    let radii = r.next_u64().is_multiple_of(2);
+    let radii = one == 1;
     let first = side * r.range(0.08, 0.125);
     let walls: Vec<(Wall, f64)> = which
         .iter()
@@ -1133,7 +1134,7 @@ pub(super) fn post_feet_round(r: &mut Rng) -> Drawn {
 pub(super) fn post_foot_kinds(r: &mut Rng) -> Drawn {
     let (big, floor, sq, top) = post_square(r);
     let rad = (sq.1[0] - sq.0[0]) * r.range(0.1, 0.125);
-    let how = match r.next_u64() % 3 {
+    let how = match r.turn(3) {
         0 => FootBlend::Radii,
         1 => FootBlend::Setback(rad * r.range(1.5, 3.0)),
         _ => {
@@ -1153,13 +1154,15 @@ pub(super) fn post_foot_kinds(r: &mut Rng) -> Drawn {
 /// the edge's ends, where the blend runs on and is cut by the side face: exact. The round is the
 /// turned section of [`Foot::fill`]; the chamfer and the conic take off the fan from the edge to
 /// their contacts with the circle's segment beyond the chord, the conic's corner where the wall's
-/// line meets the sphere's tangent at its contact.
-pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
+/// line meets the sphere's tangent at its contact. The wall's three places are taken in turn, with
+/// a round's two kinds.
+pub(super) fn hole_rim(r: &mut Rng, fillet: bool) -> Drawn {
+    let [at, conic] = r.turns([3, 2]);
     let big = r.range(5.0, 10.0);
     let floor = 0.3 * big;
     let side = big * r.range(0.25, 0.45);
     let half = side / 2.0;
-    let x0 = match r.next_u64() % 3 {
+    let x0 = match at {
         0 => -half,
         1 => -big * r.range(0.1, 0.3),
         _ => [1e-2, 1e-3, 1e-6, 0.0][(r.next_u64() % 4) as usize],
@@ -1197,7 +1200,12 @@ pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
     let base_a = 4.0 * PI * big * big - cap + walls + side * side;
     let dq = [q[0] - a[0], q[1] - a[1]];
     let line = |t: f64| ([a[0] + t * dq[0], a[1] + t * dq[1]], dq);
-    let (act, taken, sweep, radii, change) = match r.next_u64() % 3 {
+    let kind = match (fillet, conic) {
+        (true, 0) => 0,
+        (true, _) => 2,
+        (false, _) => 1,
+    };
+    let (act, taken, sweep, radii, change) = match kind {
         0 => (
             Act::Fillet,
             foot.fill(),
@@ -1240,7 +1248,11 @@ pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
             size,
             radii,
         ))]),
-        variant: Some("fillets/posts-on-a-ball"),
+        variant: Some(if fillet {
+            "fillets/posts-on-a-ball"
+        } else {
+            "chamfers/posts-on-a-ball"
+        }),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -1260,7 +1272,7 @@ pub(super) fn hole_rim(r: &mut Rng) -> Drawn {
 pub(super) fn hole_rims_past_their_limit(r: &mut Rng) -> Drawn {
     let big = r.range(5.0, 10.0);
     let k = big / 41.23;
-    let wrap = r.next_u64().is_multiple_of(2);
+    let wrap = r.turn(2) == 0;
     let (lo, hi, walls, rad): ([f64; 2], [f64; 2], &[Wall], f64) = if wrap {
         let cy = r.range(-1.0, 1.0) * k;
         (
@@ -1379,7 +1391,7 @@ pub(super) fn obround(half: f64, t: f64) -> ([f64; 2], [f64; 2], [f64; 2]) {
 /// its share of the disc, by the suite's quadrature over the obround; the blend's fill is the
 /// divergence theorem over the ring it fills, and its area the canal surface's element or the
 /// ruled chord's.
-pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
+pub(super) fn vane_on_a_crown(r: &mut Rng, round: bool) -> Drawn {
     let c = crown_centre();
     let up_from = (3.0 - c).patan2(100.0);
     let disc = Primitive::Revolve {
@@ -1436,7 +1448,6 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
     let disc_area = disc.area();
     let base = Shape::bool(Op::Union, Shape::from(disc), Shape::from(vane));
     let length = |half: f64| 2.0 * (66.0 + PI * half);
-    let round = r.next_u64().is_multiple_of(2);
     let crown_point = [0.0, 0.0, c];
     let (sweep, act, size, measures) = if round {
         let rad = 2.0;
@@ -1559,7 +1570,11 @@ pub(super) fn vane_on_a_crown(r: &mut Rng) -> Drawn {
         result_volume: Some(base_v + measures.fill),
         result_area: Some(area),
         truth: Some(truth),
-        variant: Some("fillets/posts-on-a-ball"),
+        variant: Some(if round {
+            "fillets/posts-on-a-ball"
+        } else {
+            "chamfers/posts-on-a-ball"
+        }),
         chain: Some(vec![Step::Act(super::rolling::blend(
             act,
             vec![lift(CROWN, p)],
@@ -1581,7 +1596,8 @@ mod tests {
     fn a_post_on_a_ball_shares_its_quadrature() {
         let mut rng = Rng::new(17);
         let mut jitter = Rng::new(3);
-        for _ in 0..6 {
+        for case in 0..6 {
+            rng.at_case(case);
             let (ball, post, exact) = post_on_a_ball(&mut rng);
             let both = Shape::bool(Op::Intersection, Shape::from(ball), Shape::from(post));
             let (lo, hi) = crate::oracle::bounds(&both).unwrap();
@@ -1750,7 +1766,10 @@ mod tests {
         let mut rng = Rng::new(8);
         let mut jitter = Rng::new(1);
         let mut draws: Vec<Drawn> = (0..2).map(|_| post_foot_chamfer(&mut rng)).collect();
-        draws.extend((0..6).map(|_| hole_rim(&mut rng)));
+        draws.extend((0..6).map(|i| {
+            rng.at_case(i / 2);
+            hole_rim(&mut rng, i % 2 == 0)
+        }));
         for (base, _, exact) in draws {
             let truth = exact.truth.unwrap();
             let Some(Step::Act(f)) = exact.chain.as_ref().and_then(|c| c.first()) else {
@@ -1814,8 +1833,14 @@ mod tests {
         let mut rng = Rng::new(5);
         let mut jitter = Rng::new(2);
         let mut draws: Vec<Drawn> = (0..2).map(|_| post_foot_round(&mut rng)).collect();
-        draws.extend((0..8).map(|_| post_feet_round(&mut rng)));
-        draws.extend((0..4).map(|_| post_foot_kinds(&mut rng)));
+        draws.extend((0..8).map(|case| {
+            rng.at_case(case);
+            post_feet_round(&mut rng)
+        }));
+        draws.extend((0..4).map(|case| {
+            rng.at_case(case);
+            post_foot_kinds(&mut rng)
+        }));
         let (mut exact_n, mut open_n) = (0, 0);
         for (base, _, exact) in draws {
             let Shape::Bool(_, ball, post) = &base else {
@@ -1921,7 +1946,7 @@ mod tests {
         let c = crown_centre();
         let (mut rounds, mut chamfers) = (0, 0);
         while rounds == 0 || chamfers == 0 {
-            let (base, _, exact) = vane_on_a_crown(&mut rng);
+            let (base, _, exact) = vane_on_a_crown(&mut rng, rounds == 0);
             let Some(Step::Act(f)) = exact.chain.as_ref().and_then(|c| c.first()) else {
                 panic!("one act");
             };
@@ -1972,10 +1997,11 @@ mod tests {
     /// of the blended wall's plane, for each kind of blend.
     #[test]
     fn a_hole_rims_truth_takes_nothing_past_the_side_faces() {
-        let mut rng = Rng::new(1 ^ crate::generate::fnv("blend-square-hole-rim-in-a-ball"));
+        let mut rng = Rng::new(1 ^ crate::generate::fnv("fillet-square-hole-rim-in-a-ball"));
         let mut acts = std::collections::BTreeSet::new();
-        for _ in 0..24 {
-            let (base, _, exact) = hole_rim(&mut rng);
+        for i in 0..24 {
+            rng.at_case(i / 2);
+            let (base, _, exact) = hole_rim(&mut rng, i % 2 == 0);
             let Step::Act(f) = &exact.chain.as_ref().unwrap()[0] else {
                 panic!("one act")
             };
