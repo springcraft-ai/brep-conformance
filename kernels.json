@@ -62,13 +62,13 @@
     },
     {
       "kernel": "kentron",
-      "version": "0.23.0",
+      "version": "0.24.0",
       "license": "AGPL-3.0-or-later",
       "source": "https://github.com/rsz269/kentron",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/rsz269/brep-conformance-kentron",
-        "commit": "7521799cb36d8494290ff47673e1db127249cee5",
+        "commit": "99a88b370da65763c9eb10ed8b07863bb69b3058",
         "license": "MIT",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/kentron-adapter"
