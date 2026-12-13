@@ -352,13 +352,27 @@ pub(super) fn round_dying_where_its_faces_touch(r: &mut Rng) -> Drawn {
 /// The pieces the variable round's limits are drawn in, along the centre's path.
 const PIECES: usize = 16;
 
+/// The angle about `w`'s axis of the centre of the ball whose radius `r` the edge point at angle
+/// `phi` sets. The contract stands that ball abreast of its chain point: its centre
+/// `(A + a cos θ, a sin θ, −a sin θ)`, with `a = A + r`, lies in the plane square to the edge at
+/// `phi`, whose tangent is along `(−sin φ, cos φ, −cos φ)`. So
+/// `2 cos φ sin θ − sin φ cos θ = (A / a) sin φ cos φ`, solved on the branch near `phi`.
+fn abreast(phi: f64, r: f64) -> f64 {
+    let (s, c) = phi.psin_cos();
+    let delta = s.patan2(2.0 * c);
+    // `delta` comes back in (−π, π]; the edge runs from π on, so take its turn nearest `phi`.
+    let delta = delta + TAU * ((phi - delta) / TAU).round();
+    delta + (A / (A + r) * s * c / (2.0 * c).hypot(s)).pasin()
+}
+
 /// [`round_dying_where_its_faces_touch`] by `fillet_variable`, its radius changing evenly with
 /// length along the edge from 1 to 2.5 (or 2.5 to 1), named from the tangent end or from the
 /// other. The contract fixes where the round meets each face: along the line where the foot of
-/// the ball's centre falls, the centre at edge angle θ standing `r(θ)` from both cylinders,
-/// `(A + (A + r) cos θ, (A + r) sin θ, −(A + r) sin θ)`, so it meets `w` at
-/// `(A + A cos θ, A sin θ, −(A + r) sin θ)` and `t` at `(A + A cos θ, (A + r) sin θ, −A sin θ)`,
-/// tangentially. The surface between is open within limits: at each point the result lies
+/// the ball's centre falls, the ball whose radius `r` the edge point at angle φ sets standing
+/// abreast of that point, its centre in the plane square to the edge there and `r` from both
+/// cylinders, `(A + (A + r) cos θ, (A + r) sin θ, −(A + r) sin θ)` with θ from [`abreast`]. So it
+/// meets `w` at `(A + A cos θ, A sin θ, −(A + r) sin θ)` and `t` at
+/// `(A + A cos θ, (A + r) sin θ, −A sin θ)`, tangentially. The surface between is open within limits: at each point the result lies
 /// between the edge rounded at the least and at the greatest radius the ball has within 2.5 (the
 /// larger radius) along the edge. The limits are drawn in pieces along the centre's path, each
 /// rounded at the least and at the greatest radius within 2.5 of the piece, and 0.25 more for the
@@ -422,9 +436,10 @@ pub(super) fn variable_dying(
     let side = if convex { 1.0 } else { -1.0 };
     let mut contacts = Vec::new();
     for k in 1..12 {
-        let th = PI + (hi - PI) * k as f64 / 12.0;
-        let rho = A + radius(edge_length(th));
-        let (s, c) = th.psin_cos();
+        let phi = PI + (hi - PI) * k as f64 / 12.0;
+        let r = radius(edge_length(phi));
+        let rho = A + r;
+        let (s, c) = abreast(phi, r).psin_cos();
         contacts.push(([A + A * c, A * s, -rho * s], [-c * side, -s * side, 0.0]));
         contacts.push(([A + A * c, rho * s, -A * s], [-c * side, 0.0, s * side]));
     }
@@ -609,6 +624,33 @@ mod tests {
                     assert!((on_w - A).abs() < 1e-12 || (on_t - A).abs() < 1e-12);
                 }
             }
+        }
+    }
+
+    /// The ball a chain point sets stands abreast of it: its centre lies in the plane square to the
+    /// edge there, `A + r` from both axes, and at the edge point itself where the radius is nil.
+    #[test]
+    fn the_ball_stands_abreast_of_its_chain_point() {
+        for r in [1.0, 1.7, 2.5] {
+            for k in 0..=40 {
+                let phi = PI + PI * k as f64 / 40.0;
+                let th = abreast(phi, r);
+                assert!((th - phi).abs() < FRAC_PI_2, "branch at {phi}: {th}");
+                let a = A + r;
+                let (s, c) = th.psin_cos();
+                let centre = [A + a * c, a * s, -a * s];
+                near("w", (centre[0] - A).hypot(centre[1]), a, 1e-14);
+                near("t", (centre[0] - A).hypot(centre[2]), a, 1e-14);
+                let (sp, cp) = phi.psin_cos();
+                let edge = [A + A * cp, A * sp, -A * sp];
+                let along = [-sp, cp, -cp];
+                let off: f64 = (0..3).map(|i| (centre[i] - edge[i]) * along[i]).sum();
+                near("square", off, 0.0, 1e-13);
+            }
+            // At the tangent end and at the far end the plane is the edge's own symmetry plane.
+            near("start", abreast(PI, r), PI, 1e-15);
+            near("end", abreast(TAU, r), TAU, 1e-15);
+            near("half", abreast(1.5 * PI, r), 1.5 * PI, 1e-15);
         }
     }
 

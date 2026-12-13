@@ -823,7 +823,8 @@ along the chain (`law`, default `linear`), from `r_from` at the chain's end near
 at the other end. Where the chain is the one edge, as it most often is, its ends are the edge's.
 Both radii must be positive, the ball must fit all along the chain, and `from` must be nearer one
 end of the chain than the other. A closed chain has no end, so there the radii must be equal, and
-the blend is `fillet`'s round at that radius. The ball touches each face along the line where the
+the blend is `fillet`'s round at that radius. The ball whose radius a chain point sets has its centre
+in the plane square to the chain at that point. The ball touches each face along the line where the
 foot of the ball's centre falls, and the blend meets each face there tangentially. The surface of
 the blend between those two lines is open within limits. The blend has no crease. A ball reaches no
 farther along the edge than its radius. So at each point along the edge, the result lies between the
