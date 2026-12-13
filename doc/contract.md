@@ -529,7 +529,9 @@ An adapter may do five things that are not a call of the kernel. No others are a
    kernel's own address for that edge or face: the nearest entity and its parameters there. It does
    this through the kernel's distance query at the contract's `10·ε`, and uses no number of its own.
    Where a kernel answers on one face and the point lies on several, as a point on an edge does, the
-   adapter does not choose between them: the call is `unsupported`.
+   adapter does not choose between them: the call is `unsupported`. Where a point lies on several
+   edges that run one along another, they are one edge of the solid: the adapter passes the
+   nearest, and the kernel answers.
 3. **The empty solid.** A kernel that has no empty solid says in its own way that a result is empty.
    The adapter reads that statement, and no other refusal, as the empty solid. The adapter itself
    answers queries on an empty solid: a volume of 0, no meetings of a ray, and every point outside.
