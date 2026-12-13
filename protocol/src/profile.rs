@@ -223,11 +223,14 @@ const GW: [f64; 5] = [
 /// its ends' heights.
 type Piece = (f64, f64, [f64; 4], [f64; 2]);
 
-/// A spline's pieces, by where its control points lie and what they are.
-type Polygon = (usize, Vec<[f64; 2]>, std::rc::Rc<Vec<Piece>>);
+/// A spline's pieces, by where its control points lie and the whole spline: its degree and knots
+/// shape the pieces as much as its control points do.
+type Polygon = (usize, Spline, std::rc::Rc<Vec<Piece>>);
 
 thread_local! {
-    /// The last splines' polygons, by where their control points lie and what they are.
+    /// The last splines' polygons, by where their control points lie and the whole spline. A freed
+    /// spline's buffer is reused, so where the points lie does not name a spline, nor do the
+    /// points alone.
     static POLYGONS: std::cell::RefCell<Vec<Polygon>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -440,8 +443,7 @@ impl Seg {
             let pieces = POLYGONS.with(|c| {
                 let mut c = c.borrow_mut();
                 let key = sp.ctrl.as_ptr() as usize;
-                if let Some((_, _, pieces)) =
-                    c.iter().find(|(k, ctrl, _)| *k == key && *ctrl == sp.ctrl)
+                if let Some((_, _, pieces)) = c.iter().find(|(k, kept, _)| *k == key && kept == sp)
                 {
                     return pieces.clone();
                 }
@@ -466,7 +468,7 @@ impl Seg {
                         })
                         .collect(),
                 );
-                c.insert(0, (key, sp.ctrl.clone(), pieces.clone()));
+                c.insert(0, (key, sp.clone(), pieces.clone()));
                 c.truncate(16);
                 pieces
             });
@@ -1244,6 +1246,53 @@ mod tests {
                 !p.contains([q[0] - left[0] * h, q[1] - left[1] * h]),
                 "out at {t}"
             );
+        }
+    }
+
+    #[test]
+    fn a_spline_over_other_knots_in_a_reused_buffer_is_crossed_by_its_own_pieces() {
+        // A 48-gon of radius 3 as a periodic degree-1 spline, over two knot vectors as a case of
+        // the suite draws it. The same points in the same buffer over other knots are another
+        // spline: the pieces kept for the first must not serve it. Each point lies 3e-4 in from or
+        // out past a side, at tenths of the way along it.
+        let n = 48;
+        let mut ctrl: Vec<[f64; 2]> = (0..n)
+            .map(|i| {
+                let a = TAU * i as f64 / n as f64;
+                [3.0 * a.pcos(), 3.0 * a.psin()]
+            })
+            .collect();
+        ctrl.push(ctrl[0]);
+        let points: Vec<([f64; 2], bool)> = (0..n)
+            .flat_map(|i| {
+                let (a, b) = (ctrl[i], ctrl[i + 1]);
+                let mid = TAU * (i as f64 + 0.5) / n as f64;
+                let out = [mid.pcos(), mid.psin()];
+                (1..10).flat_map(move |s| {
+                    let s = s as f64 / 10.0;
+                    [(-3e-4, true), (3e-4, false)].map(|(d, inside)| {
+                        let q = [0, 1].map(|k| a[k] + s * (b[k] - a[k]) + d * out[k]);
+                        (q, inside)
+                    })
+                })
+            })
+            .collect();
+        let uneven: Vec<f64> = (0..n + 3).map(|k| (k + k / 2) as f64).collect();
+        let even: Vec<f64> = (0..n + 3).map(|k| k as f64).collect();
+        let mut p = Profile {
+            loops: vec![vec![Seg::Spline(crate::model::Spline {
+                degree: 1,
+                knots: uneven,
+                ctrl,
+            })]],
+        };
+        for knots in [None, Some(even)] {
+            if let (Some(knots), Seg::Spline(sp)) = (knots, &mut p.loops[0][0]) {
+                sp.knots = knots;
+            }
+            for &(q, inside) in &points {
+                assert_eq!(p.contains(q), inside, "{q:?}");
+            }
         }
     }
 

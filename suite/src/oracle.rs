@@ -174,8 +174,9 @@ fn prim_bounds(p: &Primitive) -> Bounds {
 
 thread_local! {
     /// The last sweeps along a path that membership was asked of, by where their path lies and
-    /// their twist: building one carries its frame along the whole path, which a grid of points
-    /// must not repeat at every point.
+    /// their twist, each matched on its path and profile too: building one carries its frame
+    /// along the whole path, which a grid of points must not repeat at every point, and two sweeps
+    /// along one path may carry different profiles.
     static SWEEPS: std::cell::RefCell<Vec<(usize, u64, std::rc::Rc<PathSweep>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -186,7 +187,7 @@ fn swept(path: &PathCurve, profile: &Profile, twist: f64) -> std::rc::Rc<PathSwe
         let mut c = c.borrow_mut();
         if let Some((_, _, s)) = c
             .iter()
-            .find(|(p, t, s)| (*p, *t) == key && s.path == *path)
+            .find(|(p, t, s)| (*p, *t) == key && s.path == *path && s.profile == *profile)
         {
             return s.clone();
         }
