@@ -3,6 +3,107 @@
 Every release of the suite, newest first. [doc/versioning.md](doc/versioning.md) says what each
 number promises and what an entry records.
 
+## 3.0.2 (2026-12-13)
+
+Verdicts and scores on 3.0.1 stand, except on the two tests whose refusal the contract no longer
+requires, and on the five tests below: one whose truth no longer depends on which worker ran a case,
+one whose expected contacts now follow from the contract, one where two rounds' expected volumes
+were 6e-3 high, one whose hidden lines missed a change of visibility at a seam, and one that drew
+slots its closed form does not describe. Contract 3.0.2 says where `fillet_variable`'s ball stands,
+that a round wider than the earlier ones its chain runs on to is built, and corrects a rule's
+wording. A case page shows more of what a kernel did, and a pass by refusal records how long the
+refused call took.
+
+### Scoring
+
+Contract 3.0.2. [api.md](doc/api.md#fillet_variable) now says where `fillet_variable`'s ball
+stands: the ball whose radius a chain point sets has its centre in the plane square to the chain at
+that point. Before, the contract fixed the radius along the chain and where each ball touches the
+faces, but not which ball a chain point sets, so a variable round on curved faces had no one place
+to meet them.
+
+[api.md](doc/api.md#fillet) now decides whether a fillet's ball fits on the named edges alone: a
+chain that runs on, at a larger radius, along or across earlier smaller fillets fits, and an edge it
+only runs on to never makes the ball too large. Where it runs on along an edge no ball of its radius
+can follow, the path of centres ends at the last ball that fits, and the corner is open within the
+existing limits about it. Two cases were required refusals on that row and are now sound cases that
+must be built, with new family names and ids (#217):
+
+- `fillets/down-the-crease-of-two-earlier-rounds`: `fillet-down-the-crease-too-big` is now
+  `fillet-down-the-crease-wider`, the upright's round a hair over the two top rounds' radius or 1.1
+  to 1.25 times it, in a box and a room.
+- `fillets/crowned-bar-on-a-hub`: `fillet-crowned-bar-side-rounds-too-big` is now
+  `fillet-crowned-bar-side-rounds-wider`, the side rounds a hair over the end's or 1.1 to 1.4 times
+  it.
+
+A kernel that refused them scored a pass on 3.0.1 and now fails; one that built a result within the
+limits failed and now passes.
+
+Rule 2 of [What an adapter may do](doc/contract.md#what-an-adapter-may-do) now says
+that where a point lies on several edges that run one along another, they are one edge of the solid:
+the adapter passes the nearest, and the kernel answers. Its exception for a point on several faces
+does not reach them. This restates what rule 2 already required, so no check and no case changes;
+an adapter that refused `*/edge-where-the-solid-touches-itself` itself scored a refusal its kernel
+never made.
+
+### Tests fixed
+
+- `constructions/spline-prism-of-degree-one-and-two`: the oracle kept a spline's pieces by its
+  control points alone, though its degree and knots shape them too. The family draws profiles with
+  the same control points over other knots, so on one worker thread a later profile could be judged
+  by an earlier one's pieces. B9 of `spline-prisms-low-degree-f9e46b17` then failed now and then
+  under load, on three points within 1 µm of a side. The oracle now matches each kept spline on the
+  whole spline, and each kept sweep along a path on its profile too. The verdict there no longer
+  depends on the run; a kernel that answered the exact polygon test now passes on every run.
+- `fillets/dies-out-where-its-faces-touch`: the variable round's Q6 contacts stood each ball at the
+  same angle about the cylinder as the edge point setting its radius, a pairing these two cylinders
+  allow and the contract did not ask. A ball standing abreast of its chain point, as the contract
+  now says, met the faces up to 0.07 mm from them and failed Q6. The contacts now follow from that
+  rule, still in closed form. The constant-radius cases, the limits and the volume bounds are
+  unchanged, and case ids are kept.
+- `fillets/analytic-pairs-off-axis`: each round's section was cut off 3 times its radius from the
+  ball's centre, in its volume and in its truth, but off curved faces the region a round takes can
+  reach farther. The bore through the ball reaches 3.17 times, and its expected volume was 6.2e-3
+  high (`fillet-analytic-pairs-off-axis-ef76a5477a77f65a`, 3668.809553, now 3668.803370); the cone
+  bored into the bar reaches 4.06 times, and was 6.3e-3 high
+  (`fillet-analytic-pairs-off-axis-17cb8f6279510014`, 5922.471155, now 5922.477442). Each round now
+  reaches a quarter past its farthest point, found case by case. Results move from failed to passed
+  for a kernel that built either round exactly; case ids are kept (#205).
+- `queries/hidden-lines-of-a-drilled-box`: the reference drawing sampled each curve's visibility at
+  the middles of 512 steps, so a change within half a step of a curve's end was lost. On one drilled
+  box the bottom rim turns visible through the bore just before its seam, and the stretch from there
+  to the seam was drawn hidden: seen and hidden lengths were 0.005 off. Each curve is now also
+  sampled just inside each end. That case's drawing changes, and so its id
+  (`projections-dffe236fa9e46f7a` is now `projections-6197805224e36d63`); the family's other cases
+  keep theirs (#206).
+- `fillets/pocket-floor-loop`: the sharp pocket's slot could stand closer to a pocket corner than
+  the round, leaving a stub shorter than its radius, or, where the slot's floor edges were named
+  too, be narrower than the ball, so that the closed form counted the two slot fills' overlap
+  twice. Such a slot is no longer cut, and the loop is closed instead. Four cases change, and so
+  their ids: `fillet-pocket-floor-loop-sharp-92a06710e61523ea` is now `…-0f239fdbcb4b6d76`,
+  `…-303e443e0910dd6d` is now `…-72d88732f0f6d68d`, `…-fcc0fe8cda785132` is now
+  `…-c3532ac02c034fae`, and `…-78dc6e14a57c47c6` is now `…-4d2c784fc102022d`; the family's other
+  cases keep theirs (#208).
+
+### Reporting
+
+- A feature case on a round base whose result moved when the base was turned about its own axis
+  (B43) shows each result on the turned base, as a `derived` view: `after, turned by the golden
+  angle` and `after, turned to bring the seam beside the edge`.
+- `fillets/pocket-floor-loop`'s cases open looking from 85° above, not 29°, so the near wall no
+  longer hides the rounds on the pocket's floor.
+- `ASSET_GENERATOR` is 11, as the GLB files hold these views (#209).
+- Where a kernel drew nothing for a case, the flat report's `exports` carries why: up to four of
+  the case's export errors, each cut to 300 characters. The case page says it beside "has no
+  drawing", where another kernel's drawing stands in, and in the kernel list (#213).
+
+### Timing
+
+- A pass by refusal keeps the refused call in its `ops`, with its `ms`, wherever the refusal comes
+  from: a boolean's operand, an act, a STEP read, a sewing or a loft. Its `time_ms` is that call's
+  time, where it was 0, and the text report's timing table gains `make a` and `make a, b` rows. The
+  time counts toward no speed, so no kernel time or test median moves (#207).
+
 ## 3.0.1 (2026-12-10)
 
 Results on 3.0.0 stand except on the tests named below. Contract 3.0.1 settles four inputs that the
