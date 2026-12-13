@@ -23,7 +23,7 @@
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-arris",
-        "commit": "a2acc3810d25d4f7a25bdbe397db41734966f5cf",
+        "commit": "a44d0bcda7b0fc8281b9b8d41ba50304887ceaf4",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/arris-adapter"
@@ -53,7 +53,7 @@
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-cadrs",
-        "commit": "c51236e15a09cf95c494597bb28a647d23eeb79c",
+        "commit": "b9334096beb8b5939e01df0fa513c67e5f8aa83f",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/cadrs-adapter"
@@ -77,13 +77,13 @@
     },
     {
       "kernel": "next.BREP",
-      "version": "0.37.0",
+      "version": "0.38.0",
       "license": "LicenseRef-Autodrop3d",
       "source": "https://github.com/mmiscool/next.BREP.io_RUST_BREP_KERNEL",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-next-brep",
-        "commit": "5b09df8ea72b6e1c43ba947b300c80a2055b1cc8",
+        "commit": "cd4404f0198b4b292edefd6c99958dfc13c6eac6",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/next-brep-adapter"
@@ -98,7 +98,7 @@
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-occt",
-        "commit": "7afad62d8439f0b72edac60799c9ea93f5e4b0eb",
+        "commit": "6e073e378703f0f4fdc90475fb53311d39bc9ae0",
         "license": "MIT OR Apache-2.0",
         "build": ["./build.sh"],
         "run": "{dir}/build/occt-adapter"
@@ -113,7 +113,7 @@
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-solidcraft",
-        "commit": "23fd5880100ff9b1b2c17df4305eb7358915a526",
+        "commit": "96d534ca141eaba34ab05a8f8055dd4d73a276e0",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/solidcraft-adapter"
@@ -128,7 +128,7 @@
       "maintained_by_suite": true,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-springrep",
-        "commit": "54d8ab2eee3057d6c2a095984db2ccb01d5f282b",
+        "commit": "ca4a2cb0a43d678a12c6713532448e91b8413c1b",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/springrep-adapter"
