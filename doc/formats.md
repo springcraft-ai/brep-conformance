@@ -286,7 +286,9 @@ view empty. A view marked `derived` shows a result a check builds and then judge
 case's own, and is written only where one of the clauses it lists failed: the intersection of the
 moved operands (B6, B12) or the act on the moved solid (B16), each moved back by the kernel's
 [`transform`](api.md#transform) by the view's `unmove`; a result read back from STEP (B17); and
-the intersection asked for again (B20) or the act on a solid made afresh (B44). The runner keeps a
+the intersection asked for again (B20) or the act on a solid made afresh (B44); and the act on a
+round base turned about its own axis (B43), one view for each turn, which needs no `unmove`: the
+base is the same solid, so its result lies where the first does. The runner keeps a
 boolean's four results and operands, a feature's or chain's result, a moved solid, a split's pieces,
 a boolean of many, a mirror join, a sewn solid, the solid a STEP file was read as, a smooth loft,
 and a blend that no one shape is right for. A case of those last kinds opens on a view of the

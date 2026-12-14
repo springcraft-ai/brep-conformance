@@ -1324,7 +1324,7 @@ const SEAM_CLEAR: f64 = 1e-3;
 /// brings the seam, where the frame's x axis meets the side, round to within
 /// [`SEAM_CLEAR`] of the first named point.
 /// None for a base that is not round about its axis.
-fn seam_spins(base: &Primitive, f: &Feature) -> Vec<(&'static str, f64)> {
+pub(crate) fn seam_spins(base: &Primitive, f: &Feature) -> Vec<(&'static str, f64)> {
     let round = match base {
         Primitive::Cylinder { .. }
         | Primitive::Cone { .. }
@@ -2121,6 +2121,8 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
                 let r = attempt(|| {
                     let b = construct(k, &spun)?;
                     let s = act(k, &b, f)?;
+                    // The base is the same solid turned, so the result lies where the first does.
+                    export::keep(&format!("after, turned {what}"), "main", &s);
                     let m = k.measure(&s);
                     let pl = placed_against(k, &s, c, bx);
                     let at = limit
@@ -5614,7 +5616,7 @@ pub fn passed(result: &Value) -> bool {
 
 /// The version of what draws a test's shape files: part of each file's name, so a change here
 /// names new files. springrep-adapter's tests fail when springrep's `display` changes until it does.
-pub const ASSET_GENERATOR: &str = "10";
+pub const ASSET_GENERATOR: &str = "11";
 
 /// Adds a case's verdict to its result: its `kind`; its `result`, the loosest tier among its
 /// checks or how it ended without an answer; for one that is not a pass at the suite's tolerance,

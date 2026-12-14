@@ -175,8 +175,30 @@ fn boolean_derived(c: &Case) -> Vec<Value> {
 }
 
 /// The results a feature case's checks build again and judge: the act on the moved solid (B16),
-/// the result read back from STEP (B17), and the act on a solid made afresh (B44).
+/// the result read back from STEP (B17), the act on a solid made afresh (B44), and, on a round
+/// base, the act on the base turned about its own axis (B43).
 fn feature_derived(c: &Case) -> Vec<Value> {
+    let mut v = feature_redone(c);
+    if let (Some(f), Shape::Prim(base)) = (&c.feature, &c.a)
+        && f.act != crate::generate::Act::FilletVariable
+    {
+        for (what, _) in crate::run::seam_spins(base, f) {
+            v.push(derived(
+                &format!("after, turned {what}"),
+                &format!(
+                    "The act on the base turned about its own axis {what}, as the kernel made it. The base is the same solid, so the result lies where the first does: what B43 judged."
+                ),
+                &["B43"],
+                &c.b,
+                None,
+            ));
+        }
+    }
+    v
+}
+
+/// [`feature_derived`]'s views for every feature case.
+fn feature_redone(c: &Case) -> Vec<Value> {
     vec![
         derived(
             "after, moved",
@@ -855,6 +877,28 @@ pub fn section(c: &Case) -> Option<(Vec3, Vec3)> {
     Some((middle, outer.frame().z))
 }
 
+/// Tests whose blends lie on the floor of a pocket open to `+z`, which the viewer's usual view,
+/// from about 30° above, hides behind the pocket's near wall.
+const POCKET_FLOORS: &[&str] = &["fillets/pocket-floor-loop"];
+
+/// The direction a case is best seen from, toward the eye, where the usual one hides what it is
+/// about: for a pocket's floor, from 85° above, turned as the usual view is. The near wall then
+/// hides a band of the floor a twelfth of the pocket's depth wide, under 0.9 mm in pockets at
+/// most 10 deep, narrower than any round on their floors.
+fn look_into(c: &Case) -> Option<Vec3> {
+    if !POCKET_FLOORS.contains(&c.test) {
+        return None;
+    }
+    // The viewer's usual turn about `z`, as its home view has it.
+    let yaw = -std::f64::consts::FRAC_PI_4 - 0.35;
+    let pitch = 85f64.to_radians();
+    Some([
+        pitch.cos() * yaw.cos(),
+        pitch.cos() * yaw.sin(),
+        pitch.sin(),
+    ])
+}
+
 fn finish_views(c: &Case, mut extra: Value, v: Vec<Value>) -> Value {
     // The answers a point query is checked against, laid over whichever view the case draws.
     let e = &c.exact;
@@ -869,6 +913,11 @@ fn finish_views(c: &Case, mut extra: Value, v: Vec<Value>) -> Value {
     if let Some(n) = &e.normals {
         let at = |(p, normal): &(Vec3, Option<Vec3>)| json!({"at": p, "n": normal});
         extra["normals"] = n.points.iter().map(at).collect();
+    }
+    if extra["look"].is_null()
+        && let Some(look) = look_into(c)
+    {
+        extra["look"] = json!(look);
     }
     extra["cell"] = json!(cell(&c.a, &c.b, c));
     extra["views"] = Value::Array(v);
@@ -1103,6 +1152,97 @@ mod tests {
             assert!(v[0]["derived"].is_null(), "{}", c.id);
         }
         assert!(seen > 100, "{seen}");
+    }
+
+    /// A round base's feature case shows the act on the base turned about its axis, for B43,
+    /// where the result lies as the first does, so nothing moves it back.
+    #[test]
+    fn a_round_base_s_feature_case_shows_the_act_on_its_base_turned() {
+        let (mut round, mut square) = (0, 0);
+        for c in crate::generate::cases(1) {
+            let (Some(f), Shape::Prim(base)) = (&c.feature, &c.a) else {
+                continue;
+            };
+            if c.refuse || c.exact.sound.is_some() {
+                continue;
+            }
+            let spec = views(&c);
+            let turned: Vec<&Value> = spec["views"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["derived"] == json!(["B43"]))
+                .collect();
+            let spins = crate::run::seam_spins(base, f);
+            if f.act == crate::generate::Act::FilletVariable || spins.is_empty() {
+                assert!(turned.is_empty(), "{}", c.id);
+                square += 1;
+                continue;
+            }
+            round += 1;
+            let names: Vec<String> = spins
+                .iter()
+                .map(|(what, _)| format!("after, turned {what}"))
+                .collect();
+            let got: Vec<&str> = turned.iter().map(|v| v["name"].as_str().unwrap()).collect();
+            assert_eq!(got, names, "{}", c.id);
+            assert!(turned.iter().all(|v| v["unmove"].is_null()), "{}", c.id);
+        }
+        assert!(round > 20 && square > 20, "{round} {square}");
+    }
+
+    /// A pocket's floor is seen from high above, so the near wall does not hide the rounds on it:
+    /// beside each named floor edge, the floor 1 mm out from its wall, under the narrowest round,
+    /// has a clear way toward the eye.
+    #[test]
+    fn a_pocket_floor_case_is_seen_from_above_into_the_pocket() {
+        let mut seen = 0;
+        for c in crate::generate::cases(1) {
+            if !POCKET_FLOORS.contains(&c.test) {
+                assert!(look_into(&c).is_none());
+                continue;
+            }
+            seen += 1;
+            let spec = views(&c);
+            let look: Vec3 = serde_json::from_value(spec["look"].clone()).unwrap();
+            assert!(look[2] > 0.99, "{}: {look:?}", c.id);
+            let named: Vec<Vec3> = match (&c.feature, &c.exact.chain) {
+                (Some(f), _) => f.points.clone(),
+                (None, Some(steps)) => steps
+                    .iter()
+                    .flat_map(|s| match s {
+                        crate::generate::Step::Act(f) => f.points.clone(),
+                        _ => Vec::new(),
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let Some((lo, hi)) = oracle::bounds(&c.a) else {
+                continue;
+            };
+            let far = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt();
+            let seen_from = |q: Vec3| {
+                (0..=400).all(|i| {
+                    let t = far * i as f64 / 400.0;
+                    !oracle::contains(&c.a, [0, 1, 2].map(|k| q[k] + t * look[k]))
+                })
+            };
+            assert!(!named.is_empty(), "{}", c.id);
+            for p in &named {
+                // The floor 1 mm out from the wall, on whichever side of the edge the pocket is.
+                let open: Vec<Vec3> = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+                    .iter()
+                    .map(|d| [p[0] + d[0], p[1] + d[1], p[2] + 1e-3])
+                    .filter(|&q| !oracle::contains(&c.a, q))
+                    .collect();
+                assert!(
+                    open.iter().any(|&q| seen_from(q)),
+                    "{}: the floor beside {p:?} is hidden",
+                    c.id
+                );
+            }
+        }
+        assert!(seen > 0);
     }
 
     #[test]
