@@ -654,6 +654,83 @@ impl Pair {
         self.curve(t, 0.0, &self.table(0.0)).0
     }
 
+    /// How far a round of `r`'s section reaches from the ball's centre. Each ray of the section,
+    /// between the ball's two contacts, holds the region the round takes or fills from the ball
+    /// out to the first face it meets; past that it leaves the region, and it may meet it again
+    /// farther on, as a ray across a bore does at the bore's far wall. The region goes farthest
+    /// along the ray through the edge, found as [`Pair::round_section`] finds it. The reach is a
+    /// quarter past the farthest the region goes, over sections all round the line, and short of
+    /// the nearest point where a ray meets the region again: the section's volume and its truth
+    /// then hold the whole region and nothing else. It is no fixed share of `r`: off a curved face
+    /// the ball's centre can stand farther from the edge than three times its radius.
+    pub fn round_reach(&self, r: f64) -> f64 {
+        let table = self.table(r);
+        let (end, _) = self.span();
+        let (sa, sb) = self.signs();
+        // Whether the region the round takes or fills holds `p`: the material a convex round
+        // takes, the space a concave one fills.
+        let held = |p: Vec3| self.a.dist(p) * sa >= 0.0 && self.b.dist(p) * sb >= 0.0;
+        // Far enough to meet both faces again from anywhere near the blend.
+        let bound = 1e3 * r.max(1.0);
+        // Along the ray from `c` in `u`: where it leaves the region, and where it meets it again.
+        let walk = |c: Vec3, u: Vec3| {
+            let mut cuts: Vec<f64> = [&self.a, &self.b]
+                .iter()
+                .flat_map(|f| f.crossings(c, u, bound))
+                .filter(|&x| x > r * (1.0 + 1e-9))
+                .collect();
+            cuts.push(bound);
+            cuts.sort_by(f64::total_cmp);
+            let (mut lo, mut out) = (r, None);
+            for &hi in &cuts {
+                let inside = held(add(c, mul(u, 0.5 * (lo + hi))));
+                match (out, inside) {
+                    (None, false) => out = Some(lo),
+                    (Some(o), true) => return (o, lo),
+                    _ => {}
+                }
+                lo = hi;
+            }
+            (out.unwrap_or(bound), f64::INFINITY)
+        };
+        let first = |f: &Surf, c: Vec3, u: Vec3| {
+            f.crossings(c, u, bound)
+                .into_iter()
+                .find(|&x| x > r * 0.999)
+                .unwrap_or(f64::INFINITY)
+        };
+        let (mut far, mut back) = (0.0_f64, f64::INFINITY);
+        for i in 0..64 {
+            let t = end * (i as f64 + 0.5) / 64.0;
+            let (c, ..) = self.curve(t, r, &table);
+            let [da, db] = self.ball_sides(c);
+            let k = dot(da, db);
+            let y = unit(sub(db, mul(da, k)));
+            let theta = k.pacos();
+            let dir = |a: f64| {
+                let (s, co) = a.psin_cos();
+                add(mul(da, co), mul(y, s))
+            };
+            let edge = swept::brent(
+                |a| first(&self.a, c, dir(a)) - first(&self.b, c, dir(a)),
+                1e-3 * theta,
+                theta * (1.0 - 1e-3),
+                1e-15,
+            );
+            let angles = (1..32).map(|j| theta * j as f64 / 32.0).chain(edge);
+            for a in angles {
+                let (out, again) = walk(c, dir(a));
+                far = far.max(out);
+                back = back.min(again);
+            }
+        }
+        assert!(
+            far < back,
+            "the round's region, out to {far}, meets itself again at {back}"
+        );
+        (1.25 * far).min(0.5 * (far + back))
+    }
+
     /// The volume a round of radius `r` takes or fills: the tube formula over its centre curve.
     pub fn round_volume(&self, r: f64, reach: f64) -> f64 {
         let table = self.table(r);
@@ -1262,6 +1339,69 @@ mod tests {
             assert!((v - want).abs() < 1e-8 * want, "{v} {want}");
         }
     }
+
+    /// A round off curved faces reaches past three times its radius. The rim of the bore of
+    /// radius 3, 4 off the centre of a ball of radius 10, rounded 1: at angle 0 the ball's centre
+    /// is (8, 0, √17) and the rim (7, 0, √51), 3.17 from it. The round's volume, out to the reach
+    /// [`Pair::round_reach`] finds, is an independent working's: rays in the plane square to the
+    /// centres' path from contact to contact, out to the first face, the Jacobian exact, the ray
+    /// in closed form, the wedge by Gauss–Legendre split at the rim's ray and the angle round by
+    /// the periodic midpoint rule, converged to 1e-11 between grids (issue #204); and the
+    /// divergence theorem by radial and by axial flux, which agree to 1e-12 (issue #203). Cut off
+    /// at 3, it was 6.2e-3 short. The bore of the cone into the bar goes farther still, to 4.06, and
+    /// its volume holds past the reach.
+    #[test]
+    fn a_round_off_curved_faces_reaches_past_three_radii() {
+        let ball = Pair {
+            a: Surf::Sphere {
+                o: [0.0; 3],
+                radius: 10.0,
+            },
+            b: Surf::Cylinder {
+                o: [4.0, 0.0, 0.0],
+                a: Z,
+                radius: 3.0,
+            },
+            join: Join::Difference,
+            o: [4.0, 0.0, 0.0],
+            e1: X,
+            e2: Y,
+            e3: Z,
+            start: [3.0, 51f64.sqrt()],
+            mirror: true,
+        };
+        let rim = norm(sub([7.0, 0.0, 51f64.sqrt()], [8.0, 0.0, 17f64.sqrt()]));
+        let reach = ball.round_reach(1.0);
+        assert!(reach > rim && rim > 3.17, "{reach} {rim}");
+        let v = ball.round_volume(1.0, reach);
+        assert!((v - 17.353_666_979).abs() < 1e-8, "{v}");
+        let cone = Pair {
+            a: Surf::Cylinder {
+                o: [0.0; 3],
+                a: X,
+                radius: 8.0,
+            },
+            b: Surf::Cone {
+                o: [0.0, 0.0, 18.0],
+                a: [0.0, 0.0, -1.0],
+                half: (1.0f64 / 3.0).patan(),
+            },
+            join: Join::Difference,
+            o: [0.0; 3],
+            e1: X,
+            e2: Y,
+            e3: Z,
+            start: [10.0 / 3.0, 8.0],
+            mirror: true,
+        };
+        let reach = cone.round_reach(1.0);
+        assert!(reach > 1.2 * 4.0, "{reach}");
+        let (v, past) = (
+            cone.round_volume(1.0, reach),
+            cone.round_volume(1.0, 0.9 * reach),
+        );
+        assert!((v - past).abs() < 1e-8 * v, "{v} {past}");
+    }
 }
 
 /// What a case of a pair blends: a round of `r`, or a chamfer `d` along A and `d2` along B.
@@ -1283,18 +1423,21 @@ fn blended(
     use crate::generate::{Act, Feature};
     let edge = pair.edge_point(t);
     let (volume, truth, feature) = match blend {
-        Blend::Round(r) => (
-            pair.round_volume(r, 3.0 * r),
-            pair.truth(base.clone(), r, None, 3.0 * r),
-            Feature {
-                act: Act::Fillet,
-                points: vec![edge],
-                size: r,
-                pull: None,
-                radii: vec![],
-                matrix: None,
-            },
-        ),
+        Blend::Round(r) => {
+            let reach = pair.round_reach(r);
+            (
+                pair.round_volume(r, reach),
+                pair.truth(base.clone(), r, None, reach),
+                Feature {
+                    act: Act::Fillet,
+                    points: vec![edge],
+                    size: r,
+                    pull: None,
+                    radii: vec![],
+                    matrix: None,
+                },
+            )
+        }
         Blend::Chamfer(d, d2) => {
             let (act, points, radii) = if d == d2 {
                 (Act::Chamfer, vec![edge], vec![])
