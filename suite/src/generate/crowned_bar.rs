@@ -1095,11 +1095,311 @@ pub(super) fn crowned_bar_two_calls(rg: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
-/// The same with the crown's side rounds past the end's: along the end's round the ball would
-/// have to touch it from inside its tube, which only a ball of r_a or less can do. The refusal
-/// table's row "A radius too large for the faces its ball must fit on": the third call must be
-/// refused. The hair over is 8·10⁻⁶, past the limit's `10·ε` margin, where a refusal is due.
-pub(super) fn crowned_bar_too_big(rg: &mut Rng) -> Drawn {
+/// The crown's side rounds wider than the end's, `r_a < r_b`. Their chain runs on across the end's
+/// round, which no ball of `r_b` can roll along, and down the end: the path of centres, along the
+/// crown at `y = ±(b − r_b)`, `z = z_c`, and down the end at `x = L − r_b`, turns there square
+/// (α = 90°) at `P = (L − r_b, ±(b − r_b), z_c)`, the ball touching side, crown and end. As in
+/// `fillets/crossing-an-earlier-round`, the runs are exact, and within the ball of radius
+/// `r_b(1 + √2)` about each turn the result lies between what the balls leave and the bar as
+/// the first two calls left it. What they leave takes, beside each side, the crown run's
+/// spandrel to `x = L − r_b`, the end run's spandrel below `z_c`, and of the quadrant
+/// `x ≥ L − r_b`, `y ≥ b − r_b`, `z ≥ z_c` all but the still ball there. The ball lies in the bar
+/// as the first two calls left it, so the quadrant takes the bar's share less the ball's octant,
+/// and the quadrant lies in the ball about the turn. A sound case: the call is built.
+#[cfg_attr(not(test), allow(dead_code))]
+impl TwoCalls {
+    /// The radius `r_b(1 + 1/sin(α/2))` of the ball about each turn, α = 90°.
+    pub(super) fn reach(&self) -> f64 {
+        self.rb * (1.0 + std::f64::consts::SQRT_2)
+    }
+
+    /// The turn on the side `sg`.
+    fn turn(&self, sg: f64) -> Vec3 {
+        [LONG - self.rb, sg * (B - self.rb), self.z_crown()]
+    }
+
+    /// The bar's top over `(x, y)` as the first two calls left it: the crown, and past
+    /// `x = L − r_a` the end's round.
+    fn top(&self, x: f64, y: f64) -> f64 {
+        let ra = self.ra;
+        let d = x - (LONG - ra);
+        if d <= 0.0 {
+            return crown(y);
+        }
+        let rho = RC - ra + (ra * ra - d * d).max(0.0).sqrt();
+        ZC + (rho * rho - y * y).max(0.0).sqrt()
+    }
+
+    /// The bar as the first two calls left it.
+    fn first(&self) -> crate::swept::Truth {
+        let mut sweeps = vec![ring_sweep(self.ra)];
+        for sg in [1.0, -1.0] {
+            sweeps.push(wall_sweep(self.rw, sg));
+        }
+        crate::swept::Truth {
+            base: Bar::base(),
+            sweeps,
+            cut: wall_cuts(),
+            join: vec![],
+        }
+    }
+
+    /// What the balls leave: the bar as the first two calls left it, less beside each side the
+    /// crown run to the turn, the end run from it, and the quadrant past it less the still ball.
+    fn pivot(&self) -> crate::swept::Truth {
+        use ballpath::{Param, Path, Piece};
+        let mut t = self.first();
+        let r = self.rb;
+        let zc = self.z_crown();
+        let s = SideRound::new(r);
+        for sg in [1.0, -1.0] {
+            let along = Path::new(
+                vec![Piece {
+                    a: side_plane(sg),
+                    sa: -r,
+                    b: crown_cyl(),
+                    sb: -r,
+                    param: Param::Along([1.0, 0.0, 0.0]),
+                    t0: -1.0,
+                    t1: LONG - r,
+                }],
+                [-1.0, sg * s.c[0], s.c[1]],
+            );
+            let down = Path::new(
+                vec![Piece {
+                    a: side_plane(sg),
+                    sa: -r,
+                    b: end_plane(),
+                    sb: -r,
+                    param: Param::Along([0.0, 0.0, -1.0]),
+                    t0: -zc,
+                    t1: 1.0,
+                }],
+                self.turn(sg),
+            );
+            t.sweeps.push(round(&along, 8, r, false));
+            t.sweeps.push(round(&down, 8, r, false));
+            let (y0, far) = (B - r, B + 1.0);
+            let (lo, hi) = if sg > 0.0 { (y0, far) } else { (-far, -y0) };
+            let quadrant = axis_box([LONG - r, lo, zc], [LONG + 1.0, hi, ZC + RC + 1.0]);
+            t.cut.push(Shape::bool(
+                Op::Difference,
+                quadrant,
+                sphere(self.turn(sg), r),
+            ));
+        }
+        t
+    }
+
+    /// The balls about the two turns.
+    fn zone(&self) -> Shape {
+        let big = self.reach();
+        Shape::bool(
+            Op::Union,
+            sphere(self.turn(1.0), big),
+            sphere(self.turn(-1.0), big),
+        )
+    }
+
+    /// On the side y > 0, the volumes the case is judged by, each its own quadrature: the crown
+    /// run's spandrel inside the ball about the turn, in polar coordinates about its centre in
+    /// the plane square to x, where the ball spans `√(R² − t²)` short of the turn at the
+    /// distance t; the end run's whole and inside the ball, in polar coordinates about its
+    /// centre in the plane z = const, up to the bar's top or the turn's height and down to the
+    /// ball's `z_c − √(R² − t²)`; the quadrant past the turn less the still ball's octant; and
+    /// the bar inside the ball about the turn, column by column, the nearer ball about a turn
+    /// holding the farther one's span.
+    fn side_volumes(&self) -> [f64; 5] {
+        let (ra, rb) = (self.ra, self.rb);
+        let (big, zc) = (self.reach(), self.z_crown());
+        let (cx, y0, h) = (LONG - rb, B - rb, zc - ZC);
+        let tol = 1e-14;
+        let lift = |t: f64| (big * big - t * t).max(0.0).ppowf(1.5) / 3.0;
+        // The crown run's spandrel inside the ball.
+        let s = SideRound::new(rb);
+        let reach_out = |phi: f64| {
+            let (sin, cos) = phi.psin_cos();
+            let side = rb / cos;
+            let p = y0 * cos + h * sin;
+            let crown_hit = -p + (p * p + RC * RC - (RC - rb) * (RC - rb)).sqrt();
+            side.min(crown_hit)
+        };
+        let edge = (z_edge() - zc).patan2(B - y0);
+        let along_in = [(0.0, edge), (edge, s.gamma)]
+            .iter()
+            .map(|&(a, b)| ballpath::adaptive(&|phi| lift(rb) - lift(reach_out(phi)), a, b, tol))
+            .sum::<f64>();
+        // The end run: over its spandrel in the plane z = const, about (L − r_b, b − r_b).
+        let end_run = |inside: bool| {
+            let ray = |psi: f64| {
+                let (sin, cos) = psi.psin_cos();
+                let out = rb / cos.max(sin);
+                let height = |t: f64| self.top(cx + t * cos, y0 + t * sin).min(zc);
+                let f = |t: f64| {
+                    let low = if inside {
+                        (zc - (big * big - t * t).max(0.0).sqrt()).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    (height(t) - low).max(0.0) * t
+                };
+                let g = |t: f64| self.top(cx + t * cos, y0 + t * sin) - zc;
+                let mut cuts = vec![rb];
+                if (g(rb) > 0.0) != (g(out) > 0.0)
+                    && let Some(t) = crate::swept::brent(g, rb, out, 1e-16)
+                {
+                    cuts.push(t);
+                }
+                cuts.push(out);
+                cuts.windows(2)
+                    .map(|w| ballpath::adaptive(&f, w[0], w[1], tol))
+                    .sum::<f64>()
+            };
+            let corner = std::f64::consts::FRAC_PI_4;
+            ballpath::adaptive(&ray, 0.0, corner, tol)
+                + ballpath::adaptive(&ray, corner, FRAC_PI_2, tol)
+        };
+        let (down, down_in) = (end_run(false), end_run(true));
+        // The quadrant past the turn: the bar's share, the crown's height over z_c taken in
+        // y in closed form, the end's round's past x = L − r_a, less the ball's octant.
+        let over = |rho: f64| {
+            let reach = (rho * rho - h * h).max(0.0).sqrt().min(B);
+            if reach <= y0 {
+                return 0.0;
+            }
+            let strip =
+                |y: f64| 0.5 * (y * (rho * rho - y * y).sqrt() + rho * rho * (y / rho).pasin());
+            strip(reach) - strip(y0) - h * (reach - y0)
+        };
+        let ring = ballpath::adaptive(
+            &|u| {
+                let (_, cos) = u.psin_cos();
+                over(RC - ra + ra * cos) * ra * cos
+            },
+            0.0,
+            FRAC_PI_2,
+            tol,
+        );
+        let corner = (rb - ra) * over(RC) + ring - PI * rb.ppowi(3) / 6.0;
+        // The bar inside the ball, column by column, for y in [0, b].
+        let column = |x: f64, y: f64| {
+            let w2 = big * big - (x - cx).powi(2) - (y - y0).powi(2);
+            if w2 <= 0.0 {
+                return 0.0;
+            }
+            let w = w2.sqrt();
+            (self.top(x, y).min(zc + w) - (zc - w).max(0.0)).max(0.0)
+        };
+        let slice = |x: f64| {
+            let half = (big * big - (x - cx).powi(2)).max(0.0).sqrt();
+            let (lo, hi) = ((y0 - half).max(0.0), (y0 + half).min(B));
+            if hi <= lo {
+                return 0.0;
+            }
+            // Where the ball's top meets the bar's.
+            let g = |y: f64| {
+                let w2 = big * big - (x - cx).powi(2) - (y - y0).powi(2);
+                self.top(x, y) - zc - w2.max(0.0).sqrt()
+            };
+            let mut cuts = vec![lo];
+            let n = 16;
+            for i in 0..n {
+                let (a, b) = (
+                    lo + (hi - lo) * i as f64 / n as f64,
+                    lo + (hi - lo) * (i + 1) as f64 / n as f64,
+                );
+                if (g(a) > 0.0) != (g(b) > 0.0)
+                    && let Some(y) = crate::swept::brent(g, a, b, 1e-16)
+                {
+                    cuts.push(y);
+                }
+            }
+            cuts.push(hi);
+            cuts.windows(2)
+                .map(|w| ballpath::adaptive(&|y| column(x, y), w[0], w[1], tol))
+                .sum::<f64>()
+        };
+        let start = cx - big;
+        let bar_in = ballpath::adaptive(&slice, start, LONG - ra, 1e-13)
+            + ballpath::adaptive(
+                &|u| {
+                    let (sin, cos) = u.psin_cos();
+                    slice(LONG - ra + ra * sin) * ra * cos
+                },
+                0.0,
+                FRAC_PI_2,
+                1e-13,
+            );
+        [along_in, down, down_in, corner, bar_in]
+    }
+
+    /// The volumes, the least and the most an acceptable result holds and what it holds
+    /// outside the balls about the turns. The bar as the first two calls left it, less on each
+    /// side the crown run's spandrel to the turn, the end run's below it and the quadrant's
+    /// share, is the least; the most adds back what those take inside the ball; outside the
+    /// balls is the least less what it holds inside them.
+    pub(super) fn wide_volumes(&self) -> (f64, f64, f64) {
+        let (v0, _) = Bar::base_measures();
+        let (vw, _) = self.a().walls();
+        let first = v0 + vw - self.a().ring_volume();
+        let [along_in, down, down_in, corner, bar_in] = self.side_volumes();
+        let along = SideRound::new(self.rb).area * (LONG - self.rb);
+        let least = first - 2.0 * (along + down + corner);
+        let taken_in = along_in + down_in + corner;
+        let most = least + 2.0 * taken_in;
+        let outside = least - 2.0 * (bar_in - taken_in);
+        (least, most, outside)
+    }
+
+    /// The case's figures: the balls about the turns, the volumes, contacts where the exact
+    /// runs touch their faces short of those balls, slivers the runs take, and the limits.
+    pub(super) fn wide_sound(&self) -> Sound {
+        let rb = self.rb;
+        let (big, zc) = (self.reach(), self.z_crown());
+        let (least, most, outside) = self.wide_volumes();
+        let s = SideRound::new(rb);
+        // Along the crown well short of the turns, and down the end below them.
+        let x = 0.5 * (LONG - rb - big + RH);
+        let z = 0.5 * (zc - big);
+        let mut contacts = Vec::new();
+        let mut away = Vec::new();
+        for sg in [1.0, -1.0] {
+            let n_crown = {
+                let (y, z) = (s.on_crown[0], s.on_crown[1] - ZC);
+                let l = y.hypot(z);
+                [0.0, sg * y / l, z / l]
+            };
+            contacts.push(([x, sg * B, zc], [0.0, sg, 0.0]));
+            contacts.push(([x, sg * s.on_crown[0], s.on_crown[1]], n_crown));
+            contacts.push(([LONG - rb, sg * B, z], [0.0, sg, 0.0]));
+            contacts.push(([LONG, sg * (B - rb), z], [1.0, 0.0, 0.0]));
+            let k = 0.02;
+            away.push([x, sg * (B - k), z_edge() - k]);
+            away.push([LONG - k, sg * (B - k), z]);
+        }
+        Sound {
+            zone: Some(self.zone()),
+            outside,
+            least,
+            most,
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(Limits::Opened {
+                inner: Box::new(self.pivot()),
+                first: Box::new(self.first()),
+                zone: Box::new(self.zone()),
+            }),
+            ..Default::default()
+        }
+    }
+}
+
+/// `fillets/crowned-bar-on-a-hub` with the crown's side rounds past the end's, by a hair
+/// (`10⁻⁵` of it, past the limit's `10·ε` margin) or by 10% to 40%: their chain runs on across
+/// the end's round and down the end, and turns there more tightly than its ball, so the call is
+/// built and judged as [`TwoCalls::wide_sound`] says (sound).
+pub(super) fn crowned_bar_wider(rg: &mut Rng) -> Drawn {
     let ra = 0.8;
     let rb = if rg.next_u64().is_multiple_of(2) {
         ra * (1.0 + 1e-5)
@@ -1111,6 +1411,7 @@ pub(super) fn crowned_bar_too_big(rg: &mut Rng) -> Drawn {
     let exact = Exact {
         chain: Some(three_calls(rg, &c)),
         variant: Some("fillets/crowned-bar-on-a-hub"),
+        sound: Some(c.wide_sound()),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -1129,6 +1430,119 @@ mod tests {
     use super::*;
     use crate::generate::ballpath::{add, cross, mul, norm, sub};
 
+    /// The wider side rounds' volumes against cells of the bar on the side y > 0, whose sides
+    /// lie on the planes y = 0, y = b and x = L: what the balls leave is drawn there in closed
+    /// form, the crown run's spandrel to the turn, the end run's below it and the quadrant past
+    /// it less the still ball, and the truths the case is judged by agree with it point for
+    /// point. The still ball lies in the bar as the first two calls left it, the quadrant past the
+    /// turn in the ball about it, and every contact and away point outside those balls.
+    #[test]
+    fn the_wider_side_rounds_are_held_between_their_limits() {
+        for rb in [0.8 * (1.0 + 1e-5), 0.8 * 1.25, 0.8 * 1.4] {
+            let c = TwoCalls {
+                rw: 0.8,
+                ra: 0.8,
+                rb,
+            };
+            let (first, pivot, big) = (c.first(), c.pivot(), c.reach());
+            let p = c.turn(1.0);
+            let (y0, cx, zc) = (p[1], p[0], p[2]);
+            let gamma = SideRound::new(rb).gamma;
+            let in_ball = |q: Vec3| (0..3).map(|a| (q[a] - p[a]).powi(2)).sum::<f64>() < big * big;
+            let in_bar = |q: Vec3| {
+                q[0] <= LONG && q[1].abs() <= B && q[2] >= 0.0 && q[2] <= c.top(q[0], q[1])
+            };
+            let gone = |q: Vec3| {
+                let (dx, dy, dz) = (q[0] - cx, q[1].abs() - y0, q[2] - zc);
+                let a = dz.atan2(dy);
+                let along = dx <= 0.0 && a >= 0.0 && a <= gamma && dy * dy + dz * dz > rb * rb;
+                let down = dx >= 0.0 && dy >= 0.0 && dz <= 0.0 && dx * dx + dy * dy > rb * rb;
+                let corner =
+                    dx >= 0.0 && dy >= 0.0 && dz >= 0.0 && dx * dx + dy * dy + dz * dz > rb * rb;
+                along || down || corner
+            };
+            let [_, down, _, corner, bar_in] = c.side_volumes();
+            let (least, most, outside) = c.wide_volumes();
+            let taken_in = (most - least) / 2.0;
+            let n = 200;
+            let h = B / n as f64;
+            let nx = ((rb + big) / h).ceil() as usize;
+            let nz = ((ZC + RC) / h).ceil() as usize;
+            let (mut bar, mut taken, mut whole) = (0.0, 0.0, 0.0);
+            for i in 0..nx {
+                for j in 0..n {
+                    for l in 0..nz {
+                        let q = [
+                            LONG - h * (i as f64 + 0.5),
+                            h * (j as f64 + 0.5),
+                            h * (l as f64 + 0.5),
+                        ];
+                        if !in_bar(q) {
+                            continue;
+                        }
+                        let (g, b) = (gone(q), in_ball(q));
+                        bar += f64::from(u8::from(b));
+                        taken += f64::from(u8::from(g && b));
+                        whole += f64::from(u8::from(g));
+                    }
+                }
+            }
+            let cell = h * h * h;
+            let along = SideRound::new(rb).area * (nx as f64 * h - rb);
+            for (got, want, tol, what) in [
+                (bar * cell, bar_in, 5e-4, "bar"),
+                (taken * cell, taken_in, 3e-3, "taken"),
+                (whole * cell, along + down + corner, 3e-3, "whole"),
+            ] {
+                assert!(
+                    (got - want).abs() < tol * want,
+                    "{rb} {what}: {got} against {want}"
+                );
+            }
+            assert!(least <= most && outside <= least, "{rb}");
+            let mut rng = Rng::new(9);
+            for _ in 0..20000 {
+                let q = [
+                    rng.range(cx - big, LONG + 0.2),
+                    rng.range(-B - 0.2, B + 0.2),
+                    rng.range(0.0, ZC + RC),
+                ];
+                assert_eq!(first.contains(q), in_bar(q), "{rb}: {q:?} of the bar");
+                assert_eq!(pivot.contains(q), in_bar(q) && !gone(q), "{rb}: {q:?} left");
+            }
+            for _ in 0..4000 {
+                let d = [0, 1, 2].map(|_| rng.range(-1.0, 1.0));
+                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 1.0 {
+                    continue;
+                }
+                let q = [0, 1, 2].map(|a| p[a] + d[a] * rb * 0.999);
+                assert!(first.contains(q), "{rb}: {q:?} of the still ball");
+                let e = [
+                    p[0] + rb * d[0].abs(),
+                    p[1] + rb * d[1].abs(),
+                    p[2] + 2.0 * d[2].abs(),
+                ];
+                if in_bar(e) {
+                    assert!(in_ball(e), "{rb}: {e:?} of the quadrant");
+                }
+            }
+            let sound = c.wide_sound();
+            let zone = c.zone();
+            assert!(
+                sound
+                    .contacts
+                    .iter()
+                    .all(|q| !crate::oracle::contains(&zone, q.0))
+            );
+            assert!(
+                sound
+                    .away
+                    .iter()
+                    .all(|&q| !crate::oracle::contains(&zone, q))
+            );
+            assert!(sound.away.iter().all(|&q| in_bar(q) && gone(q)));
+        }
+    }
     /// `∫ f(t)·t dt` over each ray from `c` at the angle a from `e0` toward `e1`, a in
     /// [0, g], out from `r` to where `holds` stops holding, found by halving: a plane region's
     /// measure in polar coordinates.

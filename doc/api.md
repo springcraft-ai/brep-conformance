@@ -685,33 +685,36 @@ Rounds edges. Each named edge is replaced by the surface that a ball of `radius`
 rolls along the edge, touching both faces that meet there. Faces that meet smoothly are one face to
 the ball as it rolls along the edge: it rolls across the edge between them, and along earlier
 fillets, which are faces like any other. Where the named chain itself runs on across an earlier
-fillet, the ball rolls along it there. Where instead a contact reaches, from the side, a smooth edge
-that the chain does not cross, the face beyond decides, by how it curves across that edge within the
-ball's reach. Whether that face is an earlier fillet or was made some other way makes no difference.
-Where it curves the other way from this fillet, concave beyond a convex fillet or convex beyond a
-concave one, or does not curve across the edge at all, the ball rolls over onto it and the two join
-with no crease (`onto_other`, default `roll`). Where it curves the same way (`onto_same`, default
-`trim`), the fillet keeps its radius, as if the face it touches ran on past the smooth edge, and is
-trimmed against the face beyond, which meets it along a crease, as two fillets of one convexity are
-trimmed at a vertex. Where the face beyond curves both ways within the ball's reach, either is a
-result.
+fillet, the ball rolls along it there, where a ball of `radius` can. Where instead a contact
+reaches, from the side, a smooth edge that the chain does not cross, the face beyond decides, by how
+it curves across that edge within the ball's reach. Whether that face is an earlier fillet or was
+made some other way makes no difference. Where it curves the other way from this fillet, concave
+beyond a convex fillet or convex beyond a concave one, or does not curve across the edge at all, the
+ball rolls over onto it and the two join with no crease (`onto_other`, default `roll`). Where it
+curves the same way (`onto_same`, default `trim`), the fillet keeps its radius, as if the face it
+touches ran on past the smooth edge, and is trimmed against the face beyond, which meets it along a
+crease, as two fillets of one convexity are trimmed at a vertex. Where the face beyond curves both
+ways within the ball's reach, either is a result.
 
 `edges` must name one edge or more, `radius` must be positive, and the ball must fit. The ball fits
 when its contact with each face stays on that face, except where the fillet runs on past a smooth
 edge as above, runs straight on past a sharp edge it cannot ride, or swallows a face, each as
 described below. Those exceptions hold where a face ends partway along the run, as at a hole's rim.
-A chain that runs on across an earlier fillet of smaller radius, as a round wider than an earlier
-round it meets at a corner, also fits: the chain turns there more tightly than the ball can follow,
-as described below. Where a contact lies off its face all along the named edge, and the ball cannot
-ride the edge where that face ends, as on a box's edge filleted wider than one of its faces, the
-ball does not fit. Where the edge curves so tightly that a contact would lie farther from the edge,
-toward the edge's centre of curvature, than the edge's radius of curvature, the ball still fits: the
-fillet would cross itself there, and is as described below for a chain that turns more tightly than
-the ball can follow. At a convex edge, the result is `s` less the material between the ball's sweep
-and the edge. At a concave edge, the result is `s` with the space between the ball's sweep and the
-edge filled. Where the two faces are planes, or surfaces of revolution meeting round a circle, the
-section across the edge is the circle of `radius` tangent to both faces' traces. `s` is left as it
-was.
+A chain that runs on across earlier fillets of smaller radius also fits, whether it crosses one, as
+a round wider than an earlier round it meets at a corner, or runs on between two, as a box's upright
+edge rounded wider than the rounds of the two top edges it meets, down the crease between them.
+Whether the ball fits is decided on the named edges alone: an edge the chain only runs on to never
+makes the ball too large. There the chain turns more tightly than the ball can follow, or runs where
+no ball of `radius` can follow it at all, and the corner is as described below. Where a contact lies
+off its face all along the named edge, and the ball cannot ride the edge where that face ends, as on
+a box's edge filleted wider than one of its faces, the ball does not fit. Where the edge curves so
+tightly that a contact would lie farther from the edge, toward the edge's centre of curvature, than
+the edge's radius of curvature, the ball still fits: the fillet would cross itself there, and is as
+described below for a chain that turns more tightly than the ball can follow. At a convex edge, the
+result is `s` less the material between the ball's sweep and the edge. At a concave edge, the result
+is `s` with the space between the ball's sweep and the edge filled. Where the two faces are planes,
+or surfaces of revolution meeting round a circle, the section across the edge is the circle of
+`radius` tangent to both faces' traces. `s` is left as it was.
 
 A fillet swallows a face too narrow for its ball. Take a narrow face `N` between two faces `A` and
 `B`, with both of `N`'s edges named: the edge `N` shares with `A` and the edge `N` shares with `B`.
@@ -772,7 +775,14 @@ earlier fillets along a crease. What they leave is `s` with every point within `
 faces that none of them reaches filled, at a concave chain, or with every such point that none of
 them covers removed, at a convex one. Where the other faces stand square to a single such face, this
 is the ball pivoting at the turn, leaving part of a sphere. Outside that ball the fillet is as
-specified. The corner joins the fillets and faces it meets with no crease.
+specified. Where the chain runs on along an edge that no ball of `radius` can follow, as the crease
+between two earlier fillets narrower than the ball, the path of centres ends at the last ball that
+fits: the ball that touches the faces of the run before and the face the earlier fillets run out on.
+The corner is open within the same limits, in the ball of radius `radius·(1 + √2)` about that ball's
+centre; the balls are those of the run before, up to the last. One result within the limits has
+every fillet at its own radius: the solid the same calls make in the other order, where that order
+rounds the same edges, the narrower fillet running on round the wider. The corner joins the fillets
+and faces it meets with no crease.
 
 A fillet leaves no crease, except where an unnamed sharp edge carries on between two fillets, where
 it is cut by a face it runs on to, and where it is trimmed against a face beyond a smooth edge. Away
@@ -823,13 +833,13 @@ along the chain (`law`, default `linear`), from `r_from` at the chain's end near
 at the other end. Where the chain is the one edge, as it most often is, its ends are the edge's.
 Both radii must be positive, the ball must fit all along the chain, and `from` must be nearer one
 end of the chain than the other. A closed chain has no end, so there the radii must be equal, and
-the blend is `fillet`'s round at that radius. The ball whose radius a chain point sets has its centre
-in the plane square to the chain at that point. The ball touches each face along the line where the
-foot of the ball's centre falls, and the blend meets each face there tangentially. The surface of
-the blend between those two lines is open within limits. The blend has no crease. A ball reaches no
-farther along the edge than its radius. So at each point along the edge, the result lies between the
-edge filleted at the least radius and the edge filleted at the greatest radius that the ball has
-within a distance of the larger of `r_from` and `r_to` from that point.
+the blend is `fillet`'s round at that radius. The ball whose radius a chain point sets has its
+centre in the plane square to the chain at that point. The ball touches each face along the line
+where the foot of the ball's centre falls, and the blend meets each face there tangentially. The
+surface of the blend between those two lines is open within limits. The blend has no crease. A ball
+reaches no farther along the edge than its radius. So at each point along the edge, the result lies
+between the edge filleted at the least radius and the edge filleted at the greatest radius that the
+ball has within a distance of the larger of `r_from` and `r_to` from that point.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 

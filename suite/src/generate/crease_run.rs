@@ -7,8 +7,9 @@
 //! earlier fillet, the ball rolls along it there"), touching both earlier rounds, until it dies
 //! out where they meet flush at the top, at (r, r, 10). Its centre follows the plane ellipse x = y,
 //! (x − r)² + (z − c)² = (r − r′)². At r′ = r the centre stands still at (r, r, c), and the corner
-//! is the ball's octant; past r no ball of `r′` can touch the rounds of `r` from inside, and the
-//! call must be refused. The concave twin is the room whose floor meets two walls at the corner:
+//! is the ball's octant; past r no ball of `r′` can touch the rounds of `r` from inside, so its
+//! path of centres ends at the top of the upright and the corner past it is open within limits
+//! (see `Wider`). The concave twin is the room whose floor meets two walls at the corner:
 //! the same figures, filled for taken.
 
 use super::ballpath::{self, Param, Path, Piece, Segment, Side, Surf};
@@ -354,16 +355,338 @@ pub(super) fn down_the_crease(r: &mut Rng) -> Drawn {
     (base.clone(), base, exact)
 }
 
-/// The same with the second radius past the first: along the crease the ball would have to touch
-/// the two rounds of radius r from inside, which only a ball of r or less can do. The refusal
-/// table's row "A radius too large for the faces its ball must fit on", for every fillet: the
-/// second call must be refused. The box and the room are taken in turn.
-pub(super) fn down_the_crease_too_big(r: &mut Rng) -> Drawn {
+/// The second round wider than the earlier two, `R < r′`. No ball of `r′` can touch both earlier
+/// rounds from inside, so the chain runs on along the crease where no ball can follow it, and
+/// api.md takes the path of centres to end at the last ball that fits: in the box, the ball that
+/// touches the upright's two faces and the top the earlier rounds run out on, its centre
+/// `P = (r′, r′, 10 − r′)`. The upright's round is exact below the ball of radius `r′(1 + √2)`
+/// about `P`, and the earlier rounds beyond it; within it the result lies between what the
+/// balls of the run leave and the box as the first call left it. Every point the candidates
+/// differ on lies in `[0, r′]² × [10 − r′, 10]`, within `r′√3` of `P`, which that ball holds. The
+/// room is the box mirrored in `z = 5` and taken from its block, so it is judged the same with
+/// the limits swapped. A sound case: the second call is built, not refused.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Wider {
+    pub rr: f64,
+}
+
+/// `∫₀ᵘ √(b² − t²) dt`, `0 ≤ u ≤ b`.
+fn strip(u: f64, b: f64) -> f64 {
+    if b <= 0.0 {
+        return 0.0;
+    }
+    let u = u.min(b);
+    0.5 * (u * (b * b - u * u).max(0.0).sqrt() + b * b * (u / b).clamp(-1.0, 1.0).pasin())
+}
+
+/// The area of the square `[0, e]²` within the disc of radius `b` about its corner.
+fn square_in_disc(e: f64, b: f64) -> f64 {
+    if b <= e {
+        FRAC_PI_4 * b * b
+    } else if b * b >= 2.0 * e * e {
+        e * e
+    } else {
+        let knee = (b * b - e * e).sqrt();
+        e * knee + strip(e, b) - strip(knee, b)
+    }
+}
+
+/// The area of the quadrant `u, v ≥ −e` within the disc of radius `b` about the origin: the
+/// disc's own quarter, two strips `e` wide beside it and the square `[−e, 0]²`.
+fn quadrant_in_disc(e: f64, b: f64) -> f64 {
+    FRAC_PI_4 * b * b + 2.0 * strip(e.min(b), b) + square_in_disc(e, b)
+}
+
+impl Wider {
+    /// The radius `r′(1 + 1/sin(α/2))` of the ball about the last ball that fits, α = 90°.
+    pub(super) fn reach(&self) -> f64 {
+        self.rr * (1.0 + std::f64::consts::SQRT_2)
+    }
+
+    /// The height of the last ball's centre in the box.
+    fn top(&self) -> f64 {
+        TALL - self.rr
+    }
+
+    /// A height in the box, as it stands in the case: the room's is mirrored in `z = 5`.
+    fn z(z: f64, concave: bool) -> f64 {
+        if concave { TALL - z } else { z }
+    }
+
+    /// The box as the first call left it, or its mirror: the block less each earlier round's
+    /// spandrel prism, the two run on and so trimmed against each other.
+    fn first(concave: bool) -> Shape {
+        let m = |z: f64| Self::z(z, concave);
+        let slab = |lo: Vec3, hi: Vec3| {
+            let (a, b) = (m(lo[2]), m(hi[2]));
+            axis_box([lo[0], lo[1], a.min(b)], [hi[0], hi[1], a.max(b)])
+        };
+        let span_x = Shape::bool(
+            Op::Difference,
+            slab([-1.0, -1.0, C], [SIDE + 1.0, R, TALL + 1.0]),
+            rod([-1.0, R, m(C)], [SIDE + 1.0, R, m(C)], R),
+        );
+        let span_y = Shape::bool(
+            Op::Difference,
+            slab([-1.0, -1.0, C], [R, SIDE + 1.0, TALL + 1.0]),
+            rod([R, -1.0, m(C)], [R, SIDE + 1.0, m(C)], R),
+        );
+        Shape::bool(
+            Op::Difference,
+            Shape::bool(Op::Difference, Self::box_block(), span_x),
+            span_y,
+        )
+    }
+
+    /// The block `[0, 20]² × [0, 10]`, the box itself and the room's space within its block.
+    fn box_block() -> Shape {
+        axis_box([0.0; 3], [SIDE, SIDE, TALL]).into()
+    }
+
+    /// What the balls of the run leave in the box, or its mirror: the box as the first call left
+    /// it less, in the column `[0, r′]²`, all but the upright's round up to the last ball's
+    /// centre and the last ball above it.
+    fn kept(&self, concave: bool) -> Shape {
+        let rr = self.rr;
+        let m = |z: f64| Self::z(z, concave);
+        let column = axis_box([-1.0, -1.0, -1.0], [rr, rr, TALL + 1.0]);
+        let (a, b) = (m(-1.0), m(self.top()));
+        let up = rod([rr, rr, a.min(b)], [rr, rr, a.max(b)], rr);
+        let ball = sphere([rr, rr, m(self.top())], rr);
+        let open = Shape::bool(
+            Op::Difference,
+            Shape::bool(Op::Difference, column, up),
+            ball,
+        );
+        Shape::bool(Op::Difference, Self::first(concave), open)
+    }
+
+    /// The ball about the last ball that fits.
+    fn zone(&self, concave: bool) -> Shape {
+        sphere(
+            [self.rr, self.rr, Self::z(self.top(), concave)],
+            self.reach(),
+        )
+        .into()
+    }
+
+    /// In the box, the volumes inside the ball about the turn of the box as the first call left
+    /// it and of what the balls leave, by sections: at height z the ball's disc, of radius `b`
+    /// about `(r′, r′)`, meets the box's section, the quadrant `x, y ≥ d`, `d` the earlier
+    /// rounds' inset (0 below `c`, `2 − √(4 − (z − c)²)` above); below the last ball's centre
+    /// what the balls leave is that quadrant less the upright's spandrel, and above it the
+    /// quadrant less the square `[d, r′]²` outside the last ball's quarter disc of radius `β`.
+    /// The disc holds the square `[0, r′]²` whole above the centre, as `b² ≥ (2 + 2√2)r′²`.
+    /// Above `c` the height is taken as `c + 2 sin t`, so that the inset is smooth.
+    fn inside(&self) -> (f64, f64) {
+        let (rr, big, top) = (self.rr, self.reach(), self.top());
+        let disc = |z: f64| (big * big - (z - top) * (z - top)).max(0.0).sqrt();
+        let ball = |z: f64| (rr * rr - (z - top) * (z - top)).max(0.0).sqrt();
+        let inset = |z: f64| {
+            if z <= C {
+                0.0
+            } else {
+                R - (R * R - (z - C) * (z - C)).max(0.0).sqrt()
+            }
+        };
+        let sections = |z: f64| {
+            let (b, e) = (disc(z), rr - inset(z));
+            let first = quadrant_in_disc(e, b);
+            let kept = if z <= top {
+                quadrant_in_disc(rr, b) - square_in_disc(rr, b) + FRAC_PI_4 * rr.min(b).powi(2)
+            } else {
+                first - e * e + square_in_disc(e, ball(z))
+            };
+            (first, kept)
+        };
+        // Where a section's pieces change: the disc or the last ball's quarter disc meeting a
+        // square's side or corner.
+        let knees = |z: f64| {
+            let (b, e, bl) = (disc(z), rr - inset(z), ball(z));
+            let root2 = std::f64::consts::SQRT_2;
+            let mut k = vec![b - e, b - root2 * e, b - rr, b - root2 * rr];
+            if z > top {
+                k.extend([bl - e, bl - root2 * e]);
+            }
+            k
+        };
+        let low = top - big;
+        let mut cuts = vec![low, top, C, TALL];
+        for (lo, hi) in [(low, top), (top, C), (C, TALL)] {
+            let n = 400;
+            let at = |i: usize| lo + (hi - lo) * i as f64 / n as f64;
+            for i in 0..n {
+                let (k0, k1) = (knees(at(i)), knees(at(i + 1)));
+                for j in 0..k0.len() {
+                    if (k0[j] > 0.0) != (k1[j] > 0.0) {
+                        let f = |z: f64| knees(z)[j];
+                        if let Some(z) = crate::swept::brent(f, at(i), at(i + 1), 1e-15) {
+                            cuts.push(z);
+                        }
+                    }
+                }
+            }
+        }
+        cuts.retain(|&z| z >= low && z <= TALL);
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-14);
+        let (mut first, mut kept) = (0.0, 0.0);
+        for w in cuts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if b - a < 1e-15 {
+                continue;
+            }
+            let piece = |pick: fn((f64, f64)) -> f64| {
+                if a >= C {
+                    let t = |z: f64| ((z - C) / R).clamp(-1.0, 1.0).pasin();
+                    crate::swept::integrate(
+                        |t| {
+                            let (sin, cos) = t.psin_cos();
+                            pick(sections(C + R * sin)) * R * cos
+                        },
+                        t(a),
+                        t(b),
+                    )
+                } else {
+                    crate::swept::integrate(|z| pick(sections(z)), a, b)
+                }
+            };
+            first += piece(|s| s.0);
+            kept += piece(|s| s.1);
+        }
+        (first, kept)
+    }
+
+    /// What the balls leave in the box, in closed form: the block, less each earlier round's
+    /// spandrel `4 − π` along its `20 − r′` past the column, less in the column all but the
+    /// upright's quarter disc to `10 − r′` and the last ball's octant above it.
+    fn kept_volume(&self) -> f64 {
+        let rr = self.rr;
+        let spandrel = R * R * (1.0 - FRAC_PI_4);
+        SIDE * SIDE * TALL
+            - 2.0 * (SIDE - rr) * spandrel
+            - TALL * rr * rr * (1.0 - FRAC_PI_4)
+            - PI * rr.powi(3) / 12.0
+    }
+
+    /// The volumes, the least and the most an acceptable result holds and what it holds outside
+    /// the ball about the turn. In the box the least is what the balls leave and the most adds
+    /// what the first call's box holds beyond it inside the ball; the room is its block less
+    /// the box's mirror, so its least and most are the block less the box's most and least.
+    pub(super) fn volumes(&self, concave: bool) -> (f64, f64, f64) {
+        let (first, kept) = self.inside();
+        let least = self.kept_volume();
+        let most = least + first - kept;
+        let outside = least - kept;
+        if concave {
+            let block = 4064.0;
+            let zone = 4.0 * PI * self.reach().powi(3) / 3.0;
+            (block - most, block - least, block - zone - outside)
+        } else {
+            (least, most, outside)
+        }
+    }
+
+    /// The case's figures: the zone, the volumes, contacts where the exact rounds touch their
+    /// faces, points the result must not hold, the limits and a scan down the corner.
+    pub(super) fn sound(&self, concave: bool) -> Sound {
+        let (rr, big) = (self.rr, self.reach());
+        let (least, most, outside) = self.volumes(concave);
+        let m = |p: Vec3| [p[0], p[1], Self::z(p[2], concave)];
+        // A box's outward normal, and the room's: the room's solid is on the other side.
+        let n = |v: Vec3| {
+            if concave { [-v[0], -v[1], v[2]] } else { v }
+        };
+        // Below the ball about the turn the upright's round touches its two faces; beyond it
+        // each earlier round touches the top and its side.
+        let low = 0.5 * (self.top() - big);
+        let reach_x = rr + (big * big - (R - rr).powi(2) - rr * rr).sqrt();
+        let far = 0.5 * (reach_x + SIDE);
+        let contacts = vec![
+            (m([0.0, rr, low]), n([-1.0, 0.0, 0.0])),
+            (m([rr, 0.0, low]), n([0.0, -1.0, 0.0])),
+            (m([far, R, TALL]), n([0.0, 0.0, 1.0])),
+            (m([far, 0.0, C]), n([0.0, -1.0, 0.0])),
+            (m([R, far, TALL]), n([0.0, 0.0, 1.0])),
+            (m([0.0, far, C]), n([-1.0, 0.0, 0.0])),
+        ];
+        // The box loses the slivers at the upright and along each earlier round; the room keeps
+        // them and leaves the rounds' axes, which the box holds, empty.
+        let away = if concave {
+            vec![m([rr, rr, low]), m([far, R, C]), m([R, far, C])]
+        } else {
+            let k = 0.05;
+            vec![
+                [k * rr, k * rr, low],
+                [far, k * R, TALL - k * R],
+                [k * R, far, TALL - k * R],
+            ]
+        };
+        let (kept, first) = (self.kept(concave), Self::first(concave));
+        let zone = self.zone(concave);
+        let more = Shape::bool(
+            Op::Union,
+            kept.clone(),
+            Shape::bool(Op::Intersection, first, zone.clone()),
+        );
+        let limits = if concave {
+            let block: Shape = axis_box([-4.0; 3], [SIDE, SIDE, TALL]).into();
+            Limits::Between {
+                inner: Box::new(Shape::bool(Op::Difference, block.clone(), more)),
+                outer: Box::new(Shape::bool(Op::Difference, block, kept)),
+            }
+        } else {
+            Limits::Between {
+                inner: Box::new(kept),
+                outer: Box::new(more),
+            }
+        };
+        // Down the corner's diagonal onto the last ball, from outside the result: every face
+        // there joins what it meets with no crease.
+        let (s3, s2, s6) = (3f64.sqrt(), 2f64.sqrt(), 6f64.sqrt());
+        let (from, along) = if concave {
+            (
+                [rr + 2.0, rr + 2.0, rr + 2.0],
+                [-1.0 / s3, -1.0 / s3, -1.0 / s3],
+            )
+        } else {
+            ([-1.0, -1.0, TALL + 1.0], [1.0 / s3, 1.0 / s3, -1.0 / s3])
+        };
+        let scan = Scan {
+            from,
+            along,
+            across: [[1.0 / s2, -1.0 / s2, 0.0], [1.0 / s6, 1.0 / s6, 2.0 / s6]],
+            half: R,
+            size: R,
+            curvature: false,
+            same: Vec::new(),
+        };
+        Sound {
+            zone: Some(zone),
+            outside,
+            least,
+            most,
+            betti: [1, 0, 0],
+            contacts,
+            away,
+            limits: Some(limits),
+            scans: vec![scan],
+            ..Default::default()
+        }
+    }
+}
+
+/// `fillets/down-the-crease-of-two-earlier-rounds` with the second radius past the first, by a
+/// hair (2·10⁻⁶, past the limit's `10·ε` margin) or by 10% to 25%: the upright's chain runs on
+/// along the crease where no ball of its radius can follow, so the call is built, and judged as
+/// [`Wider`] says (sound). At most 1.25·R, so that the exact run below the ball about the turn
+/// is at least 1.46 high. The box and the room are taken in turn.
+pub(super) fn down_the_crease_wider(r: &mut Rng) -> Drawn {
     let concave = r.turn(2) == 1;
     let rr = if r.next_u64().is_multiple_of(2) {
         R * (1.0 + 1e-6)
     } else {
-        R * r.range(1.1, 1.4)
+        R * r.range(1.1, 1.25)
     };
     let z = if concave { 0.0 } else { TALL };
     let at = r.range(4.0, 16.0);
@@ -388,6 +711,7 @@ pub(super) fn down_the_crease_too_big(r: &mut Rng) -> Drawn {
             )),
         ]),
         variant: Some("fillets/down-the-crease-of-two-earlier-rounds"),
+        sound: Some(Wider { rr }.sound(concave)),
         ..Default::default()
     };
     (base.clone(), base, exact)
@@ -659,6 +983,165 @@ mod tests {
                     (area - a).abs() < 1e-9,
                     "{concave} {rr}: {area} against {a}"
                 );
+            }
+        }
+    }
+
+    /// The solid the same calls make in the other order, as #216 gives it: the upright rounded
+    /// `r′` over the full height, then the earlier rounds as one chain run on round it, straight
+    /// along each top edge from `r′` and about the corner the quarter torus about the line
+    /// `x = y = r′` of tube `R` and major radius `r′ − R`. In the box.
+    fn other_order(rr: f64, p: Vec3) -> bool {
+        let [x, y, z] = p;
+        if !(0.0..=SIDE).contains(&x) || !(0.0..=SIDE).contains(&y) || !(0.0..=TALL).contains(&z) {
+            return false;
+        }
+        // The upright's spandrel, all the way up.
+        if x < rr && y < rr && (x - rr).hypot(y - rr) > rr {
+            return false;
+        }
+        if z <= C {
+            return true;
+        }
+        // The earlier rounds: straight past the corner, round the upright's round about it.
+        let lost = |depth: f64| depth < R && (R - depth).hypot(z - C) > R;
+        if x >= rr && lost(y) || y >= rr && lost(x) {
+            return false;
+        }
+        if x < rr && y < rr {
+            let rho = (x - rr).hypot(y - rr);
+            return !lost(rr - rho);
+        }
+        true
+    }
+
+    /// What the balls leave in the box, its volume taken again by sections: the block's
+    /// section less the upright's spandrel below the last ball's centre, and above it less the
+    /// square `[d, r′]²` outside the ball's quarter disc.
+    #[test]
+    fn what_the_wider_balls_leave_meets_its_sections() {
+        for rr in [R * (1.0 + 1e-6), 2.2, 2.5] {
+            let w = Wider { rr };
+            let top = w.top();
+            let section = |z: f64| {
+                let beta = (rr * rr - (z - top).powi(2)).max(0.0).sqrt();
+                let d = if z <= C {
+                    0.0
+                } else {
+                    R - (R * R - (z - C).powi(2)).max(0.0).sqrt()
+                };
+                let e = rr - d;
+                let block = (SIDE - d).powi(2);
+                if z <= top {
+                    block - rr * rr * (1.0 - FRAC_PI_4)
+                } else {
+                    block - e * e + square_in_disc(e, beta)
+                }
+            };
+            let lower = crate::swept::integrate(section, 0.0, top)
+                + crate::swept::integrate(section, top, C);
+            let upper = crate::swept::integrate(
+                |t| {
+                    let (sin, cos) = t.psin_cos();
+                    section(C + R * sin) * R * cos
+                },
+                0.0,
+                FRAC_PI_2,
+            );
+            let got = lower + upper;
+            let want = w.kept_volume();
+            assert!((got - want).abs() < 1e-9, "{rr}: {got} against {want}");
+        }
+    }
+
+    /// The volumes inside the ball about the turn, against a count of the limits' own shapes on
+    /// a grid; and the solid the calls make in the other order lies between the limits there,
+    /// and is what the balls leave outside it.
+    #[test]
+    fn the_wider_round_is_held_between_its_limits() {
+        for rr in [R * (1.0 + 1e-6), 2.2, 2.5] {
+            let w = Wider { rr };
+            let (first, kept) = w.inside();
+            let (zone, kept_s, first_s) = (w.zone(false), w.kept(false), Wider::first(false));
+            // Cells whose sides lie on the box's planes x = 0, y = 0 and z = 10, so that no
+            // plane cuts a cell.
+            let ((lo, hi), n) = (crate::oracle::bounds(&zone).unwrap(), 160);
+            let h = (hi[0] - lo[0]) / n as f64;
+            let start = [
+                (lo[0] / h).floor() * h,
+                (lo[1] / h).floor() * h,
+                TALL - ((TALL - lo[2]) / h).ceil() * h,
+            ];
+            let cell = h * h * h;
+            let (mut f, mut k) = (0.0, 0.0);
+            for i in 0..=n {
+                for j in 0..=n {
+                    for l in 0..=n {
+                        let p = [0, 1, 2].map(|a| start[a] + h * ([i, j, l][a] as f64 + 0.5));
+                        if !crate::oracle::contains(&zone, p) {
+                            continue;
+                        }
+                        f += cell * f64::from(u8::from(crate::oracle::contains(&first_s, p)));
+                        k += cell * f64::from(u8::from(crate::oracle::contains(&kept_s, p)));
+                    }
+                }
+            }
+            for (got, want) in [(f, first), (k, kept)] {
+                assert!(
+                    (got - want).abs() < 2e-3 * want,
+                    "{rr}: {got} against {want}"
+                );
+            }
+            let sound = w.sound(false);
+            let Some(Limits::Between { inner, outer }) = &sound.limits else {
+                panic!("limits that are shapes");
+            };
+            let mut rng = Rng::new(5);
+            for _ in 0..20000 {
+                let p = [
+                    rng.range(-1.0, 9.0),
+                    rng.range(-1.0, 9.0),
+                    rng.range(0.0, 10.5),
+                ];
+                let other = other_order(rr, p);
+                if crate::oracle::contains(&zone, p) {
+                    if crate::oracle::contains(inner, p) {
+                        assert!(other, "{rr}: {p:?} must be held");
+                    }
+                    if !crate::oracle::contains(outer, p) {
+                        assert!(!other, "{rr}: {p:?} must not be held");
+                    }
+                } else {
+                    assert_eq!(other, crate::oracle::contains(inner, p), "{rr}: {p:?}");
+                }
+            }
+            // The room is the box's block less the box mirrored.
+            let room = w.sound(true);
+            let Some(Limits::Between { inner, outer }) = &room.limits else {
+                panic!("limits that are shapes");
+            };
+            for _ in 0..5000 {
+                let p = [
+                    rng.range(-1.0, 9.0),
+                    rng.range(-1.0, 9.0),
+                    rng.range(-0.5, 10.0),
+                ];
+                let mirrored = [p[0], p[1], TALL - p[2]];
+                let held = !other_order(rr, mirrored);
+                if crate::oracle::contains(inner, p) {
+                    assert!(held, "room {rr}: {p:?} must be held");
+                }
+                if !crate::oracle::contains(outer, p) {
+                    assert!(!held, "room {rr}: {p:?} must not be held");
+                }
+            }
+            // Every contact and away point lies outside the ball about the turn, and the
+            // volumes stand in order.
+            for (s, concave) in [(&sound, false), (&room, true)] {
+                let z = w.zone(concave);
+                assert!(s.contacts.iter().all(|c| !crate::oracle::contains(&z, c.0)));
+                assert!(s.away.iter().all(|&p| !crate::oracle::contains(&z, p)));
+                assert!(s.least <= s.most && s.outside <= s.least, "{concave} {rr}");
             }
         }
     }

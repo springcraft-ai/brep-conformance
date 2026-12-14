@@ -591,6 +591,14 @@ pub enum Limits {
         inner: Box<crate::swept::Truth>,
         outer: Box<crate::swept::Truth>,
     },
+    /// As `Swept` where the result is open only inside `zone`: every acceptable result holds all
+    /// of `inner`, and holds nothing outside it but what `first`, the solid the act was taken
+    /// on, holds inside `zone`.
+    Opened {
+        inner: Box<crate::swept::Truth>,
+        first: Box<crate::swept::Truth>,
+        zone: Box<Shape>,
+    },
 }
 
 impl Limits {
@@ -613,6 +621,15 @@ impl Limits {
                     Some(false)
                 } else {
                     None
+                }
+            }
+            Limits::Opened { inner, first, zone } => {
+                if inner.contains(p) {
+                    Some(true)
+                } else if crate::oracle::contains(zone, p) && first.contains(p) {
+                    None
+                } else {
+                    Some(false)
                 }
             }
             Limits::Growing { block, from, to } => {
@@ -987,20 +1004,6 @@ pub const REFUSAL_FAMILIES: &[Family] = &[
         version: 2,
         count: 8,
         draw: posts::hole_rims_past_their_limit,
-    },
-    // A round run down a crease whose ball cannot touch the earlier rounds from inside.
-    Family {
-        name: "fillet-down-the-crease-too-big",
-        version: 2,
-        count: 4,
-        draw: crease_run::down_the_crease_too_big,
-    },
-    // The crowned bar's side rounds past the end's round they must run on across.
-    Family {
-        name: "fillet-crowned-bar-side-rounds-too-big",
-        version: 2,
-        count: 4,
-        draw: crowned_bar::crowned_bar_too_big,
     },
 ];
 
@@ -3749,6 +3752,12 @@ pub const FAMILIES: &[Family] = &[
         draw: crease_run::down_the_crease,
     },
     Family {
+        name: "fillet-down-the-crease-wider",
+        version: 1,
+        count: 4,
+        draw: crease_run::down_the_crease_wider,
+    },
+    Family {
         name: "fillet-eave-askew-over-a-rounded-rim",
         version: 2,
         count: 4,
@@ -3799,6 +3808,12 @@ pub const FAMILIES: &[Family] = &[
         version: 2,
         count: 8,
         draw: crowned_bar::crowned_bar_two_calls,
+    },
+    Family {
+        name: "fillet-crowned-bar-side-rounds-wider",
+        version: 1,
+        count: 4,
+        draw: crowned_bar::crowned_bar_wider,
     },
 ];
 
@@ -9924,13 +9939,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "e83692998c6e9af8" {
+        if got != "b43a5f64fc2e22d2" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "e83692998c6e9af8");
+        assert_eq!(got, "b43a5f64fc2e22d2");
     }
 
     #[test]
