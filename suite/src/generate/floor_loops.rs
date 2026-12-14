@@ -108,7 +108,7 @@ pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
     let (s, c) = spandrel(r);
     let block = axis_box([0.0; 3], [w, d, h]);
     let pocket = axis_box([x0, y0, z], [x1, y1, h + 1.0]);
-    let kind = rng.turn(3);
+    let mut kind = rng.turn(3);
     let mut base = Shape::bool(Op::Difference, block, pocket);
     let mut v = w * d * h - (x1 - x0) * (y1 - y0) * depth;
     let mut a = 2.0 * (w * d + w * h + d * h) + 2.0 * (x1 - x0 + y1 - y0) * depth;
@@ -119,12 +119,25 @@ pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
         ([x1, y1], [x0, y1]),
     ];
     let (mut pieces, mut swung, mut cut) = (Vec::new(), 0.0, 0.0);
+    // The slot, at least `r + 1` from each corner, through the end wall: no wider than leaves that
+    // room, and where its floor edges are named, wider than the ball, `2r`. A slot that cannot be
+    // both is not cut, and the loop is closed instead; its draws are still taken, so that the
+    // family's later cases draw what they did.
+    let (width, s0) = if kind == 0 {
+        (0.0, 0.0)
+    } else {
+        let room = (y1 - y0) - 2.0 * (r + 1.0);
+        let least = if kind == 2 { 2.0 * r } else { 0.0 };
+        let width = rng.range(3.0, 5.0).min(room);
+        let s0 = rng.range(y0 + r + 1.0, y1 - r - 1.0 - width);
+        if width <= least {
+            kind = 0;
+        }
+        (width, s0)
+    };
     if kind == 0 {
         runs.push(([x0, y1], [x0, y0]));
     } else {
-        // The slot, at least `r + 1` from each corner, through the end wall.
-        let width = rng.range(3.0, 5.0);
-        let s0 = rng.range(y0 + r + 1.0, y1 - r - 1.0 - width);
         let s1 = s0 + width;
         base = Shape::bool(
             Op::Difference,
@@ -801,13 +814,27 @@ mod tests {
     /// band's inner edge at depth `y` (the coarea formula); the floor loses `P(r)`, each wall an
     /// `r` high strip, and each run cut flush shows its section. No corner term appears: the
     /// crossings are the band's squares at the corners, the swings its quarter discs.
+    ///
+    /// The closed form holds only for a slot `r + 1` clear of each corner, and one wider than the
+    /// ball where its floor edges are named: the default seed's cases are taken too.
     #[test]
     fn pocket_floor_loops_meet_their_slices() {
-        let mut rng = Rng::new(7);
+        let default = 1 ^ fnv("fillet-pocket-floor-loop-sharp");
         let mut seen = std::collections::BTreeSet::new();
-        for case in 0..60 {
-            rng.at_case(case);
-            let (base, want, e) = pocket_floor_loop_sharp(&mut rng);
+        for (seed, cases) in [(7, 60), (default, 12)] {
+            let mut rng = Rng::new(seed);
+            for case in 0..cases {
+                rng.at_case(case);
+                one(&mut rng, &mut seen);
+            }
+        }
+        assert_eq!(seen.len(), 3, "{seen:?}");
+    }
+
+    /// One case of [`pocket_floor_loops_meet_their_slices`].
+    fn one(rng: &mut Rng, seen: &mut std::collections::BTreeSet<usize>) {
+        {
+            let (base, want, e) = pocket_floor_loop_sharp(rng);
             let (r, points) = parts(&e);
             let z = points[0][2];
             // The pocket's box and the slot, if any, from the base.
@@ -832,11 +859,15 @@ mod tests {
             let (lin, quad, kind) = match slot {
                 None => (2.0 * (lx + ly), 4.0, 0),
                 Some(s) => {
-                    let (_, ss) = corners(s);
+                    let (so, ss) = corners(s);
                     let stubs = ly - ss[1];
+                    let (s0, s1) = (so[1], so[1] + ss[1]);
+                    assert!(s0 - y0 >= r + 1.0 - 1e-12, "{s0} {y0} {r}");
+                    assert!(y0 + ly - s1 >= r + 1.0 - 1e-12, "{s1} {} {r}", y0 + ly);
                     if len == 5.0 {
                         (2.0 * lx + ly + stubs, 4.0, 1)
                     } else {
+                        assert!(ss[1] > 2.0 * r, "{} {r}", ss[1]);
                         (2.0 * lx + ly + stubs + 2.0 * x0, 4.0 - FRAC_PI_2, 2)
                     }
                 }
@@ -898,7 +929,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen.len(), 3, "{seen:?}");
     }
 
     /// The block's volume, and half its area: the base's first part.
