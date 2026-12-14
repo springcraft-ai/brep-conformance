@@ -147,6 +147,10 @@ reader shows it as passed by refusal, not as a precision. A refused input that t
 read and found invalid, where that is allowed, was measured and keeps the tier `1e-7`. Results
 written before 3.0.1 give `1e-7` for both.
 
+Its `ops` hold the call it refused, with that call's `ms`, so a case page can say how long the
+kernel took to refuse. The time counts toward no kernel's speed. Results written by 3.0.1 or earlier may
+give no step for a refused operand, and no `ms` for a refused read, sewing, loft or act.
+
 ## Reports
 
 A run's `--html FILE` option, and the command `brep-conformance-report RESULTS.json... --out FILE`,
