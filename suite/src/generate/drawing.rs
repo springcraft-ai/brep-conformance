@@ -365,17 +365,25 @@ fn pieces(body: &Body, curves: &[Curve3], d: Vec3) -> Vec<Piece> {
     let eps = 1e-9 * span;
     let seen = |c: &Curve3, t: f64| !body.hides(c.at(t), toward, eps);
     // Sampled inside, never at an end: an edge's end is also the next face's, and takes its side.
+    // Besides the middles of 512 steps, a sample just inside each end, so a change between an
+    // end and the nearest middle, half a step, is caught too: a circle's seam is its end, and a
+    // rim can turn visible just before it. One within `END` of an end moves the drawing by no
+    // more than `END` of the curve.
+    const END: f64 = 1e-6;
     let n = 512;
-    let mid = |j: usize| (j as f64 + 0.5) / n as f64;
+    let samples: Vec<f64> = std::iter::once(END)
+        .chain((0..n).map(|j| (j as f64 + 0.5) / n as f64))
+        .chain(std::iter::once(1.0 - END))
+        .collect();
     let mut out = Vec::new();
     for c in curves {
         let mut t0 = 0.0;
-        let mut state = seen(c, mid(0));
-        for j in 1..n {
-            if seen(c, mid(j)) == state {
+        let mut state = seen(c, samples[0]);
+        for j in 1..samples.len() {
+            if seen(c, samples[j]) == state {
                 continue;
             }
-            let (mut lo, mut hi) = (mid(j - 1), mid(j));
+            let (mut lo, mut hi) = (samples[j - 1], samples[j]);
             for _ in 0..60 {
                 let mid = (lo + hi) / 2.0;
                 if seen(c, mid) == state {
@@ -835,5 +843,27 @@ mod tests {
             length(true)
         );
         assert!((length(false) - PI).abs() < 1e-6, "{}", length(false));
+    }
+
+    /// A change within half a step of a curve's end is still found. The drilled box of issue #201,
+    /// to the digits it gives: the bottom rim, seen through the bore, turns visible at t ≈ 0.99930,
+    /// between the last middle sample, t = 511.5/512 and hidden, and the circle's seam. Its last
+    /// piece runs from there to the seam, seen.
+    #[test]
+    fn a_change_just_before_a_circles_seam_is_found() {
+        let lo = [2.3115, -4.2409, 0.4834];
+        let hi = [lo[0] + 6.2220, lo[1] + 4.7133, lo[2] + 1.9073];
+        let r = 1.2764;
+        let d = [0.55335, 0.45618, -0.69693];
+        let mid = [lo[0] + 3.1110, lo[1] + 2.35665, lo[2]];
+        let curves = [box_edges(lo, hi), cylinder_curves(mid, r, hi[2] - lo[2], d)].concat();
+        let ps = pieces(&Body::Drilled { lo, hi, r }, &curves, d);
+        let bottom: Vec<&Piece> = ps
+            .iter()
+            .filter(|p| matches!(p.curve, Curve3::Circle { c, .. } if c[2] == lo[2]))
+            .collect();
+        let last = bottom.last().expect("the bottom rim");
+        assert!(last.visible && last.t1 == 1.0, "{last:?}");
+        assert!((last.t0 - 0.99930).abs() < 2e-5, "{}", last.t0);
     }
 }

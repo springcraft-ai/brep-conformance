@@ -240,6 +240,14 @@ impl Outcome {
     }
 }
 
+/// [`attempt`], with how long the call took, in ms. A refusal is timed as a build is, so a case
+/// passed by refusing records the time of the call it refused.
+fn clocked<T>(f: impl FnOnce() -> Result<T, Refusal>) -> (Result<T, Ran>, f64) {
+    let t = Instant::now();
+    let r = attempt(f);
+    (r, t.elapsed().as_secs_f64() * 1e3)
+}
+
 fn attempt<T>(f: impl FnOnce() -> Result<T, Refusal>) -> Result<T, Ran> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) => Ok(v),
@@ -1932,7 +1940,9 @@ fn run_feature<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, f: &Featu
     }
     if c.refuse {
         // B18: an act the input does not allow must be refused.
-        let r = attempt(|| act(k, &a, f).map(|_| ()));
+        let (r, ms) = clocked(|| act(k, &a, f).map(|_| ()));
+        let said = if r.is_ok() { "done" } else { "refused" };
+        ops.push(json!({"op": f.act.word(), "outcome": said, "ms": ms}));
         let (outcome, detail) = match &r {
             Ok(()) => (
                 Outcome::Fail,
@@ -2376,13 +2386,13 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
     }
     match fx.read {
         ReadAs::Refused => {
-            return refusal(c, call, attempt(|| k.read_step(fx.text).map(|_| ())));
+            return refusal(c, call, clocked(|| k.read_step(fx.text).map(|_| ())));
         }
         ReadAs::Unsewn(t) => {
-            return refusal(c, call, attempt(|| k.sew(fx.text, t).map(|_| ())));
+            return refusal(c, call, clocked(|| k.sew(fx.text, t).map(|_| ())));
         }
         ReadAs::Flagged => {
-            let r = attempt(|| {
+            let (r, ms) = clocked(|| {
                 let s = k.read_step(fx.text)?;
                 export::keep("read", "main", &s);
                 k.check(&s)
@@ -2399,8 +2409,8 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
                 }
                 Err(e) => (e.outcome(), e.message()),
             };
-            let ops =
-                vec![json!({"op": call, "outcome": if r.is_ok() { "done" } else { "refused" }})];
+            let said = if r.is_ok() { "done" } else { "refused" };
+            let ops = vec![json!({"op": call, "outcome": said, "ms": ms})];
             let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
             // The outcome stands as found, as in `refusal`: a refusal as `unsupported` is no
             // judgement, though its B18 is not met.
@@ -2411,7 +2421,7 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
         ReadAs::HeldOrRefused => {
             // A refusal, or a read the kernel's checker finds invalid, is a right answer; a read
             // it finds valid is judged below as the solid the file defensibly describes.
-            let r = attempt(|| {
+            let (r, ms) = clocked(|| {
                 let s = k.read_step(fx.text)?;
                 k.check(&s)
             });
@@ -2426,7 +2436,7 @@ fn run_fixture<K: Kernel<Solid: Clone + 'static>>(
                 _ => None,
             };
             if let Some((how, detail)) = said {
-                let ops = vec![json!({"op": call, "outcome": how})];
+                let ops = vec![json!({"op": call, "outcome": how, "ms": ms})];
                 let checks = vec![record("B18", true, detail)];
                 return finish(c, Outcome::Pass, ops, checks);
             }
@@ -3762,7 +3772,8 @@ fn refused_at_limit(c: &Case, r: &Ran) -> Option<Value> {
     }
 }
 
-fn refusal(c: &Case, name: &str, r: Result<(), Ran>) -> Value {
+/// Judges a call that must be refused, `r` as [`clocked`] gives it.
+fn refusal(c: &Case, name: &str, (r, ms): (Result<(), Ran>, f64)) -> Value {
     let (outcome, detail) = match &r {
         Ok(()) => (
             Outcome::Fail,
@@ -3774,7 +3785,8 @@ fn refusal(c: &Case, name: &str, r: Result<(), Ran>) -> Value {
         }
         Err(e) => (e.outcome(), e.message()),
     };
-    let ops = vec![json!({"op": name, "outcome": if r.is_ok() { "done" } else { "refused" }})];
+    let said = if r.is_ok() { "done" } else { "refused" };
+    let ops = vec![json!({"op": name, "outcome": said, "ms": ms})];
     let checks = vec![record("B18", outcome == Outcome::Pass, detail)];
     // B18 records what the kernel said; the outcome is the answer's own, so a kernel that says
     // it cannot do this is unsupported, not failed, as api.md's table of refusals scores it.
@@ -4183,7 +4195,7 @@ fn run_loft<K: Kernel<Solid: Clone + 'static>>(k: &mut K, c: &Case, l: &LoftThro
         return v;
     }
     if c.refuse {
-        let r = attempt(|| {
+        let r = clocked(|| {
             k.loft_through(&l.frame, &l.profiles, &l.heights)
                 .map(|_| ())
         });
@@ -4547,20 +4559,22 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         return run_transform(k, c, m);
     }
     let unsupported = lacks(k);
-    let short = |outcome: Outcome, checks: Vec<Value>| {
+    let short = |outcome: Outcome, ops: Vec<Value>, checks: Vec<Value>| {
         json!({"id": c.id, "family": c.family, "outcome": outcome.word(),
-               "a": c.a.to_json(), "b": c.b.to_json(), "checks": checks, "ops": []})
+               "a": c.a.to_json(), "b": c.b.to_json(), "checks": checks, "ops": ops})
     };
     // A constructor's own test asks for the constructor, to make its solid or to refuse a bad
     // one; every other case takes its stand-in.
     let direct = (c.refuse || crate::generate::CONSTRUCTORS.contains(&c.family))
         && kinds(&c.a).iter().any(|kd| unsupported.contains(kd));
     if direct || !makes_all(&unsupported, &c.a) || !makes_all(&unsupported, &c.b) {
-        return short(Outcome::Unsupported, vec![]);
+        return short(Outcome::Unsupported, vec![], vec![]);
     }
     if c.refuse {
         // B18: an invalid input must be refused.
-        let r = attempt(|| build(k, &c.a).map(|_| ()));
+        let (r, ms) = clocked(|| build(k, &c.a).map(|_| ()));
+        let said = if r.is_ok() { "done" } else { "refused" };
+        let ops = vec![json!({"op": "make a", "outcome": said, "ms": ms})];
         let (outcome, detail) = match &r {
             Ok(()) => (Outcome::Fail, "accepted an invalid input".to_string()),
             // A kernel that says it cannot do this has not judged the input.
@@ -4570,7 +4584,7 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
             Err(e) => (e.outcome(), e.message()),
         };
         let ok = outcome == Outcome::Pass;
-        return short(outcome, vec![record("B18", ok, detail)]);
+        return short(outcome, ops, vec![record("B18", ok, detail)]);
     }
     let supports = |f: &str| !unsupported.iter().any(|u| u == f);
     let mut ops: Vec<Value> = Vec::new();
@@ -4617,12 +4631,15 @@ fn run_case<K: Kernel<Solid: Clone + 'static>>(
         out
     };
 
-    let (a, b) = match (attempt(|| build(k, &c.a)), attempt(|| build(k, &c.b))) {
+    let ((ra, ma), (rb, mb)) = (clocked(|| build(k, &c.a)), clocked(|| build(k, &c.b)));
+    let (a, b) = match (ra, rb) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => {
-            // An operand at a limit, as a horn torus, may be refused.
+            // An operand at a limit, as a horn torus, may be refused. The time is that of making
+            // both operands, the one refused among them.
             if let Some(note) = refused_at_limit(c, &e) {
-                return short(Outcome::Pass, vec![note]);
+                let op = json!({"op": "make a, b", "outcome": "refused", "ms": ma + mb});
+                return short(Outcome::Pass, vec![op], vec![note]);
             }
             let (outcome, msg) = (e.outcome(), e.message().to_string());
             return json!({"id": c.id, "family": c.family, "outcome": outcome.word(),
@@ -6724,6 +6741,96 @@ mod tests {
         }
         fn fillet(&mut self, _s: &(), _edges: &[Vec3], _radius: f64) -> Result<(), Refusal> {
             Err(Refusal::failed("the ball is larger than its face can hold"))
+        }
+    }
+
+    /// A kernel that refuses to make any solid, or to loft, as invalid input.
+    struct RefusesToMake;
+
+    impl Kernel for RefusesToMake {
+        type Solid = ();
+        fn supports(&self) -> Vec<String> {
+            brep_protocol::FUNCTIONS
+                .iter()
+                .map(|&f| f.to_string())
+                .collect()
+        }
+        fn name(&self) -> String {
+            "refuses-to-make".into()
+        }
+        fn version(&self) -> String {
+            "0".into()
+        }
+        fn tolerance(&self) -> f64 {
+            TOLERANCE
+        }
+        fn make(&mut self, _p: &Primitive) -> Result<(), Refusal> {
+            Err(Refusal::new(Kind::Invalid, "not a solid"))
+        }
+        fn union(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn intersection(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn difference(&mut self, _a: &(), _b: &()) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn volume(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(0.0)
+        }
+        fn area(&mut self, _s: &()) -> Result<f64, Refusal> {
+            Ok(0.0)
+        }
+        fn check(&mut self, _s: &()) -> Result<Vec<String>, Refusal> {
+            Ok(Vec::new())
+        }
+        fn transform(&mut self, _s: &(), _m: [[f64; 4]; 3]) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn loft_through(
+            &mut self,
+            _frame: &crate::model::Frame,
+            _profiles: &[crate::profile::Profile],
+            _heights: &[f64],
+        ) -> Result<(), Refusal> {
+            Err(Refusal::new(Kind::Invalid, "the sections do not match"))
+        }
+    }
+
+    /// A case passed by refusing records the refused call and its time, wherever the refusal
+    /// comes: an operand, an act, a loft.
+    #[test]
+    fn a_pass_by_refusal_records_the_time_of_the_call_refused() {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut passes = 0;
+        for c in cases(1) {
+            for v in [
+                run_case(&mut RefusesToMake, &c, None),
+                run_case(&mut RefusesBlends, &c, None),
+            ] {
+                let checks = v["checks"].as_array().unwrap();
+                let refused = v["outcome"] == "pass"
+                    && checks.len() == 1
+                    && checks[0]["clause"] == "B18"
+                    && checks[0]["detail"]
+                        .as_str()
+                        .is_some_and(|d| d.starts_with("refused"));
+                if !refused {
+                    continue;
+                }
+                passes += 1;
+                let ops = v["ops"].as_array().unwrap();
+                assert!(!ops.is_empty(), "{}: no call recorded: {v}", c.id);
+                for o in ops {
+                    assert!(o["ms"].as_f64().is_some(), "{}: untimed: {o}", c.id);
+                    seen.insert(o["op"].as_str().unwrap().to_string());
+                }
+            }
+        }
+        assert!(passes > 0);
+        for op in ["make a", "loft_through", "fillet"] {
+            assert!(seen.contains(op), "no pass by refusing {op}: {seen:?}");
         }
     }
 
