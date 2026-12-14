@@ -38,6 +38,7 @@ export function ScanView({
   unpublished = false,
   by,
   missing = null,
+  undrawn = null,
   section = null,
   banner = null,
   flawed = false,
@@ -50,6 +51,8 @@ export function ScanView({
   flawed?: boolean
   // Why the drawing kernel has no result to show, as its grade, where it made none.
   missing?: string | null
+  // Why the selected kernel drew nothing, where no kernel did and the suite said why.
+  undrawn?: string | null
   glb: string | null
   // No `glb` because every kernel's drawing is missing from the CDN, not because none drew it.
   unpublished?: boolean
@@ -253,7 +256,7 @@ export function ScanView({
       : '',
     missing: 'shape not published yet',
     unreadable: 'shape file unreadable',
-    undrawn: 'no kernel drew this case',
+    undrawn: undrawn ? `no kernel drew this case · ${undrawn}` : 'no kernel drew this case',
   }[status]
 
   return (

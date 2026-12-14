@@ -52,6 +52,9 @@ export interface CaseOption {
   id: string
   grades: (Grade | null)[]
   files: (CaseFiles | null)[]
+  // Why each kernel drew nothing, as its first export error; '' where it drew or the suite said
+  // nothing.
+  undrawn: string[]
   // Why each kernel got its grade on this case, '' where it says nothing, and how it failed.
   whys: string[]
   failures: (Failure | null)[]
@@ -173,6 +176,7 @@ export function propsOf(t: TestEntry, latest: Report[]): TestProps {
         id,
         grades: rows.map(c => c?.grade ?? null),
         files: rows.map(c => (c?.glb || c?.steps.length ? { glb: c.glb, steps: c.steps } : null)),
+        undrawn: rows.map(c => (c && !c.glb ? (c.drawErrors[0] ?? '') : '')),
         whys: rows.map(c => c?.why ?? ''),
         failures: rows.map(c => c?.failure ?? null),
         checks: rows.map(c => (c ? checksOf(c) : [])),

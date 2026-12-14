@@ -173,6 +173,9 @@ export interface CaseRow {
   // one STEP file per solid of its first view, none where it wrote none.
   glb: string | null
   steps: string[]
+  // Why the kernel drew nothing, where it drew nothing and the suite said why: the first few
+  // errors of its export, such as a `display` that ran out of time. Empty otherwise.
+  drawErrors: string[]
   failure: Failure | null
   checks: Check[]
   // Each step as it ended: where a kernel refused, and at what.
@@ -409,6 +412,9 @@ function parseCase(v: unknown, at: string, base: string | null): CaseRow {
       const url = fileUrl(base, key, 'step', `${at}.exports.step[${i}]`)
       return url ? [url] : []
     }),
+    drawErrors: (Array.isArray(exports.errors) ? exports.errors : []).filter(
+      (e): e is string => typeof e === 'string',
+    ),
     failure: o.failure ? oneOf(o, 'failure', FAILURES, at) : null,
     checks: each(o.checks, checkOf),
     ops: each(o.ops, s =>

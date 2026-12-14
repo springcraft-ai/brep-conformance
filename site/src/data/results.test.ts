@@ -147,6 +147,21 @@ describe('parseReport', () => {
     ])
   })
 
+  it('reads why a kernel drew nothing, and nothing where a report does not say', () => {
+    const why = 'a main: display timeout: "display" took longer than 120s'
+    const r = parseReport(
+      raw('k', '1.0.0', [
+        {
+          ...row('a', 't/x', 'refused', null),
+          exports: { glb: null, step: [], errors: [why, 7] },
+        },
+        { ...row('b', 't/x', 'crash', null), exports: { glb: null, step: [] } },
+        row('c', 't/x', 'pass', '1e-7'),
+      ]),
+    )
+    expect(r.cases.map(c => c.drawErrors)).toEqual([[why], [], []])
+  })
+
   it('takes the folder a report names as `assets`, and no files where it names none', () => {
     const cases = [
       { ...row('a', 't/x', 'pass', '1e-7'), exports: { glb: 't/x/a.abc.glb', step: [] } },

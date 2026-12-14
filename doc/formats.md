@@ -173,7 +173,9 @@ it was recorded), `ops` (each step's `op`, `outcome` and `ms`, as the results fi
 `cold` (null for a results file written before it was recorded), `asset`, its test's
 `group_median_ms` (over every answered case of the test, cold ones included),
 `group_low_confidence`, and, where files were drawn, `exports`: the `glb` key and the list of `step`
-keys, below the kernel's folder of [Assets](#assets). From suite 3.0.1 a row may also carry, each
+keys, below the kernel's folder of [Assets](#assets). Where the kernel drew nothing and the export
+recorded why, `exports` also carries the first four of its `errors`, each cut to 300 characters,
+such as `a main: display timeout: "display" took longer than 120s`. From suite 3.0.1 a row may also carry, each
 absent where it does not apply and from earlier reports: `at_limit` and `section`, as the results
 file has them; `feature`, the request of a blend or an edit (its `act`, the `points` naming edges or
 faces, its `size`, and `radii` where it has several); and `checks`, the checks that failed or did

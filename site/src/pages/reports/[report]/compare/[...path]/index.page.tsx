@@ -290,6 +290,11 @@ function TestPage(props: TestProps) {
   const selected = asked >= 0 ? asked : drawn
   const name = (i: number) => kernels[i]!.kernel
   const stopOf = (i: number) => shownCase?.stops[i] ?? null
+  // Why a kernel drew nothing, as a clause after "has no drawing", where the suite said why.
+  const becauseOf = (i: number) => {
+    const why = shownCase?.undrawn[i] ?? ''
+    return why ? ` (${why})` : ''
+  }
   const gradeOf = (i: number) => shownCase?.grades[i] ?? null
   const checks = useMemo(
     () => (selected !== null && shownCase?.checks[selected]) || [],
@@ -305,7 +310,7 @@ function TestPage(props: TestProps) {
       const wrong = rejection && gradeOf(drawn) === 'fail' ? ', which it should have refused' : ''
       return rejection
         ? `${name(asked)} drew no input · the input as ${name(drawn)} builds it${wrong}`
-        : `${name(asked)} has no drawing · showing ${name(drawn)}’s`
+        : `${name(asked)} has no drawing${becauseOf(asked)} · showing ${name(drawn)}’s`
     }
     if (asked < 0 && ranked >= 0 && ranked !== drawn && refused[ranked]) {
       const what = stopOf(ranked)?.op ?? 'the case'
@@ -360,6 +365,7 @@ function TestPage(props: TestProps) {
               focus={focus}
               onPick={setFocus}
               missing={partialGrade}
+              undrawn={selected !== null ? shownCase?.undrawn[selected] || null : null}
               section={sectionFor(test, shownCase?.section ?? null)}
               banner={banner}
               flawed={flawed}
@@ -407,6 +413,7 @@ function TestPage(props: TestProps) {
                   kernels={kernels}
                   grades={shownCase.grades}
                   files={shownCase.files}
+                  undrawn={shownCase.undrawn}
                   whys={shownCase.whys}
                   failures={shownCase.failures}
                   selected={selected}

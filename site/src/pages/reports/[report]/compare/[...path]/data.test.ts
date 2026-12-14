@@ -47,6 +47,14 @@ describe('propsOf', () => {
       }
   })
 
+  it('says why a kernel drew nothing only where it drew nothing', () => {
+    const said = pages.flatMap(p =>
+      p.caseList.flatMap(c => c.undrawn.map((why, i) => [why, c.files[i]?.glb ?? null] as const)),
+    )
+    expect(said.length).toBeGreaterThan(0)
+    expect(said.filter(([why, glb]) => why !== '' && glb !== null)).toEqual([])
+  })
+
   it('keeps the STEP files of a kernel that drew nothing', () => {
     const stepOnly = pages
       .flatMap(p => p.caseList.flatMap(c => c.files))

@@ -68,6 +68,7 @@ export function CaseKernels({
   kernels,
   grades,
   files,
+  undrawn = [],
   whys,
   failures,
   selected,
@@ -77,6 +78,8 @@ export function CaseKernels({
   kernels: KernelView[]
   grades: (Grade | null)[]
   files: (CaseFiles | null)[]
+  // Why each kernel drew nothing, '' where it drew or the suite said nothing.
+  undrawn?: string[]
   // Why each kernel got its grade on this case, '' where it says nothing, and how it failed.
   whys: string[]
   failures: (Failure | null)[]
@@ -113,7 +116,9 @@ export function CaseKernels({
                 className="bc-casekernels__name sc-focus"
                 data-none={has ? undefined : ''}
                 title={
-                  has ? `show ${r.kernel.kernel}’s drawing` : `${r.kernel.kernel} has no drawing`
+                  has
+                    ? `show ${r.kernel.kernel}’s drawing`
+                    : `${r.kernel.kernel} has no drawing${undrawn[r.i] ? `: ${undrawn[r.i]}` : ''}`
                 }
                 onClick={() => onDraw(r.kernel.kernel)}
               >

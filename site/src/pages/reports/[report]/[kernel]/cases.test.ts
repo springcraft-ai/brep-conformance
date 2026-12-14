@@ -44,6 +44,7 @@ function row(
     groupLowConfidence: true,
     glb: null,
     steps: [],
+    drawErrors: [],
     failure: null,
     checks: [],
     ops: [],

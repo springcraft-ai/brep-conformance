@@ -212,6 +212,22 @@ pub fn outcomes(results: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// How many of a case's export errors the flat report carries, where the kernel drew nothing.
+const EXPORT_ERRORS: usize = 4;
+
+/// The longest an export error is carried, in characters; a longer one is cut and ends in `…`.
+const EXPORT_ERROR_CHARS: usize = 300;
+
+/// `s`, cut to [`EXPORT_ERROR_CHARS`].
+fn clipped(s: &str) -> String {
+    if s.chars().count() <= EXPORT_ERROR_CHARS {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(EXPORT_ERROR_CHARS - 1).collect();
+    out.push('…');
+    out
+}
+
 /// The fewest timed cases a group needs for its median to be trusted.
 const TIMED_ENOUGH: usize = 5;
 
@@ -385,6 +401,18 @@ pub fn flat(results: &Value, verified: bool, session: &Session) -> Value {
             let ex = &c["exports"];
             if ex.is_object() {
                 row["exports"] = json!({"glb": ex["glb"], "step": ex["step"]});
+                // Why a drawing is missing, where the kernel drew none: the first few errors.
+                if ex["glb"].is_null()
+                    && let Some(errors) = ex["errors"].as_array().filter(|e| !e.is_empty())
+                {
+                    row["exports"]["errors"] = json!(
+                        errors
+                            .iter()
+                            .take(EXPORT_ERRORS)
+                            .map(|e| clipped(e.as_str().unwrap_or("")))
+                            .collect::<Vec<_>>()
+                    );
+                }
             }
             for key in ["at_limit", "section"] {
                 if !c[key].is_null() {
@@ -608,6 +636,37 @@ mod tests {
             (s["time_geomean_ms"].clone(), s["time_median_ms"].clone()),
             (Value::Null, Value::Null)
         );
+    }
+
+    /// A case the kernel drew nothing for carries why, its first few export errors, each cut to a
+    /// length; a case it drew carries none, nor does one with no errors.
+    #[test]
+    fn a_flat_report_says_why_a_kernel_drew_nothing() {
+        let long = "x".repeat(400);
+        let errors = json!([
+            "a main: display timeout",
+            "b main: display timeout",
+            long,
+            "d",
+            "e"
+        ]);
+        let undrawn = json!({"glb": null, "step": [], "errors": errors, "skipped": []});
+        let drawn =
+            json!({"glb": "t/b.h.glb", "step": [], "errors": ["a ghost: no"], "skipped": []});
+        let quiet = json!({"glb": null, "step": [], "errors": [], "skipped": []});
+        let results = json!({"cases": [
+            {"id": "a", "test": "t", "result": "refused", "exports": undrawn},
+            {"id": "b", "test": "t", "result": "1e-7", "exports": drawn},
+            {"id": "c", "test": "t", "result": "unsupported", "exports": quiet}]});
+        let flat = flat(&results, false, &Session::default());
+        let said = flat["cases"][0]["exports"]["errors"].as_array().unwrap();
+        assert_eq!(said.len(), EXPORT_ERRORS);
+        assert_eq!(said[0], "a main: display timeout");
+        let cut = said[2].as_str().unwrap();
+        assert_eq!(cut.chars().count(), EXPORT_ERROR_CHARS);
+        assert!(cut.ends_with('…'));
+        assert!(flat["cases"][1]["exports"].get("errors").is_none());
+        assert!(flat["cases"][2]["exports"].get("errors").is_none());
     }
 
     #[test]
