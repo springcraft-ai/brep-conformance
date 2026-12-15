@@ -32,13 +32,13 @@
     },
     {
       "kernel": "cad-kernel",
-      "version": "0.35.0",
+      "version": "0.39.0",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/bmander/geomsolver",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-cad-kernel",
-        "commit": "bef35a80ff11dfa5868a7a6d20d0e97f2c69def9",
+        "commit": "cd386f75b8d702807d12ba2ca538ed04c121f3d8",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/cad-kernel-adapter"
@@ -122,13 +122,13 @@
     },
     {
       "kernel": "springrep",
-      "version": "2.2.1",
+      "version": "2.3.0",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/springcraft-ai/springrep",
       "maintained_by_suite": true,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-springrep",
-        "commit": "ca4a2cb0a43d678a12c6713532448e91b8413c1b",
+        "commit": "1bc774f01c881f9d1d4f2d4a6d1e85289e2f7fb1",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/springrep-adapter"
