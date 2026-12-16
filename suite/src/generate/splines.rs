@@ -1045,8 +1045,9 @@ impl Beans {
     }
 
     /// The pocket rim's round as sweeps: a run along each wall, its ball's centre `r` out from
-    /// the wall and `r` under the top, and the ball swinging round each tip.
-    fn pocket_sweeps(&self, r: f64) -> Vec<Sweep> {
+    /// the wall and `r` under the top, and at each tip, mitered, what both walls' runs take where
+    /// they run on past it ([`Beans::pocket_miter_ends`]), or, swept, the ball swinging round it.
+    fn pocket_sweeps(&self, r: f64, corner: CornerOther) -> Vec<Sweep> {
         let section = Section::Round {
             radius: r,
             reach: 1.01 * SQRT_2 * r,
@@ -1077,6 +1078,28 @@ impl Beans {
             }
         };
         let mut sweeps = vec![run(&self.a, a0, a1), run(&self.b, b0, b1)];
+        if corner == CornerOther::Miter {
+            // Each run on past its tip 2r or so, beyond the feet of all the miter takes: the
+            // farthest, where the other run's crease meets the tip's normal, about r·sin θ on.
+            let on = |lp: &Loop, tip: f64, end: f64| {
+                let far = tip + (end - tip).signum() * 2.0 * r / len2(lp.at(tip)[1]);
+                run(lp, tip.min(far), tip.max(far))
+            };
+            for [(ta, ea), (tb, eb)] in self.pocket_miter_ends(r) {
+                let pair = [on(&self.a, ta, ea), on(&self.b, tb, eb)];
+                sweeps.push(Sweep {
+                    spine: Spine {
+                        points: vec![],
+                        tangents: vec![],
+                        sides: vec![],
+                        closed: false,
+                    },
+                    section: Section::Both(Box::new(pair)),
+                    fill: false,
+                });
+            }
+            return sweeps;
+        }
         for (x, start, theta) in self.tips() {
             let spine = Spine::sample(
                 |phi| {
@@ -1099,6 +1122,113 @@ impl Beans {
             });
         }
         sweeps
+    }
+}
+
+impl Beans {
+    /// At each tip (as [`Beans::tips`] orders them), for wall a and then wall b, the parameter of
+    /// the tip and of where that wall's run, gone on past the tip, stops being the shallower of
+    /// the two: where the point `r` out from the wall is `r` from the other wall too.
+    fn pocket_miter_ends(&self, r: f64) -> [[(f64, f64); 2]; 2] {
+        let [(a0, a1), (b0, b1)] = self.lens_arcs();
+        let end = |lp: &Loop, other: &Loop, tip: f64, seed: f64, dir: f64| {
+            let gap = |t: f64| {
+                let (p, n) = (lp.point(t), lp.inward(t));
+                Beans::distance_near(other, [p[0] - r * n[0], p[1] - r * n[1]], seed) - r
+            };
+            // The gap is r(cos θ − 1) at the tip and grows; step out until it is past nothing.
+            let step = 0.02;
+            let mut lo = tip;
+            let mut hi = tip + dir * step;
+            while gap(hi) < 0.0 {
+                lo = hi;
+                hi += dir * step;
+                assert!((hi - tip).abs() < 2.0, "the miter ends near the tip");
+            }
+            brent(gap, lo.min(hi), lo.max(hi), 1e-15).expect("the miter ends")
+        };
+        [
+            [
+                (a1, end(&self.a, &self.b, a1, b0, 1.0)),
+                (b0, end(&self.b, &self.a, b0, a1, -1.0)),
+            ],
+            [
+                (a0, end(&self.a, &self.b, a0, b1, -1.0)),
+                (b1, end(&self.b, &self.a, b1, a0, 1.0)),
+            ],
+        ]
+    }
+
+    /// What the round of radius `r` along the lens pocket's rim adds at its two mitered tips to
+    /// the runs of [`Beans::pocket_rim`], volume taken and area: past a tip each wall's run goes
+    /// on, and the solid keeps what either run alone keeps, so between the tip's two normals it
+    /// loses the shallower of the two runs' depths, at each point that of the farther wall's run.
+    /// Wall by wall, over the points past its tip farther from it than from the other wall, in
+    /// coordinates along it as [`Beans::boss_rim`] lays them out: `∫ |W′| ∫_{δ*}^r h(δ)(1 − κδ)
+    /// dδ dt` with κ the material's curvature and δ* where the outward normal meets the points as
+    /// far from the other wall ([`run_depth`]), and the face less the top it replaces likewise
+    /// ([`run_slope`]). `t = tip + Δs²` takes out the face's square root at the tip.
+    fn pocket_miters(&self, r: f64) -> (f64, f64) {
+        let cut = Cut::Round(r);
+        let ends = self.pocket_miter_ends(r);
+        let mut volume = 0.0;
+        let mut area = 0.0;
+        for tip in ends {
+            for (w, (t0, t1)) in tip.into_iter().enumerate() {
+                let (lp, other) = if w == 0 {
+                    (&self.a, &self.b)
+                } else {
+                    (&self.b, &self.a)
+                };
+                let seed = tip[1 - w].0;
+                let start = |t: f64| {
+                    if t == t0 {
+                        return 0.0;
+                    }
+                    let gap = |d: f64| {
+                        let (p, n) = (lp.point(t), lp.inward(t));
+                        Beans::distance_near(other, [p[0] - d * n[0], p[1] - d * n[1]], seed) - d
+                    };
+                    if gap(r) >= 0.0 {
+                        r
+                    } else {
+                        brent(gap, 0.0, r, 1e-15).expect("the crease crosses the normal")
+                    }
+                };
+                let piece = |inner: &dyn Fn(f64, f64) -> f64| {
+                    let g = |s: f64| {
+                        let t = t0 + (t1 - t0) * s * s;
+                        let kappa = -lp.curvature(t);
+                        2.0 * (t1 - t0).abs()
+                            * s
+                            * len2(lp.at(t)[1])
+                            * (inner(kappa, r) - inner(kappa, start(t)))
+                    };
+                    let (lo, hi) = (t0.min(t1), t0.max(t1));
+                    let mut cuts = vec![0.0, 1.0];
+                    let mut knot = lo.floor() + 1.0;
+                    while knot < hi {
+                        cuts.push(((knot - t0) / (t1 - t0)).sqrt());
+                        knot += 1.0;
+                    }
+                    cuts.sort_by(f64::total_cmp);
+                    cuts.windows(2)
+                        .map(|c| integrate(g, c[0], c[1]))
+                        .sum::<f64>()
+                };
+                volume += piece(&|kappa, upper| run_depth(cut, kappa, upper));
+                area += piece(&|kappa, upper| run_slope(cut, kappa, upper));
+            }
+        }
+        (volume, area)
+    }
+
+    /// The pocket rim's area change with its tips mitered: as [`Beans::pocket_rim_area`] but for
+    /// the tips, whose sectors of the top and quarter tori give way to [`Beans::pocket_miters`].
+    fn pocket_rim_area_mitered(&self, r: f64) -> f64 {
+        let turned: f64 = self.tips().iter().map(|t| t.2).sum();
+        let tips = turned * r * r * (FRAC_PI_2 - 1.5);
+        self.pocket_rim_area(r) - tips + self.pocket_miters(r).1
     }
 }
 
@@ -1280,16 +1410,19 @@ const BOSS_TOP: f64 = 4.0;
 /// meet at two sharp tips.
 ///
 /// The pocket's rim rounded `r` (1, or 0.5 to 1.5): at a tip the upright edge is concave and the
-/// rim edges convex, so the ball swings round the tip's edge, a horn torus. Run by run and tip by
-/// tip the round takes `∫(A − κM) ds + Σθ·M`, which with the lens's turning, `∫κ ds + Σθ = 2π`
-/// (Hopf's Umlaufsatz), is `L·A + 2π·M` for the lens's perimeter `L`.
+/// rim edges convex, so the corner is mitered: each wall's round runs on past the tip and the two
+/// are trimmed against each other along a crease, the tip's upright edge carrying on between
+/// them. Run by run the round takes `∫(A − κM) ds`, and at the tips what
+/// [`Beans::pocket_miters`] works. (Were the corner swept, the ball swinging round the tip's
+/// edge, each tip would take `θ·M`, and the whole, with the lens's turning `∫κ ds + Σθ = 2π`
+/// (Hopf's Umlaufsatz), `L·A + 2π·M` for the lens's perimeter `L`.)
 ///
 /// The boss's rim rounded or chamfered 1: at a tip all three edges are convex, so each run goes
 /// straight on and the two are trimmed against each other, the tip's upright edge carrying on as
 /// a crease; the volume as [`Beans::boss_rim`] works it. The area as
-/// [`Beans::pocket_rim_area`] and [`Beans::boss_rim_area`] work it. Judged by the truth: the
-/// pocket's runs and tips, or the boss's two runs along the whole of each bean. A round's pocket
-/// and boss are taken in turn.
+/// [`Beans::pocket_rim_area_mitered`] and [`Beans::boss_rim_area`] work it. Judged by the truth:
+/// the pocket's runs and what both take past each tip, or the boss's two runs along the whole of
+/// each bean. A round's pocket and boss are taken in turn.
 pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng, fillet: bool) -> Drawn {
     let beans = Beans::new();
     let kind = if fillet { r.turn(2) } else { 2 };
@@ -1318,13 +1451,14 @@ pub(super) fn spline_walls_at_a_sharp_corner(r: &mut Rng, fillet: bool) -> Drawn
             Beans::prism(&beans.a, -4.0, 5.0),
             Beans::prism(&beans.b, -4.0, 5.0),
         );
-        let (runs, tips) = beans.pocket_rim(radius);
+        let (runs, _) = beans.pocket_rim(radius);
+        let (tips, _) = beans.pocket_miters(radius);
         (
             Shape::bool(Op::Difference, pocket_block(), lens),
             block - 4.0 * beans.lens_area() - runs - tips,
-            beans.pocket_sweeps(radius),
+            beans.pocket_sweeps(radius, CornerOther::Miter),
             Act::Fillet,
-            block_area + beans.pocket_rim_area(radius),
+            block_area + beans.pocket_rim_area_mitered(radius),
         )
     } else {
         let lens = Shape::bool(
@@ -4886,7 +5020,8 @@ mod tests {
     }
     #[test]
     fn the_pocket_rims_truth_takes_what_its_volume_says() {
-        // A grid over the band the round can reach, against L·A + 2π·M.
+        // A grid over the band the round can reach, against L·A + 2π·M swept, or the runs and
+        // the miters mitered.
         let beans = Beans::new();
         let r = 1.0;
         let lens = Shape::bool(
@@ -4895,31 +5030,175 @@ mod tests {
             Beans::prism(&beans.b, -4.0, 5.0),
         );
         let base = Shape::bool(Op::Difference, pocket_block(), lens);
-        let truth = Truth {
-            base: base.clone(),
-            sweeps: beans.pocket_sweeps(r),
-            cut: vec![],
-            join: vec![],
-        };
-        let (lo, hi) = ([-5.0, -8.0, -1.0], [15.0, 8.0, 0.0]);
-        let n = [160, 128, 10];
-        let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
-        let mut sum = 0.0;
-        for i in 0..n[0] {
-            for j in 0..n[1] {
-                for k in 0..n[2] {
-                    let idx = [i, j, k];
-                    let p = [0, 1, 2]
-                        .map(|d| lo[d] + (hi[d] - lo[d]) * (idx[d] as f64 + 0.5) / n[d] as f64);
-                    if crate::oracle::contains(&base, p) && !truth.contains(p) {
-                        sum += cell;
+        for corner in [CornerOther::Miter, CornerOther::Sweep] {
+            let truth = Truth {
+                base: base.clone(),
+                sweeps: beans.pocket_sweeps(r, corner),
+                cut: vec![],
+                join: vec![],
+            };
+            let (lo, hi) = ([-5.0, -8.0, -1.0], [15.0, 8.0, 0.0]);
+            let n = [160, 128, 10];
+            let cell: f64 = (0..3).map(|k| (hi[k] - lo[k]) / n[k] as f64).product();
+            let mut sum = 0.0;
+            for i in 0..n[0] {
+                for j in 0..n[1] {
+                    for k in 0..n[2] {
+                        let idx = [i, j, k];
+                        let p = [0, 1, 2]
+                            .map(|d| lo[d] + (hi[d] - lo[d]) * (idx[d] as f64 + 0.5) / n[d] as f64);
+                        if crate::oracle::contains(&base, p) && !truth.contains(p) {
+                            sum += cell;
+                        }
                     }
                 }
             }
+            let want = match corner {
+                CornerOther::Miter => beans.pocket_rim(r).0 + beans.pocket_miters(r).0,
+                CornerOther::Sweep => {
+                    beans.lens_perimeter() * r * r * (1.0 - FRAC_PI_4)
+                        + TAU * r.powi(3) * (5.0 / 6.0 - FRAC_PI_4)
+                }
+            };
+            assert!(
+                (sum - want).abs() < 0.03 * want,
+                "{corner:?}: {want} against {sum}"
+            );
         }
-        let want = beans.lens_perimeter() * r * r * (1.0 - FRAC_PI_4)
-            + TAU * r.powi(3) * (5.0 / 6.0 - FRAC_PI_4);
-        assert!((sum - want).abs() < 0.03 * want, "{want} against {sum}");
+    }
+
+    /// The miters at the lens pocket's tips a second way, in polar coordinates about each tip
+    /// between its two outward normals: along each ray the depth taken is `h(max(δa, δb))` for
+    /// the distances `δ` to the two walls run on past the tip, out to where the larger reaches
+    /// `r`, split where they cross; the face less the top it replaces is `(g(max) − 1)` there,
+    /// `ρ = u²` taking out its square root at the tip. Then a fine grid about each tip of what
+    /// both runs' sweeps hold in the material against the volume, and the area by both against
+    /// the tips' sectors and tori they replace, whose sum by Steiner's formula is known.
+    #[test]
+    fn the_pocket_rims_miters_meet_a_polar_quadrature() {
+        let beans = Beans::new();
+        for r in [0.5, 1.0, 1.5] {
+            let h = |d: f64| r - (r * r - (r - d) * (r - d)).max(0.0).sqrt();
+            let g = |d: f64| r / (r * r - (r - d) * (r - d)).max(0.0).sqrt();
+            let ends = beans.pocket_miter_ends(r);
+            let (mut vol, mut area) = (0.0, 0.0);
+            for (k, (x, start, theta)) in beans.tips().into_iter().enumerate() {
+                let [(ta, _), (tb, _)] = ends[k];
+                let depths = |phi: f64, rho: f64| {
+                    let p = [x[0] + rho * phi.cos(), x[1] + rho * phi.sin()];
+                    (
+                        Beans::distance_near(&beans.a, p, ta),
+                        Beans::distance_near(&beans.b, p, tb),
+                    )
+                };
+                let ray = |phi: f64| {
+                    let most = |rho: f64| {
+                        let (da, db) = depths(phi, rho);
+                        da.max(db) - r
+                    };
+                    let far = brent(most, 1e-9, 3.0 * r, 1e-15).expect("the ray leaves the miter");
+                    let diff = |rho: f64| {
+                        let (da, db) = depths(phi, rho);
+                        da - db
+                    };
+                    let mut cuts = vec![0.0, far.sqrt()];
+                    let steps = 64;
+                    for i in 1..steps {
+                        let (p, q) = (
+                            far * (i as f64 / steps as f64),
+                            far * ((i + 1) as f64 / steps as f64),
+                        );
+                        if (diff(p) > 0.0) != (diff(q) > 0.0) {
+                            cuts.push(brent(diff, p, q, 1e-15).unwrap().sqrt());
+                        }
+                    }
+                    cuts.sort_by(f64::total_cmp);
+                    let mut out = [0.0; 2];
+                    for c in cuts.windows(2) {
+                        let f = |u: f64| {
+                            let rho = u * u;
+                            let (da, db) = depths(phi, rho);
+                            let m = da.max(db).min(r);
+                            [h(m) * rho * 2.0 * u, (g(m) - 1.0) * rho * 2.0 * u]
+                        };
+                        out[0] += swept::gauss(&|u| f(u)[0], c[0], c[1], 48);
+                        out[1] += swept::gauss(&|u| f(u)[1], c[0], c[1], 48);
+                    }
+                    out
+                };
+                let mid = start + theta / 2.0;
+                for (lo, hi) in [(start, mid), (mid, start + theta)] {
+                    vol += swept::gauss(&|phi| ray(phi)[0], lo, hi, 160);
+                    area += swept::gauss(&|phi| ray(phi)[1], lo, hi, 160);
+                }
+            }
+            let (v, a) = beans.pocket_miters(r);
+            assert!((v - vol).abs() < 1e-8 * v, "{r}: {v} against {vol}");
+            assert!((a - area).abs() < 1e-8 * a.abs(), "{r}: {a} against {area}");
+            // Against the plane corner's, 2 tan(θ/2)·M a tip, to the walls' curvature.
+            let moment = r.powi(3) * (5.0 / 6.0 - FRAC_PI_4);
+            let plane: f64 = beans
+                .tips()
+                .iter()
+                .map(|t| 2.0 * (t.2 / 2.0).tan() * moment)
+                .sum();
+            assert!((v - plane).abs() < 0.05 * plane, "{r}: {v} against {plane}");
+            // The area by both ways round the tips.
+            let swept = beans.pocket_rim_area(r);
+            let turned: f64 = beans.tips().iter().map(|t| t.2).sum();
+            let mitered = beans.pocket_rim_area_mitered(r);
+            let d = mitered - swept - (a - turned * r * r * (FRAC_PI_2 - 1.5));
+            assert!(d.abs() < 1e-12, "{r}: {d}");
+        }
+        // What both runs' sweeps hold in the material near each tip, on a grid in plan, each
+        // column's depth by bisection: what they hold under the top is a column down from it.
+        // Along the tip's normals the depth steps from up to r to nothing, which costs the count
+        // about a cell's width along them: 1.5% at most.
+        let r = 1.0;
+        let lens = Shape::bool(
+            Op::Intersection,
+            Beans::prism(&beans.a, -4.0, 5.0),
+            Beans::prism(&beans.b, -4.0, 5.0),
+        );
+        let base = Shape::bool(Op::Difference, pocket_block(), lens);
+        let pairs: Vec<Sweep> = beans
+            .pocket_sweeps(r, CornerOther::Miter)
+            .into_iter()
+            .filter(|w| matches!(w.section, Section::Both(_)))
+            .collect();
+        assert_eq!(pairs.len(), 2);
+        let mut sum = 0.0;
+        for (x, _, _) in beans.tips() {
+            let n = 200;
+            let step = 3.0 / n as f64;
+            for i in 0..n {
+                for j in 0..n {
+                    let q = [
+                        x[0] - 1.5 + step * (i as f64 + 0.5),
+                        x[1] - 1.5 + step * (j as f64 + 0.5),
+                    ];
+                    let held = |z: f64| {
+                        let p = [q[0], q[1], z];
+                        pairs.iter().any(|w| w.holds(p)) && crate::oracle::contains(&base, p)
+                    };
+                    if !held(-1e-9) {
+                        continue;
+                    }
+                    let (mut a, mut b) = (-1e-9, -r);
+                    for _ in 0..30 {
+                        let m = 0.5 * (a + b);
+                        if held(m) {
+                            a = m;
+                        } else {
+                            b = m;
+                        }
+                    }
+                    sum += step * step * -0.5 * (a + b);
+                }
+            }
+        }
+        let want = beans.pocket_miters(r).0;
+        assert!((sum - want).abs() < 0.015 * want, "{want} against {sum}");
     }
     #[test]
     fn the_knot_slabs_top_is_the_protocols() {

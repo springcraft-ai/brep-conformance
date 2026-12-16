@@ -3,8 +3,10 @@
 //! The contract's chain holds the next edge where it leaves within `chain_angle` of the direction
 //! the last one arrived, of the same convexity; where two edges of the chain meet at a kink, the
 //! corner is the table's with both named. Bent inward the two runs cross and are trimmed against
-//! each other; bent outward the ball rolls round the concave upright. At a real corner the chain
-//! stops at the kink, and a rim named alone is cut there by the next wall's surface continued:
+//! each other; bent outward, across the concave upright of the other convexity, each runs on past
+//! the kink and the two are trimmed against each other, mitered. The swept figures, the ball
+//! rolling round the upright, are kept beside the mitered ones and checked by the tests. At a real
+//! corner the chain stops at the kink, and a rim named alone is cut there by the next wall's surface continued:
 //! bent inward it runs on past the kink into that wall, bent outward that wall's cylinder
 //! continued back cuts its end short of the kink. A kernel is not told the angle, so the cases
 //! judge only kinks well short of any angle a kernel would take for a corner (1° and less) and a
@@ -27,16 +29,27 @@ fn section(r: f64) -> (f64, f64) {
 /// the corner takes back from the two runs' sum, each run measured to the corner, and what it adds
 /// to the area. Crossing (the upright convex), each run is cut by the plane halving the corner,
 /// at `y·tan(turn/2)` short of the corner at depth `y`: `−2 tan(turn/2)·S·x̄` and
-/// `(3 − π)r²·tan(turn/2)` (a strip of the top shared, each quarter cylinder cut short). Swinging
-/// (the upright concave), the section turns about the upright by `turn`, Pappus's
-/// `turn·S·x̄`, the horn torus's `turn·r²(π/2 − 1)` less the top's sector `turn·r²/2`.
-pub(super) fn corner(r: f64, turn: f64, crossing: bool) -> (f64, f64) {
+/// `(3 − π)r²·tan(turn/2)` (a strip of the top shared, each quarter cylinder cut short).
+pub(super) fn crossing_corner(r: f64, turn: f64) -> (f64, f64) {
     let (s, xb) = section(r);
-    if crossing {
-        let t = (turn / 2.0).ptan();
-        (-2.0 * t * s * xb, (3.0 - PI) * r * r * t)
-    } else {
-        (turn * s * xb, turn * r * r * (PI - 3.0) / 2.0)
+    let t = (turn / 2.0).ptan();
+    (-2.0 * t * s * xb, (3.0 - PI) * r * r * t)
+}
+
+/// The same where the runs part, the upright concave, of the other convexity. Mitered, each run
+/// goes on past the corner to the plane halving it, `y·tan(turn/2)` at depth `y`:
+/// `2 tan(turn/2)·S·x̄` and `(π − 3)r²·tan(turn/2)` (the top's kite of `r²·tan(turn/2)` lost,
+/// each quarter cylinder run on), the crossing's turned round. Swept, the section turns about the
+/// upright by `turn`, Pappus's `turn·S·x̄`, the horn torus's `turn·r²(π/2 − 1)` less the top's
+/// sector `turn·r²/2`.
+pub(super) fn parting_corner(r: f64, turn: f64, corner: CornerOther) -> (f64, f64) {
+    let (s, xb) = section(r);
+    match corner {
+        CornerOther::Miter => {
+            let (v, a) = crossing_corner(r, turn);
+            (-v, -a)
+        }
+        CornerOther::Sweep => (turn * s * xb, turn * r * r * (PI - 3.0) / 2.0),
     }
 }
 
@@ -135,6 +148,8 @@ pub(super) struct Bent {
     pub inward: bool,
     pub h: f64,
     pub r: f64,
+    /// The corner where the runs part, bent outward.
+    pub corner: CornerOther,
 }
 
 impl Bent {
@@ -216,18 +231,22 @@ impl Bent {
 
     /// Both rims named: the result's volume and area. Bent inward, the two runs, each measured to
     /// its meridian at the kink, overlap in the wedge of angle θ between those meridians, and the
-    /// crossing takes that overlap back ([`Bent::crossing`]); at the slight kinks, under 1e-3 rad,
-    /// the overlap is the plane corner's closed form to below 1e-13 mm³ (the test integrates it),
-    /// which stands for it there. Bent outward, the ball swings round the concave upright, the
-    /// section turned about it by θ, exact for arcs as for planes.
+    /// crossing takes that overlap back ([`Bent::crossing`]). Bent outward, the runs part there:
+    /// mitered, each goes on into the wedge and the two take what both take there
+    /// ([`Bent::parting`]). At the slight kinks, under 1e-3 rad, each is the plane corner's closed
+    /// form to below 1e-13 mm³ (the tests integrate them), which stands for it there. Swept, the
+    /// ball swings round the concave upright, the section turned about it by θ, exact for arcs as
+    /// for planes.
     pub(super) fn both(&self) -> (f64, f64) {
         let (v0, a0) = self.bare();
         let (v1, a1) = self.run(self.big, self.turn - self.start);
         let (v2, a2) = self.run(self.small, self.sweep);
-        let (vc, ac) = if self.inward && self.kink > 1e-3 {
-            self.crossing()
-        } else {
-            corner(self.r, self.kink, self.inward)
+        let slight = self.kink <= 1e-3;
+        let (vc, ac) = match (self.inward, self.corner) {
+            (true, _) if slight => crossing_corner(self.r, self.kink),
+            (true, _) => self.crossing(),
+            (false, CornerOther::Miter) if !slight => self.parting(),
+            (false, c) => parting_corner(self.r, self.kink, c),
         };
         // Each rim's far end meets an unnamed edge alone, runs on and is cut flush by the radial
         // wall there, which loses the section.
@@ -235,8 +254,8 @@ impl Bent {
         (v0 - v1 - v2 - vc, a0 + a1 + a2 + ac - 2.0 * s)
     }
 
-    /// The crossing between the arcs, bent inward, as [`corner`] gives it between planes: what it
-    /// takes back from the runs' sum and what it adds to the area. In the wedge between the two
+    /// The crossing between the arcs, bent inward, as [`crossing_corner`] gives it between planes:
+    /// what it takes back from the runs' sum and what it adds to the area. In the wedge between the two
     /// meridians at the kink both runs remove material, to the depths `w(y₁)` and `w(y₂)`, `y` a
     /// point's depth into each circle and `w(y) = r − √(2ry − y²)`; together they remove the
     /// deeper, so the sum counts `w(max(y₁, y₂))` twice. The top there is lost to both where both
@@ -246,6 +265,25 @@ impl Bent {
     /// arc's inward normal toward the small arc's, `ρ = t²` taking out the square roots at the
     /// kink; each ray split where the deeper circle changes.
     pub(super) fn crossing(&self) -> (f64, f64) {
+        let [overlap, top, rounds, _] = self.wedge_integrals();
+        (-overlap, top + rounds)
+    }
+
+    /// The miter between the arcs, bent outward, as [`parting_corner`] gives it between planes:
+    /// in the wedge between the two meridians at the kink each run goes on past its meridian, and
+    /// the solid loses what both take there, to the depth `w(max(y₁, y₂))`. So the runs' sum gains
+    /// `∫ w(max(y₁, y₂))` over the wedge where `max(y₁, y₂) < r`, the top loses that region, and
+    /// the shallower removal's round is left over it, `∫ g(max(y₁, y₂))`. By the same rays as
+    /// [`Bent::crossing`].
+    pub(super) fn parting(&self) -> (f64, f64) {
+        let [taken, top, _, round] = self.wedge_integrals();
+        (taken, round - top)
+    }
+
+    /// Over the wedge between the meridians at the kink, from the big arc's toward the small
+    /// one's: `∫ w(max(y₁, y₂))`, the top where `max(y₁, y₂) < r`, `∫ g(min) − g(y₁) − g(y₂)` and
+    /// `∫ g(max(y₁, y₂))` there, as [`Bent::crossing`] lays them out.
+    fn wedge_integrals(&self) -> [f64; 4] {
         let r = self.r;
         let (v, c2, _) = self.joint();
         let w = |y: f64| r - (2.0 * r * y - y * y).max(0.0).sqrt();
@@ -263,7 +301,7 @@ impl Bent {
             }
         };
         // For one ray: the overlap, the top both lose, and the rounds' change, each ∫ … ρ dρ.
-        let along = |phi: f64| -> [f64; 3] {
+        let along = |phi: f64| -> [f64; 4] {
             let depths = ray(phi);
             let deeper = |rho: f64| {
                 let (a, b) = depths(rho);
@@ -320,7 +358,12 @@ impl Bent {
                 let one = |y: f64| if y > 0.0 && y < r { g(y) } else { 0.0 };
                 one(a.min(b)) - one(a) - one(b)
             });
-            [overlap, top, rounds]
+            // Within a rounding of the kink the depths may come out at or under nothing.
+            let shallow = piece(&|rho| {
+                let y = deeper(rho);
+                if rho < near && y > 0.0 { g(y) } else { 0.0 }
+            });
+            [overlap, top, rounds, shallow]
         };
         // The three integrals meet the same angles: each ray is integrated once, kept for this
         // call only.
@@ -331,12 +374,15 @@ impl Bent {
                 .entry(phi.to_bits())
                 .or_insert_with(|| along(phi))
         };
-        let half = self.kink / 2.0;
+        // Toward the small arc's meridian: turned on inward, back outward.
+        let end = if self.inward { self.kink } else { -self.kink };
+        let half = end / 2.0;
         let sum = |k: usize| {
-            integrate(|phi| once(phi)[k], 0.0, half)
-                + integrate(|phi| once(phi)[k], half, self.kink)
+            let s =
+                integrate(|phi| once(phi)[k], 0.0, half) + integrate(|phi| once(phi)[k], half, end);
+            s * end.signum()
         };
-        (-sum(0), sum(1) + sum(2))
+        [sum(0), sum(1), sum(2), sum(3)]
     }
 
     /// The big arc's rim alone named, the chain stopped at the kink: the run is cut by the small
@@ -535,8 +581,20 @@ impl Bent {
         let small = ring(c2, self.small, a2, a2 + self.sweep, h, r);
         let mut out = Shape::bool(Op::Union, big, small);
         if !self.inward {
-            // Toward the origin from the kink, and toward the small arc's centre.
-            out = Shape::bool(Op::Union, out, swing(v, a2 + PI, self.turn + PI, h, r));
+            // The wedge from the kink toward the small arc's centre round to the origin.
+            let piece = match self.corner {
+                CornerOther::Miter => {
+                    // Each run on past its meridian; the solid loses what both take.
+                    let on = Shape::bool(
+                        Op::Intersection,
+                        ring([0.0, 0.0], self.big, self.turn, self.turn + 0.5, h, r),
+                        ring(c2, self.small, a2 - 0.5, a2, h, r),
+                    );
+                    Shape::bool(Op::Intersection, on, wedge(v, a2 + PI, self.turn + PI))
+                }
+                CornerOther::Sweep => swing(v, a2 + PI, self.turn + PI, h, r),
+            };
+            out = Shape::bool(Op::Union, out, piece);
         }
         out
     }
@@ -555,6 +613,7 @@ fn bent(rng: &mut Rng, kink: f64, inward: bool) -> Bent {
         inward,
         h: 10.0,
         r: rng.range(0.8, 1.5),
+        corner: CornerOther::Miter,
     }
 }
 
@@ -594,9 +653,8 @@ impl Bent {
 /// `fillets/slight-chain-kinks` on arcs: a plate whose rim runs along an arc R₁ about the origin
 /// into an arc R₂ at a kink, inward or outward, rounded in one call. A slight kink, 1e-8, 1e-7,
 /// 1e-6, 1e-5 or 5e-4 rad or 1°, the chain runs through, so it holds both rims whether one is
-/// named or both, and the corner is the table's for both named: the crossing or the swing at a
-/// turn of the kink, each arc's run Pappus's. At a real corner, 15°, the chain stops at the kink:
-/// the big arc's rim alone, named, is cut by the small arc's cylinder continued, past the kink bent
+/// named or both: bent inward the runs cross, and bent outward they part and are mitered; each
+/// arc's run Pappus's. At a real corner, 15°, the chain stops at the kink: the big arc's rim alone, named, is cut by the small arc's cylinder continued, past the kink bent
 /// inward ([`Bent::run_on`]) and short of it bent outward ([`Bent::capped`]). The kink and the
 /// side are enumerated by the draw's index, inward and outward at each kink in turn, so every
 /// kink is drawn each way; the plate and which rims are named are drawn at random.
@@ -626,10 +684,17 @@ pub(super) fn kinked_arcs(rng: &mut Rng, index: usize) -> Drawn {
 
 /// `fillets/slight-chain-kinks` on planes: a box `w × d × h` whose far side is bent at its middle
 /// by `τ` from 1° to 5°, out (a convex apex, the far corners turning 90° − τ/2) or in (a concave
-/// apex where the ball swings τ, the far corners turning 90° + τ/2), its top loop rounded `r` with
-/// every edge named. Removed `= S·L − Σ 2 tan(turn/2)·S·x̄` over the crossed corners `+ τ·S·x̄`
-/// at a swing. The apex out and in are taken in turn.
+/// apex where the two runs part and are mitered, the far corners turning 90° + τ/2), its top loop
+/// rounded `r` with every edge named. Removed `= S·L − Σ 2 tan(turn/2)·S·x̄` over the crossed
+/// corners `+ 2 tan(τ/2)·S·x̄` at the miter. The apex out and in are taken in turn.
 pub(super) fn slight_corners(rng: &mut Rng) -> Drawn {
+    slight_corners_at(rng, CornerOther::Miter)
+}
+
+/// [`slight_corners`] with the concave apex mitered (`Miter`, the default), each run on past the
+/// apex and the two trimmed against each other, `2 tan(τ/2)·S·x̄`, or swept, the ball swinging
+/// round the upright, `τ·S·x̄`.
+fn slight_corners_at(rng: &mut Rng, corner: CornerOther) -> Drawn {
     let (w, d, h) = (rng.range(14.0, 18.0), rng.range(8.0, 12.0), 6.0);
     let r = rng.range(0.8, 1.5);
     let tau = rng.range(1.0, 5.0).to_radians();
@@ -655,7 +720,7 @@ pub(super) fn slight_corners(rng: &mut Rng) -> Drawn {
     let mut volume = plan * h - s * len;
     let mut area = 2.0 * plan + len * h - (2.0 - FRAC_PI_2) * r * len;
     for t in crossed {
-        let (dv, da) = corner(r, t, true);
+        let (dv, da) = crossing_corner(r, t);
         volume -= dv;
         area += da;
     }
@@ -663,12 +728,18 @@ pub(super) fn slight_corners(rng: &mut Rng) -> Drawn {
         .map(|i| strip(pts[i], pts[(i + 1) % 5], h, r))
         .collect();
     if !out {
-        let (dv, da) = corner(r, tau, false);
+        let (dv, da) = parting_corner(r, tau, corner);
         volume -= dv;
         area += da;
         // Into the box from the apex, square to each half of the bent side.
-        let a_in = (tau / 2.0) - FRAC_PI_2;
-        pieces.push(swing(apex, -FRAC_PI_2 - tau / 2.0, a_in, h, r));
+        let (a0, a1) = (-FRAC_PI_2 - tau / 2.0, (tau / 2.0) - FRAC_PI_2);
+        pieces.push(match corner {
+            CornerOther::Miter => {
+                let n = |a: f64| [a.pcos(), a.psin()];
+                miter_piece(apex, n(a0), n(a1), h - r, h - r, r)
+            }
+            CornerOther::Sweep => swing(apex, a0, a1, h, r),
+        });
     }
     let base = Primitive::Extrude {
         frame: Frame::at([0.0; 3]),
@@ -714,7 +785,9 @@ mod tests {
 
     /// The worked plate's figures at the drawn kinks of 1° and 15° (volume, area).
     const F1_IN: (f64, f64) = (3277.4229905694, 1506.6256626518);
-    const F1_OUT: (f64, f64) = (3308.8356488808, 1512.9110002603);
+    const F1_OUT: (f64, f64) = (3308.8356488583, 1512.9110002933);
+    /// Bent outward at 1° with the ball swept round the upright, the alternate figure.
+    const F1_OUT_SWEPT: (f64, f64) = (3308.8356488808, 1512.9110002603);
     const F15_IN: (f64, f64) = (3061.1364309455, 1467.8055709933);
     const F15_OUT: (f64, f64) = (3527.2858510056, 1561.8398236200);
 
@@ -729,6 +802,7 @@ mod tests {
             inward,
             h: 10.0,
             r: 1.0,
+            corner: CornerOther::Miter,
         }
     }
 
@@ -932,7 +1006,7 @@ mod tests {
                     .sum::<f64>()
             };
             let overlap = integrate(inner, 0.0, kink / 2.0) + integrate(inner, kink / 2.0, kink);
-            let (dv, _) = corner(r, kink, true);
+            let (dv, _) = crossing_corner(r, kink);
             assert!(
                 (overlap + dv).abs() < 1e-13 + 1e-9 * dv.abs(),
                 "{kink}: {overlap} {}",
@@ -952,17 +1026,19 @@ mod tests {
                 )
             };
             let overlap = 2.0 * integrate(half, 0.0, tau / 2.0);
-            let (dv, _) = corner(r, tau, true);
+            let (dv, _) = crossing_corner(r, tau);
             assert!((overlap + dv).abs() < 1e-12, "{tau}: {overlap} {}", -dv);
         }
         let c = r.powi(3) * (5.0 / 3.0 - FRAC_PI_2);
-        assert!((corner(r, FRAC_PI_2, true).0 + c).abs() < 1e-14);
+        assert!((crossing_corner(r, FRAC_PI_2).0 + c).abs() < 1e-14);
     }
 
-    /// The inset of a polygon by `w`, as the region within it at least `w` from its sides: its
-    /// area and its boundary's length, sides moved in and met at convex corners, an arc of
-    /// radius `w` about each reflex corner.
-    fn inset(pts: &[[f64; 2]], w: f64) -> (f64, f64) {
+    /// What a round of depth `w` leaves of a polygon's plan: its area and its boundary's length,
+    /// and the region. The sides moved in by `w` and met at convex corners, where the runs cross;
+    /// at a reflex corner, where they part, met too where the runs are mitered (each continued,
+    /// taking a point where both take it), or an arc of radius `w` about the corner where the
+    /// ball swings round it (the region within the polygon at least `w` from its sides).
+    fn inset(pts: &[[f64; 2]], w: f64, corner: CornerOther) -> (f64, f64, Profile) {
         let n = pts.len();
         let dir = |i: usize| {
             let (a, b) = (pts[i], pts[(i + 1) % n]);
@@ -990,13 +1066,13 @@ mod tests {
             let (u0, u1, u2) = (dir(prev), dir(i), dir(next));
             let convex_in = u0[0] * u1[1] - u0[1] * u1[0] > 0.0;
             let convex_out = u1[0] * u2[1] - u1[1] * u2[0] > 0.0;
-            let start = if convex_in {
+            let start = if convex_in || corner == CornerOther::Miter {
                 meet(prev, i)
             } else {
                 let nn = [-u1[1], u1[0]];
                 [pts[i][0] + w * nn[0], pts[i][1] + w * nn[1]]
             };
-            let end = if convex_out {
+            let end = if convex_out || corner == CornerOther::Miter {
                 meet(i, next)
             } else {
                 let b = pts[next];
@@ -1004,7 +1080,7 @@ mod tests {
                 [b[0] + w * nn[0], b[1] + w * nn[1]]
             };
             loop_.push(Seg::Line { a: start, b: end });
-            if !convex_out {
+            if !convex_out && corner == CornerOther::Sweep {
                 // Round the reflex corner, clockwise about it.
                 let a0 = u1[0].atan2(-u1[1]);
                 let a1 = u2[0].atan2(-u2[1]);
@@ -1021,21 +1097,22 @@ mod tests {
             }
         }
         let p = Profile { loops: vec![loop_] };
-        (p.area(), p.perimeter())
+        (p.area(), p.perimeter(), p)
     }
 
     /// The slight-corner box's figures slice by slice: at depth `h` under the top the round has
     /// taken the plan within `w(h)` of the outline, the polygon less its inset by `w`; the round's
     /// area is the inset's perimeter `ℓ(y)` along the section's arc (the coarea formula), the top
     /// loses the band to depth `r`, the walls an `r` high strip. No corner term appears. And the
-    /// shape holds what the slices say.
+    /// shape holds what the slices say, about the apex too.
     #[test]
     fn slight_corners_meet_their_slices() {
-        let mut rng = Rng::new(13);
         let mut seen = std::collections::BTreeSet::new();
-        for case in 0..30 {
+        let both = |c| [(c, CornerOther::Miter), (c, CornerOther::Sweep)];
+        for (case, corner) in (0..30).flat_map(both) {
+            let mut rng = Rng::new(13);
             rng.at_case(case);
-            let (base, want, e) = slight_corners(&mut rng);
+            let (base, want, e) = slight_corners_at(&mut rng, corner);
             let Shape::Prim(Primitive::Extrude {
                 profile, height: h, ..
             }) = &base
@@ -1055,53 +1132,91 @@ mod tests {
                 .collect();
             let (area0, len) = (profile.area(), profile.perimeter());
             let w = |hh: f64| r - (r * r - (r - hh) * (r - hh)).max(0.0).sqrt();
-            let taken = ends(|hh| area0 - inset(&pts, w(hh)).0, 0.0, r);
-            let round = integrate(|b| inset(&pts, r - r * b.cos()).1 * r, 0.0, FRAC_PI_2);
+            let taken = ends(|hh| area0 - inset(&pts, w(hh), corner).0, 0.0, r);
+            let round = integrate(
+                |b| inset(&pts, r - r * b.cos(), corner).1 * r,
+                0.0,
+                FRAC_PI_2,
+            );
             let v = area0 * h - taken;
-            let a = 2.0 * area0 + len * h - (area0 - inset(&pts, r).0) - len * r + round;
+            let a = 2.0 * area0 + len * h - (area0 - inset(&pts, r, corner).0) - len * r + round;
             let (gv, ga) = (e.result_volume.unwrap(), e.result_area.unwrap());
             assert!((gv - v).abs() < 1e-10 * v, "{gv} {v}");
             assert!((ga - a).abs() < 1e-10 * a, "{ga} {a}");
-            seen.insert(pts[3][1] > pts[2][1]);
-            // A point within r of the top is held where its depth into the plan, from the
-            // nearest side within the side's own span or from the nearest corner, is past w.
+            seen.insert((pts[3][1] > pts[2][1], corner));
+            // A point within r of the top is held where it lies in what the round leaves of the
+            // plan at its depth: past w from the nearest side within the side's own span or from
+            // the nearest corner where the ball swings, inside the sides moved in by w and met at
+            // every corner where the runs are mitered. Half the points about the apex.
             let mut sampler = Rng::new(8);
-            for _ in 0..300 {
-                let q = [
-                    sampler.range(0.0, pts[1][0]),
-                    sampler.range(0.0, pts[2][1].max(pts[3][1])),
-                    sampler.range(h - r, *h),
-                ];
+            let apex = pts[3];
+            let near = |a: [f64; 2], b: [f64; 2], p: [f64; 2]| {
+                let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+                let t = ((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]).clamp(0.0, l);
+                (p[0] - a[0] - t * u[0]).hypot(p[1] - a[1] - t * u[1])
+            };
+            for k in 0..600 {
+                let q = if k % 2 == 0 {
+                    [
+                        sampler.range(0.0, pts[1][0]),
+                        sampler.range(0.0, pts[2][1].max(pts[3][1])),
+                        sampler.range(h - r, *h),
+                    ]
+                } else {
+                    [
+                        apex[0] + sampler.range(-1.5 * r, 1.5 * r),
+                        apex[1] - sampler.range(0.0, 1.5 * r),
+                        sampler.range(h - r, *h),
+                    ]
+                };
                 let p2 = [q[0], q[1]];
                 if !profile.contains(p2) {
                     continue;
                 }
-                let depth = (0..pts.len())
-                    .map(|i| {
-                        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-                        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
-                        let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
-                        let t = ((p2[0] - a[0]) * u[0] + (p2[1] - a[1]) * u[1]).clamp(0.0, l);
-                        (p2[0] - a[0] - t * u[0]).hypot(p2[1] - a[1] - t * u[1])
-                    })
-                    .fold(f64::INFINITY, f64::min);
                 let reach = w(h - q[2]);
-                if (depth - reach).abs() > 1e-6 {
-                    assert_eq!(oracle::contains(&want, q), depth > reach, "{q:?}");
+                let (held, margin) = match corner {
+                    CornerOther::Sweep => {
+                        let depth = (0..pts.len())
+                            .map(|i| near(pts[i], pts[(i + 1) % pts.len()], p2))
+                            .fold(f64::INFINITY, f64::min);
+                        (depth > reach, (depth - reach).abs())
+                    }
+                    CornerOther::Miter => {
+                        let (_, _, left) = inset(&pts, reach, corner);
+                        let margin = left.loops[0]
+                            .iter()
+                            .map(|s| match s {
+                                Seg::Line { a, b } => near(*a, *b, p2),
+                                _ => unreachable!(),
+                            })
+                            .fold(f64::INFINITY, f64::min);
+                        (left.contains(p2), margin)
+                    }
+                };
+                if margin > 1e-6 {
+                    assert_eq!(oracle::contains(&want, q), held, "{q:?} {corner:?}");
                 }
             }
         }
-        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.len(), 4);
     }
 
     /// The bent plate's shape holds what its runs define about the kink: a point under the top
     /// is taken where its depth into either arc's circle, on that arc's side of its meridian at
-    /// the kink, is within the section's reach at its height, or, outward, where its distance
-    /// from the kink's upright is.
+    /// the kink, is within the section's reach at its height, or, outward between the meridians,
+    /// where both depths are (mitered) or its distance from the kink's upright is (swept).
     #[test]
     fn a_bent_plate_s_shape_is_its_runs() {
-        for inward in [true, false] {
-            let b = worked(5e-4, inward);
+        for (inward, corner) in [
+            (true, CornerOther::Miter),
+            (false, CornerOther::Miter),
+            (false, CornerOther::Sweep),
+        ] {
+            let b = Bent {
+                corner,
+                ..worked(5e-4, inward)
+            };
             let want = Shape::bool(Op::Difference, b.plate(), b.removal(true));
             let (v, c2, a2) = b.joint();
             let w = |hh: f64| b.r - (b.r * b.r - (b.r - hh) * (b.r - hh)).max(0.0).sqrt();
@@ -1129,7 +1244,10 @@ mod tests {
                 let mut margin = (y1 - reach).abs().min((y2 - reach).abs());
                 if !inward && a1 > b.turn && al < a2 {
                     let d = (p[0] - v[0]).hypot(p[1] - v[1]);
-                    taken = d <= reach;
+                    taken = match corner {
+                        CornerOther::Miter => y1 <= reach && y2 <= reach,
+                        CornerOther::Sweep => d <= reach,
+                    };
                     margin = margin.min((d - reach).abs());
                 }
                 margin = margin
@@ -1152,7 +1270,7 @@ mod tests {
         for kink in [1e-5, 5e-4] {
             let b = worked(kink, true);
             let (dv, da) = b.crossing();
-            let (pv, pa) = corner(b.r, kink, true);
+            let (pv, pa) = crossing_corner(b.r, kink);
             assert!(
                 (dv - pv).abs() < 1e-13 + 1e-9 * pv.abs(),
                 "{kink}: {dv} {pv}"
@@ -1168,8 +1286,48 @@ mod tests {
         let (dv, da) = b.crossing();
         assert!((-dv - 0.004185953344758749).abs() < 1e-11, "{dv}");
         assert!((da + 0.006182272922146962).abs() < 1e-12, "{da}");
-        let (pv, _) = corner(b.r, b.kink, true);
+        let (pv, _) = crossing_corner(b.r, b.kink);
         assert!((dv - pv).abs() < 1e-6 && (dv - pv).abs() > 1e-8);
+    }
+
+    /// The miter between the arcs where the runs part, bent outward, by the same quadrature: at
+    /// the slight kinks it is the plane corner's closed form, volume and area, turned round from
+    /// the crossing's; at 1° and 5° it agrees with an independent script's wedge integrals
+    /// (scipy's adaptive quadrature in polar coordinates about the kink, each ray split where
+    /// the deeper circle changes, of `w(max(y₁, y₂))`, and of `g(max(y₁, y₂)) − 1` where
+    /// `max(y₁, y₂) < r`), and at 1° it lies 2.25e-8 mm³ past the swing it replaces.
+    #[test]
+    fn the_miter_by_quadrature_is_the_plane_corner_s_where_slight() {
+        for kink in [1e-5, 5e-4] {
+            let b = worked(kink, false);
+            let (dv, da) = b.parting();
+            let (pv, pa) = parting_corner(b.r, kink, CornerOther::Miter);
+            assert!(
+                (dv - pv).abs() < 1e-13 + 1e-9 * pv.abs(),
+                "{kink}: {dv} {pv}"
+            );
+            assert!(
+                (da - pa).abs() < 1e-12 + 1e-8 * pa.abs(),
+                "{kink}: {da} {pa}"
+            );
+        }
+        for (kink, v, a) in [
+            (SLIGHT, 0.000836649089863494, 0.0012356619981472132),
+            (
+                5f64.to_radians(),
+                0.004185953344877151,
+                0.006182272922146917,
+            ),
+        ] {
+            let b = worked(kink, false);
+            let (dv, da) = b.parting();
+            assert!((dv - v).abs() < 1e-13, "{kink}: {dv} {v}");
+            assert!((da - a).abs() < 1e-12, "{kink}: {da} {a}");
+        }
+        let b = worked(SLIGHT, false);
+        let (sv, _) = parting_corner(b.r, SLIGHT, CornerOther::Sweep);
+        let gap = b.parting().0 - sv;
+        assert!((gap - 2.2547e-8).abs() < 1e-11, "{gap}");
     }
 
     /// Where the chain stops at a kink, the big arc's run on past it taken another way: the volume
@@ -1290,12 +1448,21 @@ mod tests {
     /// area by Green's theorem round those pieces; the top shared is that region at `y = r`; the
     /// rounds' change, `∫ g(min) − g(y₁) − g(y₂)` over the wedge, by the coarea formula, `r dβ`
     /// times the level arcs' lengths, of the deeper circle's arc kept less both arcs whole. Bent
-    /// outward, the swing by its sections about the upright, `θ ∫ w(ρ)ρ dρ`, and its horn's area
-    /// `θ ∫ ρ r dβ` less the top's sector. Against [`Bent::both`] to 1e-9.
+    /// outward and mitered, the same region is what the runs run on to take between the meridians,
+    /// where both depths are under `y(ζ)`, and the rounds gain the level arcs from the meridians
+    /// to their meeting; swept, the swing by its sections about the upright, `θ ∫ w(ρ)ρ dρ`, and
+    /// its horn's area `θ ∫ ρ r dβ` less the top's sector. Against [`Bent::both`] to 1e-9.
     #[test]
     fn the_one_degree_figures_by_slices() {
-        for inward in [true, false] {
-            let b = worked(SLIGHT, inward);
+        for (inward, corner) in [
+            (true, CornerOther::Miter),
+            (false, CornerOther::Miter),
+            (false, CornerOther::Sweep),
+        ] {
+            let b = Bent {
+                corner,
+                ..worked(SLIGHT, inward)
+            };
             let (r, big, small, h) = (b.r, b.big, b.small, b.h);
             let (v, c2, a2) = b.joint();
             let phi1 = b.turn - b.start;
@@ -1331,7 +1498,7 @@ mod tests {
                 0.0,
                 r.sqrt(),
             );
-            let (vc, ac) = if inward {
+            let (vc, ac) = if inward || corner == CornerOther::Miter {
                 // Meridians from the kink: toward the origin and toward the small centre.
                 let m1 = [-v[0] / big, -v[1] / big];
                 let m2 = [(c2[0] - v[0]) / small, (c2[1] - v[1]) / small];
@@ -1398,19 +1565,27 @@ mod tests {
                     let (_, l2) = arc(c2, small - yy, q2, p2);
                     let (_, k1) = arc([0.0, 0.0], big - yy, x, q1);
                     let (_, k2) = arc(c2, small - yy, q2, x);
-                    (area, l1, l2, k1 + k2)
+                    // Bent outward, the level arcs from the meridians to the meeting.
+                    let (_, j1) = arc([0.0, 0.0], big - yy, p1, x);
+                    let (_, j2) = arc(c2, small - yy, x, p2);
+                    (area, l1, l2, k1 + k2, j1 + j2)
                 };
                 let shared = integrate(|t| level(y(t * t)).0 * 2.0 * t, 0.0, r.sqrt());
                 let top = level(r).0;
-                let rounds = integrate(
-                    |be| {
-                        let (_, l1, l2, kept) = level(r * (1.0 - be.cos()));
-                        r * (kept - l1 - l2)
-                    },
-                    0.0,
-                    FRAC_PI_2,
-                );
-                (-shared, top + rounds)
+                if inward {
+                    let rounds = integrate(
+                        |be| {
+                            let (_, l1, l2, kept, _) = level(r * (1.0 - be.cos()));
+                            r * (kept - l1 - l2)
+                        },
+                        0.0,
+                        FRAC_PI_2,
+                    );
+                    (-shared, top + rounds)
+                } else {
+                    let rounds = integrate(|be| r * level(r * (1.0 - be.cos())).4, 0.0, FRAC_PI_2);
+                    (shared, rounds - top)
+                }
             } else {
                 let th = b.kink;
                 let vol = th
@@ -1428,12 +1603,22 @@ mod tests {
             let _ = a2;
             let (gv, ga) = (v0 - v1 - v2 - vc, a0 + a1 + a2r + ac - 2.0 * sec);
             let (want_v, want_a) = b.both();
-            assert!((gv - want_v).abs() < 1e-9, "{inward}: {gv} {want_v}");
-            assert!((ga - want_a).abs() < 1e-9, "{inward}: {ga} {want_a}");
-            let (fv, fa) = if inward { F1_IN } else { F1_OUT };
+            assert!(
+                (gv - want_v).abs() < 1e-9,
+                "{inward} {corner:?}: {gv} {want_v}"
+            );
+            assert!(
+                (ga - want_a).abs() < 1e-9,
+                "{inward} {corner:?}: {ga} {want_a}"
+            );
+            let (fv, fa) = match (inward, corner) {
+                (true, _) => F1_IN,
+                (false, CornerOther::Miter) => F1_OUT,
+                (false, CornerOther::Sweep) => F1_OUT_SWEPT,
+            };
             assert!(
                 (gv - fv).abs() < 1e-9 && (ga - fa).abs() < 1e-9,
-                "{inward}: {gv} {ga}"
+                "{inward} {corner:?}: {gv} {ga}"
             );
         }
     }
@@ -1545,16 +1730,25 @@ mod tests {
         }
     }
 
-    /// The bent plate's shape at 5° and 8°, both rims and the big one stopped: a point under the
+    /// The bent plate's shape at 1° and 15°, both rims and the big one stopped: a point under the
     /// top is taken where it is in a run's band, past the kink in the big arc's band and in the
     /// small arc's disc where the chain stops bent inward, short of the kink and outside the small
-    /// disc where it stops bent outward, or within the swing's reach of the upright.
+    /// disc where it stops bent outward, or, between the meridians bent outward, in both runs'
+    /// bands where mitered or within the swing's reach of the upright where swept. Half the points
+    /// lie within `r` of the kink.
     #[test]
     fn a_bent_plate_s_shape_at_wide_kinks() {
-        for kink in [SLIGHT, CORNER] {
+        let corners = [CornerOther::Miter, CornerOther::Sweep];
+        for (kink, corner) in [SLIGHT, CORNER]
+            .into_iter()
+            .flat_map(|k| corners.map(|c| (k, c)))
+        {
             for inward in [true, false] {
                 for through in [true, false] {
-                    let b = worked(kink, inward);
+                    let b = Bent {
+                        corner,
+                        ..worked(kink, inward)
+                    };
                     let (want, _, _) = b.result(through);
                     let (v, c2, a2) = b.joint();
                     let w = |hh: f64| b.r - (b.r * b.r - (b.r - hh) * (b.r - hh)).max(0.0).sqrt();
@@ -1563,12 +1757,20 @@ mod tests {
                     };
                     let mut sampler = Rng::new(8);
                     let mut checked = 0;
-                    for _ in 0..1500 {
-                        let q = [
-                            v[0] + sampler.range(-3.0, 1.0),
-                            v[1] + sampler.range(-2.0, 2.5),
-                            sampler.range(b.h - b.r, b.h),
-                        ];
+                    for k in 0..3000 {
+                        let q = if k % 2 == 0 {
+                            [
+                                v[0] + sampler.range(-3.0, 1.0),
+                                v[1] + sampler.range(-2.0, 2.5),
+                                sampler.range(b.h - b.r, b.h),
+                            ]
+                        } else {
+                            [
+                                v[0] + sampler.range(-b.r, b.r),
+                                v[1] + sampler.range(-b.r, b.r),
+                                sampler.range(b.h - b.r, b.h),
+                            ]
+                        };
                         let p = [q[0], q[1]];
                         if !plan.contains(p) {
                             continue;
@@ -1585,7 +1787,10 @@ mod tests {
                             margin = margin.min((y2 - reach).abs());
                             if !inward && a1 > b.turn && al < a2 {
                                 let d = (p[0] - v[0]).hypot(p[1] - v[1]);
-                                t = d <= reach;
+                                t = match corner {
+                                    CornerOther::Miter => band1 && y2 <= reach,
+                                    CornerOther::Sweep => d <= reach,
+                                };
                                 margin = margin.min((d - reach).abs());
                             }
                             t
@@ -1604,7 +1809,7 @@ mod tests {
                             assert_eq!(
                                 oracle::contains(&want, q),
                                 !taken,
-                                "{q:?} {kink} {inward} {through}"
+                                "{q:?} {kink} {inward} {through} {corner:?}"
                             );
                             checked += 1;
                         }

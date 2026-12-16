@@ -6728,6 +6728,70 @@ fn rod(a: Vec3, b: Vec3, radius: f64) -> Primitive {
     }
 }
 
+/// api.md's `corner_other`: where two named edges of one convexity meet at a vertex across an
+/// unnamed sharp edge of the other convexity, each round runs on past its edge's end and the two are
+/// trimmed against each other (`Miter`, the default), or the ball rolls round the sharp edge,
+/// touching it (`Sweep`). Every case is drawn at the default. The swept figures stay beside the
+/// mitered ones, checked by the tests, for the cases the suite will run under `sweep` once the
+/// protocol carries the setting (#169).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum CornerOther {
+    Miter,
+    #[cfg_attr(not(test), allow(dead_code))]
+    Sweep,
+}
+
+/// The miter where two rounds of radius `r` along upright plane walls part at the sharp upright
+/// `o` (`corner_other: miter`). Each round runs on past `o`, and the two are trimmed against each
+/// other: in the wedge between the walls' unit normals `n1` and `n2`, horizontal, each pointing
+/// from its wall into the round's side and less than a half turn from the other, the round takes
+/// (at a rim) or fills (at a foot) what both runs continued do there. That is the points within
+/// `r` of both walls' planes and outside both rods of centres, in the band from `z0` to `z0 + r`,
+/// the centres at height `zc`. Each run's section at depth `y` from its wall reaches on to the
+/// plane halving the corner, `y·tan(τ/2)` past `o` at a turn τ between the normals, so the piece
+/// holds `2 tan(τ/2)·S·x̄` for the section `S = r²(1 − π/4)` and its centroid's depth
+/// `x̄ = r(10 − 3π)/(12 − 3π)`: at a right angle the square column of side `r` less the two rods,
+/// `r³(5/3 − π/2)`.
+pub(crate) fn miter_piece(
+    o: [f64; 2],
+    n1: [f64; 2],
+    n2: [f64; 2],
+    z0: f64,
+    zc: f64,
+    r: f64,
+) -> Shape {
+    let up = [0.0, 0.0, 1.0];
+    let half = |p: [f64; 2], n: [f64; 2]| halfspace([p[0], p[1], 0.0], [n[0], n[1], 0.0], up);
+    // The kite's far corner lies `r / cos(τ/2)` from `o`.
+    let cos_half = ((1.0 + n1[0] * n2[0] + n1[1] * n2[1]) / 2.0)
+        .max(0.0)
+        .sqrt();
+    assert!(
+        cos_half > 1e-3,
+        "a miter's walls part by less than a half turn"
+    );
+    let reach = 2.0 * r / cos_half + r;
+    let mut piece: Shape = axis_box(
+        [o[0] - reach, o[1] - reach, z0],
+        [o[0] + reach, o[1] + reach, z0 + r],
+    )
+    .into();
+    // The wedge from `n1` round to `n2`, the short way.
+    let s = (n1[0] * n2[1] - n1[1] * n2[0]).signum();
+    for n in [[-n1[1] * s, n1[0] * s], [n2[1] * s, -n2[0] * s]] {
+        piece = Shape::bool(Op::Intersection, piece, half(o, n));
+    }
+    for n in [n1, n2] {
+        let far = [o[0] + r * n[0], o[1] + r * n[1]];
+        piece = Shape::bool(Op::Intersection, piece, half(o, n));
+        piece = Shape::bool(Op::Intersection, piece, half(far, [-n[0], -n[1]]));
+        let t = [-n[1], n[0]];
+        let c = |k: f64| [far[0] + k * t[0], far[1] + k * t[1], zc];
+        piece = Shape::bool(Op::Difference, piece, rod(c(-reach), c(reach), r));
+    }
+    piece
+}
+
 /// A prism on a convex polygon with every corner rounded by ρ, filleted by r at one point of one
 /// straight top edge. That edge's tangent chain is the whole top loop, so the loop rounds all the
 /// way round. With the profile inset by r, of area A' and perimeter L', the result is the prism to
@@ -6867,15 +6931,23 @@ fn rounded_prism(r: &mut Rng) -> FeatureDraw {
     (base, feature, shape, exact)
 }
 
-/// An L-prism with every convex edge filleted by r; the concave edge stays sharp. The result is
-/// the union of the balls of radius r inside the prism. Away from the concave edge's ends that is
-/// the L-shaped core A' ∪ B' of its two arm boxes shrunk by r, swelled by r; at each end the ball
-/// also rolls round the concave edge, which the core misses (below). The core's volume is the two
-/// rounded arms' less their overlap, which
-/// is the rounded corner column C' plus, in each slice of swell ρ, a square of ρ² less a quarter
-/// disk facing the concave edge: `V = V_A + V_B − V_C − (1 − π/4)(H'r² + 4r³/3)`, H' = h − 2r.
-/// Its area is the volume's derivative in the swell: `S = S_A + S_B − S_C − (1 − π/4)(2H'r + 4r²)`.
+/// An L-prism with every convex edge filleted by r; the concave edge stays sharp. Away from the
+/// concave edge's ends the result is the union of the balls of radius r inside the prism: the
+/// L-shaped core A' ∪ B' of its two arm boxes shrunk by r, swelled by r. At each end of the
+/// concave edge two named top (or bottom) edges meet across it, the corner table's row for a sharp
+/// edge of the other convexity: the two rounds run on and are trimmed against each other, the
+/// miter the swelled core makes there, since it is the union of the two arms swelled. The core's
+/// volume is the two rounded arms' less their overlap, which is the rounded corner column C' plus,
+/// in each slice of swell ρ, a square of ρ² less a quarter disk facing the concave edge:
+/// `V = V_A + V_B − V_C − (1 − π/4)(H'r² + 4r³/3)`, H' = h − 2r. Its area is the volume's
+/// derivative in the swell: `S = S_A + S_B − S_C − (1 − π/4)(2H'r + 4r²)`.
 fn opened_l_prism(r: &mut Rng) -> FeatureDraw {
+    opened_l_prism_at(r, CornerOther::Miter)
+}
+
+/// [`opened_l_prism`] at either value of `corner_other`. Under `Sweep` the ball rolls round the
+/// concave edge at each end, which the swelled core misses (below).
+fn opened_l_prism_at(r: &mut Rng, corner_other: CornerOther) -> FeatureDraw {
     let (w, d, t) = (r.range(5.0, 10.0), r.range(5.0, 10.0), r.range(2.0, 3.5));
     let h = r.range(2.0, 8.0);
     let rad = t.min(h) * r.range(0.1, 0.45);
@@ -6909,42 +6981,53 @@ fn opened_l_prism(r: &mut Rng) -> FeatureDraw {
     let (arm_b, vb, sb) = rounded_block(lo, [t - rad, d - rad, h - rad], rad);
     let (_, vc, sc) = rounded_block(lo, [t - rad, t - rad, h - rad], rad);
     let (k, core_h) = (1.0 - PI / 4.0, h - 2.0 * rad);
-    // Where the top or bottom fillets meet over the concave edge, the ball swings round that edge
-    // on a quarter circle of radius r: a horn torus, not the mitre the swelled core makes. In each
-    // slice s from the ball centres' plane the corner keeps the square of side δ = r − √(r² − s²)
-    // less its quarter disk, k·δ², which over the corner's height is k·r³(5/3 − π/2); the torus,
-    // (π/2)·r²·(π/2 − 1) of area, stands for the two mitred cylinder pieces, r²(π/2 − 1) each,
-    // and the flat face keeps the square of side r at the corner less its quarter disk, k·r².
-    let corner = |zc: f64, lo: f64| {
-        let column = axis_box([t - rad, t - rad, lo], [t, t, lo + rad]);
-        let rod = Primitive::Cylinder {
-            frame: Frame::at([t, t, lo - 1.0]),
-            radius: rad,
-            height: rad + 2.0,
-        };
-        let horn = Primitive::Torus {
-            frame: Frame::at([t, t, zc]),
-            major: rad,
-            minor: rad,
-        };
-        Shape::bool(
-            Op::Difference,
-            column,
-            Shape::bool(Op::Difference, rod, horn),
-        )
+    let arms = Shape::bool(Op::Union, arm_a, arm_b);
+    let mitered = (
+        va + vb - vc - k * (core_h * rad * rad + 4.0 / 3.0 * rad.ppowi(3)),
+        sa + sb - sc - k * (2.0 * core_h * rad + 4.0 * rad * rad),
+    );
+    let (want, (volume, area)) = match corner_other {
+        CornerOther::Miter => (arms, mitered),
+        CornerOther::Sweep => {
+            // The ball swings round the concave edge on a quarter circle of radius r: a horn
+            // torus, not the miter. In each slice s from the ball centres' plane the corner keeps
+            // the square of side δ = r − √(r² − s²) less its quarter disk, k·δ², which over the
+            // corner's height is k·r³(5/3 − π/2); the torus, (π/2)·r²·(π/2 − 1) of area, stands
+            // for the two mitered cylinder pieces, r²(π/2 − 1) each, and the flat face keeps the
+            // square of side r at the corner less its quarter disk, k·r².
+            let corner = |zc: f64, lo: f64| {
+                let column = axis_box([t - rad, t - rad, lo], [t, t, lo + rad]);
+                let rod = Primitive::Cylinder {
+                    frame: Frame::at([t, t, lo - 1.0]),
+                    radius: rad,
+                    height: rad + 2.0,
+                };
+                let horn = Primitive::Torus {
+                    frame: Frame::at([t, t, zc]),
+                    major: rad,
+                    minor: rad,
+                };
+                Shape::bool(
+                    Op::Difference,
+                    column,
+                    Shape::bool(Op::Difference, rod, horn),
+                )
+            };
+            let corners = Shape::bool(Op::Union, corner(h - rad, h - rad), corner(rad, 0.0));
+            let swing = 2.0 * k * (5.0 / 3.0 - PI / 2.0) * rad.ppowi(3);
+            let swing_area = 2.0 * ((2.0 - PI / 2.0) * (PI / 2.0 - 1.0) - k) * rad * rad;
+            (
+                Shape::bool(Op::Union, arms, corners),
+                (mitered.0 + swing, mitered.1 - swing_area),
+            )
+        }
     };
-    let corners = Shape::bool(Op::Union, corner(h - rad, h - rad), corner(rad, 0.0));
-    let swing = 2.0 * k * (5.0 / 3.0 - PI / 2.0) * rad.ppowi(3);
-    let swing_area = 2.0 * ((2.0 - PI / 2.0) * (PI / 2.0 - 1.0) - k) * rad * rad;
     let exact = Exact {
-        result_volume: Some(
-            va + vb - vc - k * (core_h * rad * rad + 4.0 / 3.0 * rad.ppowi(3)) + swing,
-        ),
-        result_area: Some(sa + sb - sc - k * (2.0 * core_h * rad + 4.0 * rad * rad) - swing_area),
+        result_volume: Some(volume),
+        result_area: Some(area),
         ..Default::default()
     };
-    let arms = Shape::bool(Op::Union, arm_a, arm_b);
-    (base, feature, Shape::bool(Op::Union, arms, corners), exact)
+    (base, feature, want, exact)
 }
 
 /// A box with the three edges at one corner filleted in one operation, at radii not all equal. The
@@ -9939,13 +10022,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "538bf5aa117b2d8a" {
+        if got != "de3482d7dfc36f42" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "538bf5aa117b2d8a");
+        assert_eq!(got, "de3482d7dfc36f42");
     }
 
     #[test]
@@ -10089,5 +10172,58 @@ mod tests {
             * (d * d + 2.0 * d * r2 - 3.0 * r2 * r2 + 2.0 * d * r1 + 6.0 * r1 * r2 - 3.0 * r1 * r1)
             / (12.0 * d);
         assert!((v - 5.0 * PI / 12.0).abs() < 1e-12);
+    }
+
+    /// The L-prism's two corners over the concave edge, where its top or bottom rounds meet
+    /// across it, sampled in the column `r` square and `r` high there: the miter takes, in each
+    /// slice, the square of side δ = r − √(r² − s²) the two runs both reach, `r³(5/3 − π/2)` in
+    /// all; the swept corner only the square less its quarter disk facing the edge, a quarter
+    /// turn of the section, `(π/4)·r³(5/3 − π/2)`. And the two closed forms differ by
+    /// `2(1 − π/4)·r³(5/3 − π/2)` in volume.
+    #[test]
+    fn an_l_prisms_corners_over_its_concave_edge_are_mitered_or_swept() {
+        let mut seen = 0;
+        for case in 0..6 {
+            let draw = |c: CornerOther| {
+                let mut rng = Rng::new(31);
+                rng.at_case(case);
+                opened_l_prism_at(&mut rng, c)
+            };
+            let (base, f, miter, em) = draw(CornerOther::Miter);
+            let (_, _, sweep, es) = draw(CornerOther::Sweep);
+            let Primitive::Extrude {
+                profile, height, ..
+            } = &base
+            else {
+                unreachable!()
+            };
+            let Seg::Line { b: q, .. } = profile.loops[0][2] else {
+                unreachable!()
+            };
+            let (t, h, r) = (q[1], *height, f.size);
+            let c = r.ppowi(3) * (5.0 / 3.0 - FRAC_PI_2);
+            let k = 1.0 - FRAC_PI_4;
+            let dv = es.result_volume.unwrap() - em.result_volume.unwrap();
+            assert!((dv - 2.0 * k * c).abs() < 1e-12 * h.ppowi(3), "{dv}");
+            for (lo, hi) in [(h - r, h), (0.0, r)] {
+                let bx = ([t - r, t - r, lo], [t, t, hi]);
+                let pts = crate::oracle::samples(bx, 200_000);
+                let held = |s: &Shape| {
+                    let n = pts
+                        .iter()
+                        .filter(|&&p| crate::oracle::contains(s, p))
+                        .count();
+                    n as f64 / pts.len() as f64 * r.ppowi(3)
+                };
+                let (gm, gs) = (held(&miter), held(&sweep));
+                assert!((gm - (r.ppowi(3) - c)).abs() < 2e-3 * r.ppowi(3), "{gm}");
+                assert!(
+                    (gs - (r.ppowi(3) - FRAC_PI_4 * c)).abs() < 2e-3 * r.ppowi(3),
+                    "{gs}"
+                );
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 12);
     }
 }

@@ -561,6 +561,14 @@ pub enum Section {
     /// Not a section: the fill at a post's corner on a ball, whose membership is its own (see
     /// [`PostCorner`]); the spine is unused.
     Corner(Box<PostCorner>),
+    /// Not a section: what two blends run on past their edges' ends both sweep, where they are
+    /// trimmed against each other at a mitered corner (each sweep's own `fill` is unused); the
+    /// spine is unused.
+    Both(Box<[Sweep; 2]>),
+    /// Not a section: what a blend sweeps within a shape, for a blend run on past its edge's
+    /// end at a mitered corner, where it holds only up to the corner (its own `fill` is unused);
+    /// the spine is unused.
+    Clip(Box<Sweep>, Box<Shape>),
 }
 
 /// Where a ball of radius `r` rolls round the upright corner edge of a square post standing on a
@@ -737,13 +745,19 @@ impl Sweep {
         if let Section::Corner(c) = &self.section {
             return c.fills(p);
         }
+        if let Section::Both(w) = &self.section {
+            return w[0].holds(p) && w[1].holds(p);
+        }
+        if let Section::Clip(w, s) = &self.section {
+            return w.holds(p) && oracle::contains(s, p);
+        }
         self.spine
             .feet(p, self.reach())
             .into_iter()
             .any(|(q, _, [x, y])| {
                 let d = sub(p, q);
                 match self.section {
-                    Section::Corner(_) => false,
+                    Section::Corner(_) | Section::Both(_) | Section::Clip(..) => false,
                     Section::Round { radius, reach } => {
                         let r = norm(d);
                         let (a, b) = coords(d, x, y);
@@ -772,7 +786,7 @@ impl Sweep {
     /// The farthest the region reaches from its spine.
     fn reach(&self) -> f64 {
         match self.section {
-            Section::Corner(_) => 0.0,
+            Section::Corner(_) | Section::Both(_) | Section::Clip(..) => 0.0,
             Section::Round { reach, .. }
             | Section::Chord { reach }
             | Section::Conic { reach, .. } => reach,
@@ -791,6 +805,16 @@ impl Sweep {
     fn bounds(&self) -> Bounds {
         if let Section::Corner(c) = &self.section {
             return c.bounds();
+        }
+        if let Section::Clip(w, _) = &self.section {
+            return w.bounds();
+        }
+        if let Section::Both(w) = &self.section {
+            let ((lo0, hi0), (lo1, hi1)) = (w[0].bounds(), w[1].bounds());
+            return (
+                [0, 1, 2].map(|k| lo0[k].max(lo1[k])),
+                [0, 1, 2].map(|k| hi0[k].min(hi1[k])),
+            );
         }
         let reach = self.reach();
         let stray = self

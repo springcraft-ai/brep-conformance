@@ -79,15 +79,19 @@ fn swing(o: [f64; 2], lo: [f64; 2], hi: [f64; 2], z: f64, r: f64) -> Shape {
 }
 
 /// What a round of radius `r` along `len` of right-angled concave edges adds to the area, with
-/// `crossed` corners where two runs meet in the corner of the pocket and `swung` where the ball
-/// swings round a convex upright, by the exchange of solid and space the same as the convex twin's:
-/// each face loses a strip `r` wide and the round gains `(π/2)·r` a unit of edge; at a crossing the
-/// strips share an `r` square and each quarter cylinder ends `r²(π/2 − 1)` short; at a swing the
-/// floor loses a quarter disc and the horn torus gains `(π/2)·r²(π/2 − 1)`.
-fn area_change(r: f64, len: f64, crossed: f64, swung: f64) -> f64 {
-    -(2.0 - FRAC_PI_2) * r * len
-        + (3.0 - PI) * r * r * crossed
-        + FRAC_PI_4 * (PI - 3.0) * r * r * swung
+/// `crossed` corners where two runs meet in the corner of the pocket and `parted` where they part
+/// at a convex upright, by the exchange of solid and space the same as the convex twin's: each
+/// face loses a strip `r` wide and the round gains `(π/2)·r` a unit of edge; at a crossing the
+/// strips share an `r` square and each quarter cylinder ends `r²(π/2 − 1)` short. Where they part
+/// and are mitered, the floor loses the `r` square both runs continued fill and each quarter
+/// cylinder runs on `r²(π/2 − 1)`; where the ball swings instead, the floor loses a quarter disc
+/// and the horn torus gains `(π/2)·r²(π/2 − 1)`.
+fn area_change(r: f64, len: f64, crossed: f64, parted: f64, corner: CornerOther) -> f64 {
+    let at_part = match corner {
+        CornerOther::Miter => PI - 3.0,
+        CornerOther::Sweep => FRAC_PI_4 * (PI - 3.0),
+    };
+    -(2.0 - FRAC_PI_2) * r * len + (3.0 - PI) * r * r * crossed + at_part * r * r * parted
 }
 
 /// `fillets/pocket-floor-loop` with sharp corners: a block `w × d × h` less a box pocket sunk
@@ -96,9 +100,17 @@ fn area_change(r: f64, len: f64, crossed: f64, swung: f64) -> f64 {
 /// other and fill the corner once: added `= S·ΣL − 4c`. Or a slot opens the pocket's end wall at
 /// `x = x0`, its floor the pocket's: naming the pocket's edges alone, each stub of the end wall is
 /// the one named edge at the slot's side, so its run is cut flush by the side's plane and shows a
-/// spandrel `S` there; naming the slot's floor edges too, the ball swings round the slot's two
-/// convex uprights, adding `(π/4)·c` each, and the slot's runs are cut flush by the block's end.
+/// spandrel `S` there; naming the slot's floor edges too, the runs part at the slot's two convex
+/// uprights, the other convexity, and are trimmed against each other there, each run going on past
+/// the upright and filling the square both reach, `c` each; the slot's runs are cut flush by the
+/// block's end.
 pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
+    pocket_floor_loop_sharp_at(rng, CornerOther::Miter)
+}
+
+/// [`pocket_floor_loop_sharp`] at either value of `corner_other`: under `Sweep` the ball swings
+/// round the slot's two convex uprights, adding `(π/4)·c` each.
+fn pocket_floor_loop_sharp_at(rng: &mut Rng, corner: CornerOther) -> Drawn {
     let (w, d, h) = (rng.range(26.0, 34.0), rng.range(18.0, 24.0), 10.0);
     let r = rng.range(1.0, 2.0);
     let depth = rng.range(5.0, 7.0);
@@ -118,7 +130,7 @@ pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
         ([x1, y0], [x1, y1]),
         ([x1, y1], [x0, y1]),
     ];
-    let (mut pieces, mut swung, mut cut) = (Vec::new(), 0.0, 0.0);
+    let (mut pieces, mut parted, mut cut) = (Vec::new(), 0.0, 0.0);
     // The slot, at least `r + 1` from each corner, through the end wall: no wider than leaves that
     // room, and where its floor edges are named, wider than the ball, `2r`. A slot that cannot be
     // both is not cut, and the loop is closed instead; its draws are still taken, so that the
@@ -155,9 +167,13 @@ pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
         } else {
             runs.push(([x0, s1], [0.0, s1]));
             runs.push(([0.0, s0], [x0, s0]));
-            pieces.push(swing([x0, s1], [1.0, 0.0], [0.0, -1.0], z, r));
-            pieces.push(swing([x0, s0], [1.0, 0.0], [0.0, 1.0], z, r));
-            swung = 2.0;
+            for (o, hi) in [([x0, s1], [0.0, -1.0]), ([x0, s0], [0.0, 1.0])] {
+                pieces.push(match corner {
+                    CornerOther::Miter => miter_piece(o, [1.0, 0.0], hi, z, z + r, r),
+                    CornerOther::Sweep => swing(o, [1.0, 0.0], hi, z, r),
+                });
+            }
+            parted = 2.0;
             cut = 2.0;
         }
     }
@@ -169,8 +185,12 @@ pub(super) fn pocket_floor_loop_sharp(rng: &mut Rng) -> Drawn {
     let want = pieces
         .into_iter()
         .fold(base.clone(), |acc, p| Shape::bool(Op::Union, acc, p));
-    let volume = v + s * len - 4.0 * c + swung * FRAC_PI_4 * c;
-    let area = a + area_change(r, len, 4.0, swung) + cut * s;
+    let at_part = match corner {
+        CornerOther::Miter => c,
+        CornerOther::Sweep => FRAC_PI_4 * c,
+    };
+    let volume = v + s * len - 4.0 * c + parted * at_part;
+    let area = a + area_change(r, len, 4.0, parted, corner) + cut * s;
     let points = runs
         .iter()
         .map(|(p, q)| [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, z])
@@ -813,7 +833,10 @@ mod tests {
     /// `∫₀ʳ P(w(h)) dh`; the round's area is `∫ ℓ(y) ds` over its arc, `ℓ = P′` the length of the
     /// band's inner edge at depth `y` (the coarea formula); the floor loses `P(r)`, each wall an
     /// `r` high strip, and each run cut flush shows its section. No corner term appears: the
-    /// crossings are the band's squares at the corners, the swings its quarter discs.
+    /// crossings are the band's squares at the corners, and where the runs part at the slot's
+    /// uprights, the squares both runs continued fill where mitered, or the swings' quarter discs.
+    /// And the shape holds the fill as the runs define it, in the closed pocket and at the slot's
+    /// uprights.
     ///
     /// The closed form holds only for a slot `r + 1` clear of each corner, and one wider than the
     /// ball where its floor edges are named: the default seed's cases are taken too.
@@ -821,20 +844,22 @@ mod tests {
     fn pocket_floor_loops_meet_their_slices() {
         let default = 1 ^ fnv("fillet-pocket-floor-loop-sharp");
         let mut seen = std::collections::BTreeSet::new();
-        for (seed, cases) in [(7, 60), (default, 12)] {
-            let mut rng = Rng::new(seed);
-            for case in 0..cases {
-                rng.at_case(case);
-                one(&mut rng, &mut seen);
+        for corner in [CornerOther::Miter, CornerOther::Sweep] {
+            for (seed, cases) in [(7, 60), (default, 12)] {
+                let mut rng = Rng::new(seed);
+                for case in 0..cases {
+                    rng.at_case(case);
+                    one(&mut rng, corner, &mut seen);
+                }
             }
         }
         assert_eq!(seen.len(), 3, "{seen:?}");
     }
 
     /// One case of [`pocket_floor_loops_meet_their_slices`].
-    fn one(rng: &mut Rng, seen: &mut std::collections::BTreeSet<usize>) {
+    fn one(rng: &mut Rng, corner: CornerOther, seen: &mut std::collections::BTreeSet<usize>) {
         {
-            let (base, want, e) = pocket_floor_loop_sharp(rng);
+            let (base, want, e) = pocket_floor_loop_sharp_at(rng, corner);
             let (r, points) = parts(&e);
             let z = points[0][2];
             // The pocket's box and the slot, if any, from the base.
@@ -855,7 +880,12 @@ mod tests {
             let (x0, y0) = (po[0], po[1]);
             let len: f64 = points.len() as f64;
             // The band's area is `lin·y − quad·y²`: its strips, less a square at each crossing,
-            // plus a quarter disc at each swing.
+            // plus at each upright where the runs part a square, mitered, or a quarter disc,
+            // swept.
+            let part = match corner {
+                CornerOther::Miter => 1.0,
+                CornerOther::Sweep => FRAC_PI_4,
+            };
             let (lin, quad, kind) = match slot {
                 None => (2.0 * (lx + ly), 4.0, 0),
                 Some(s) => {
@@ -868,7 +898,7 @@ mod tests {
                         (2.0 * lx + ly + stubs, 4.0, 1)
                     } else {
                         assert!(ss[1] > 2.0 * r, "{} {r}", ss[1]);
-                        (2.0 * lx + ly + stubs + 2.0 * x0, 4.0 - FRAC_PI_2, 2)
+                        (2.0 * lx + ly + stubs + 2.0 * x0, 4.0 - 2.0 * part, 2)
                     }
                 }
             };
@@ -905,6 +935,26 @@ mod tests {
                 "{kind}: {got_a} {want_a}"
             );
             seen.insert(kind);
+            // At the slot's uprights, a point is filled where both runs on reach it, mitered, or
+            // where it lies within the reach of the upright, swept.
+            if let (Some(s), 2) = (slot, kind) {
+                let (so, ss) = corners(s);
+                let mut sampler = Rng::new(5);
+                for (yo, sign) in [(so[1] + ss[1], -1.0), (so[1], 1.0)] {
+                    for _ in 0..400 {
+                        let (dx, dy) = (sampler.range(0.0, r), sampler.range(0.0, r));
+                        let q = [x0 + dx, yo + sign * dy, sampler.range(z, z + r)];
+                        let depth = match corner {
+                            CornerOther::Miter => dx.max(dy),
+                            CornerOther::Sweep => dx.hypot(dy),
+                        };
+                        let w = reach(r, q[2] - z);
+                        if (depth - w).abs() > 1e-6 {
+                            assert_eq!(oracle::contains(&want, q), depth < w, "{q:?} {corner:?}");
+                        }
+                    }
+                }
+            }
             // The shape holds the fill as the runs define it, in the closed pocket.
             if kind == 0 {
                 let x1 = x0 + lx;
@@ -1045,7 +1095,7 @@ mod tests {
     fn the_spec_s_worked_figures() {
         let (s, c) = spandrel(1.5);
         let v = 4800.0 + 60.0 * s - 4.0 * c;
-        let a = 2560.0 + area_change(1.5, 60.0, 4.0, 0.0);
+        let a = 2560.0 + area_change(1.5, 60.0, 4.0, 0.0, CornerOther::Miter);
         assert!((v - 4827.676998353076).abs() < 1e-9, "{v}");
         assert!((a - 2520.0973355292326).abs() < 1e-9, "{a}");
         let (e, _, _) = end_integrals(1.5, 0.6);

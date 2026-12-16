@@ -732,23 +732,25 @@ hair, with both edges of the chamfer filleted, gives the same result as the shar
 
 Where a fillet reaches a vertex, the edges that meet there set the corner:
 
-| At the vertex                                                        | The corner                                                                                                                                           |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One named edge                                                       | The fillet runs on and is cut by the face at its end, that face's surface continued (`end`, default `cap`)                                           |
-| Two named edges of one convexity, the third edge sharp, of the other | The ball rolls round the sharp edge, touching it, and the corner is what it leaves there: part of a horn torus where the face it rolls on is a plane |
-| Two named edges of one convexity, the third edge sharp, of the same  | Each fillet runs to its edge's end, and the two are trimmed against each other; the sharp edge carries on between them                               |
-| Every edge named, all convex                                         | What the balls inside `s` leave                                                                                                                      |
-| Every edge named, all concave                                        | What the balls outside `s` leave                                                                                                                     |
-| Named edges of both convexities, one edge the odd one out            | The odd edge's fillet is made first (`order`, default `odd_first`); the other edges, now one smooth chain across it, then roll over it               |
+| At the vertex                                                        | The corner                                                                                                                                                                   |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One named edge                                                       | The fillet runs on and is cut by the face at its end, that face's surface continued (`end`, default `cap`)                                                                   |
+| Two named edges of one convexity, the third edge sharp, of the other | Each fillet runs on past its edge's end, and the two are trimmed against each other along a crease; the sharp edge carries on between them (`corner_other`, default `miter`) |
+| Two named edges of one convexity, the third edge sharp, of the same  | Each fillet runs to its edge's end, and the two are trimmed against each other; the sharp edge carries on between them (`corner_same`, default `miter`)                      |
+| Every edge named, all convex                                         | What the balls inside `s` leave                                                                                                                                              |
+| Every edge named, all concave                                        | What the balls outside `s` leave                                                                                                                                             |
+| Named edges of both convexities, one edge the odd one out            | The odd edge's fillet is made first (`order`, default `odd_first`); the other edges, now one smooth chain across it, then roll over it                                       |
 
 Each row holds with the solid and the space round it exchanged, so a fillet of the concave edges of
-`B − C` gives the same surface as the convex fillet of `C`. Filleting every edge of a convex solid,
-or every convex edge of a prism whose concave edges all run along its axis, gives the union of the
-balls of `radius` inside `s`. A box with all twelve edges filleted by `r` is the box made `r`
-smaller on every side and then swelled by `r`. At a vertex where four or more named edges of both
-convexities meet, with no odd edge out, the corner is open within limits: the result holds every
-point of `s` less a box of `2·radius` about each convex edge near the vertex, and lies within `s`
-and a box of `2·radius` about each concave one.
+`B − C` gives the same surface as the convex fillet of `C`. Filleting every edge of a convex solid
+gives the union of the balls of `radius` inside `s`. A box with all twelve edges filleted by `r` is
+the box made `r` smaller on every side and then swelled by `r`. Filleting every convex edge of a
+prism whose concave edges all run along its axis does not give the union of the balls: where two
+edges of its top, or of its bottom, meet across a concave edge, the two fillets are trimmed against
+each other, as the second row says. At a vertex where four or more named edges of both convexities
+meet, with no odd edge out, the corner is open within limits: the result holds every point of `s`
+less a box of `2·radius` about each convex edge near the vertex, and lies within `s` and a box of
+`2·radius` about each concave one.
 
 Where a face the ball touches ends within the ball's reach, as at the rim of a hole through a wall,
 the ball rides the edge where the face ends, touching that edge, on either side of the solid,
@@ -1001,15 +1003,18 @@ the faces are planes, the cut is the plane through those two lines. About a circ
 of revolution, the cut is the cone through the two circles. Elsewhere the cut is ruled: in each
 plane square to the edge, it is the straight line between the two points where that plane meets the
 two lines. Where the edge ends, the cut runs on and is cut by the face at its end, as a fillet is at
-one named edge. So that the cut does not fold back on itself, each contact's component along the
-edge's principal normal, toward its centre of curvature, must be no greater than the edge's radius
-of curvature. Where a contact lies at exactly that distance, the cut's lines meet there in the
-centre of curvature, as a cone's meet at its apex when a turned circle is chamfered at its full
-radius. Where three or more chamfers meet at a corner in one call, their planes run on to the point
-where they meet or are cut flat across the corner short of it; either is a result (`corner`, default
-`either`). Where three meet, all convex or all concave, the flat is the plane through the three
-points where the chamfers' contact lines cross, one on each of the corner's three faces. Chamfered
-one call after another, they run to the point. `s` is left as it was.
+one named edge. Where two named edges of one convexity meet at a vertex across an unnamed sharp
+edge, of either convexity, the two cuts run on and are trimmed against each other, the sharp edge
+carrying on between them (`corner_other` and `corner_same`, default `miter`). So that the cut does
+not fold back on itself, each contact's component along the edge's principal normal, toward its
+centre of curvature, must be no greater than the edge's radius of curvature. Where a contact lies at
+exactly that distance, the cut's lines meet there in the centre of curvature, as a cone's meet at
+its apex when a turned circle is chamfered at its full radius. Where three or more chamfers meet at
+a corner in one call, their planes run on to the point where they meet or are cut flat across the
+corner short of it; either is a result (`corner`, default `either`). Where three meet, all convex or
+all concave, the flat is the plane through the three points where the chamfers' contact lines cross,
+one on each of the corner's three faces. Chamfered one call after another, they run to the point.
+`s` is left as it was.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 

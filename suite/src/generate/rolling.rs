@@ -1817,17 +1817,20 @@ pub(super) fn every_edge_of_a_convex_polyhedron(r: &mut Rng) -> Drawn {
 
 /// The space a round of radius `r` sweeps along a rim or a foot, by pieces: for each straight run
 /// the strip `r` wide beside its wall less the rod about the ball's centre line; for each arc the
-/// ring `r` wide beside it less the torus its ball's centre runs round; and at each sharp corner
-/// where the strips part, the wedge of the cylinder of radius `r` about the corner less the horn
-/// torus of the ball rolling round it. Where strips cross at a corner they overlap, and each runs
-/// to its end, so the rounds are trimmed against each other. The pieces lie in the band from
-/// `z0` to `z0 + r`, the ball's centre at `zc`, on the `side` of the loop's direction (+1 left).
-/// For a rim the result is the solid less this; for a foot, the solid with it.
+/// ring `r` wide beside it less the torus its ball's centre runs round. Where strips cross at a
+/// corner they overlap, and each runs to its end, so the rounds are trimmed against each other.
+/// At each sharp corner where the strips part, the upright there is of the other convexity: under
+/// `corner_other: miter` the two runs go on past it and are trimmed against each other
+/// ([`miter_piece`]); under `sweep`, the wedge of the cylinder of radius `r` about the corner less
+/// the horn torus of the ball rolling round it. The pieces lie in the band from `z0` to `z0 + r`,
+/// the ball's centre at `zc`, on the `side` of the loop's direction (+1 left). For a rim the
+/// result is the solid less this; for a foot, the solid with it.
 struct Band {
     r: f64,
     z0: f64,
     zc: f64,
     side: f64,
+    corner: CornerOther,
 }
 
 fn cross2(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -1928,6 +1931,10 @@ impl Band {
             }
             let o = s.eval(1.0).0;
             let (nu, nv) = (self.left(u), self.left(v));
+            if self.corner == CornerOther::Miter {
+                out.push(miter_piece(o, nu, nv, self.z0, self.zc, r));
+                continue;
+            }
             let a0 = nu[1].patan2(nu[0]);
             let a1 = nv[1].patan2(nv[0]);
             let wedge = self.wedge(o, a0, a1);
@@ -1974,25 +1981,44 @@ fn corner_term(r: f64) -> f64 {
     r.ppowi(3) * (5.0 / 3.0 - FRAC_PI_2)
 }
 
+/// What a right-angled corner where two runs part, across a sharp upright of the other
+/// convexity, adds to the volume a round takes or fills, in units of [`corner_term`], and to the
+/// area, in units of `r²`. Mitered, the two runs go on to the plane halving the corner: the square
+/// both reach in each slice, `1`; the face there loses the square `r²` and each quarter cylinder
+/// runs on `r²(π/2 − 1)`, `π − 3`. Swept, the section turns a quarter turn about the upright:
+/// `π/4`; the face loses a quarter disc and the horn torus gains `(π/2)·r²(π/2 − 1)`,
+/// `(π/4)(π − 3)`.
+fn parted(corner: CornerOther) -> (f64, f64) {
+    match corner {
+        CornerOther::Miter => (1.0, PI - 3.0),
+        CornerOther::Sweep => (FRAC_PI_4, FRAC_PI_4 * (PI - 3.0)),
+    }
+}
+
 /// What a round of radius `r` along `len` of right-angled edges adds to the area, with `crossed`
-/// corners where two rounds meet in a mitre and `swung` where the ball swings a quarter turn round
-/// a sharp upright. Each face loses a strip `r` wide and the round gains `(π/2)·r` a unit of edge;
-/// at a crossing the strips share an `r` square and each quarter cylinder ends at the mitre,
-/// `r²(π/2 − 1)` short; at a swing the face loses a quarter disc and the horn torus about the
-/// upright gains `(π/2)·r²(π/2 − 1)`. In all,
-/// `−(2 − π/2)·r·len + (3 − π)·r²·crossed + (π/4)(π − 3)·r²·swung`.
-fn sharp_round_area_change(r: f64, len: f64, crossed: f64, swung: f64) -> f64 {
-    -(2.0 - FRAC_PI_2) * r * len
-        + (3.0 - PI) * r * r * crossed
-        + FRAC_PI_4 * (PI - 3.0) * r * r * swung
+/// corners where two rounds cross in a miter and `parts` where they part at a sharp upright of the
+/// other convexity, as [`parted`] says for `corner`. Each face loses a strip `r` wide and the
+/// round gains `(π/2)·r` a unit of edge; at a crossing the strips share an `r` square and each
+/// quarter cylinder ends at the miter, `r²(π/2 − 1)` short. In all,
+/// `−(2 − π/2)·r·len + (3 − π)·r²·crossed + parted(corner).1·r²·parts`.
+fn sharp_round_area_change(r: f64, len: f64, crossed: f64, parts: f64, corner: CornerOther) -> f64 {
+    -(2.0 - FRAC_PI_2) * r * len + (3.0 - PI) * r * r * crossed + parted(corner).1 * r * r * parts
 }
 
 /// A block with a square pocket, its upright corners rounded ρ in a first call (ρ = 0 leaves them
-/// sharp), then its top rim rounded `r`. The rim's ball rolls round each concave corner, about a
-/// torus of major radius `ρ + r`, a horn torus at ρ = 0 where it swings round the sharp edge:
-/// removed `= (4a − (8 − 2π)ρ)·r²(1 − π/4) + π·r³(5/3 − π/2)` for every ρ. The four corner radii
-/// are taken in turn.
+/// sharp), then its top rim rounded `r`. Over a rounded corner the rim is one tangent chain and
+/// its ball rolls round the corner's round, about a torus of major radius `ρ + r`: removed
+/// `= (4a − (8 − 2π)ρ)·r²(1 − π/4) + π·r³(5/3 − π/2)`. At ρ = 0 the rim's four edges, each named,
+/// meet at each corner across the sharp concave upright, so the two rounds run on and are trimmed
+/// against each other: the corners take `4·r³(5/3 − π/2)` in place of `π·r³(5/3 − π/2)`. The four
+/// corner radii are taken in turn.
 pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
+    pocket_rim_over_corner_rounds_at(r, CornerOther::Miter)
+}
+
+/// [`pocket_rim_over_corner_rounds`] at either value of `corner_other`: under `Sweep`, at ρ = 0
+/// the ball swings round the sharp upright, a horn torus, and the formula for every ρ holds.
+fn pocket_rim_over_corner_rounds_at(r: &mut Rng, corner: CornerOther) -> Drawn {
     let (w, a, depth) = (20.0, r.range(9.0, 11.0), r.range(3.5, 5.0));
     let h = 10.0;
     let rad = r.range(1.0, 2.0);
@@ -2017,6 +2043,7 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
         z0: h - rad,
         zc: h - rad,
         side: -1.0,
+        corner,
     };
     let want = Shape::bool(
         Op::Difference,
@@ -2024,7 +2051,15 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
         band.pieces(&pocket_loop, true),
     );
     let (q, _) = spandrel(rad);
-    let removed = (4.0 * a - (8.0 - TAU) * rho) * q + PI * corner_term(rad);
+    // The torus's figures below hold for every ρ, and at ρ = 0 they are the swept corner's. Where
+    // the corners are sharp and mitered, the four corners change by [`parted`]'s difference.
+    let (dv, da) = if rho == 0.0 {
+        let ((mv, ma), (sv, sa)) = (parted(corner), parted(CornerOther::Sweep));
+        (4.0 * (mv - sv), 4.0 * (ma - sa))
+    } else {
+        (0.0, 0.0)
+    };
+    let removed = (4.0 * a - (8.0 - TAU) * rho) * q + (PI + dv) * corner_term(rad);
     let volume = w * w * h - (a * a - (4.0 - PI) * rho * rho) * depth - removed;
     // The pocket's rim, `4a − (8 − 2π)ρ` round, loses a strip `r` wide from the top, the ring
     // between the rim and its outward offset by `r`, and a strip `r` high from the wall; it gains a
@@ -2034,7 +2069,8 @@ pub(super) fn pocket_rim_over_corner_rounds(r: &mut Rng) -> Drawn {
     let before = 2.0 * w * w + 4.0 * w * h + rim_len * depth;
     let area = before - 2.0 * rim_len * rad - PI * rad * rad
         + FRAC_PI_2 * rad * (4.0 * a - 8.0 * rho)
-        + TAU * rad * ((rho + rad) * FRAC_PI_2 - rad);
+        + TAU * rad * ((rho + rad) * FRAC_PI_2 - rad)
+        + da * rad * rad;
     let z = h - depth * r.range(0.3, 0.7);
     let mut steps = Vec::new();
     if rho > 0.0 {
@@ -2118,11 +2154,13 @@ pub(super) fn l_rim_over_round(
         .take(3)
         .cloned()
         .collect();
+    // One tangent chain: no corner where its runs part.
     let band = Band {
         r: rad,
         z0: h - rad,
         zc: h - rad,
         side: 1.0,
+        corner: CornerOther::Miter,
     };
     let want = Shape::bool(Op::Difference, extruded(lp, h), band.pieces(&chain, false));
     let (q, bar) = spandrel(rad);
@@ -2177,18 +2215,26 @@ fn mids(pts: &[[f64; 2]], z: f64) -> Vec<Vec3> {
 }
 
 /// Rim and foot chains of sharp corners: a box's top loop, where the rounds cross at every convex
-/// corner; an L's top rim, where at its concave corner the ball swings round the sharp upright;
-/// a square pocket's rim, swinging at all four; and a boss's two foot edges at one corner, filled,
-/// the ball swinging round the boss's convex upright and each run cut flush at its far end. With
-/// `L` the edges' length and `S = r²(1 − π/4)`, removed `= S·L − n_crossed·r³(5/3 − π/2) +
-/// n_swung·(π/4)·r³(5/3 − π/2)`, and a foot adds what a rim removes. A sharp corner ends a
-/// tangent chain, so the call names every edge of the loop or run, by its middle. The area is
-/// the solid's less what [`sharp_round_area_change`] says, and a foot's two flush ends add a
-/// spandrel `S` each. The kinds are taken in turn.
+/// corner; an L's top rim, where at its concave corner the rims meet across the sharp upright of
+/// the other convexity; a square pocket's rim, parting so at all four; and a boss's two foot
+/// edges at one corner, filled, parting at the boss's convex upright, each run cut flush at its
+/// far end. Where they part the two runs go on and are trimmed against each other. With `L` the
+/// edges' length and `S = r²(1 − π/4)`, removed `= S·L − n_crossed·r³(5/3 − π/2) +
+/// n_parted·r³(5/3 − π/2)`, and a foot adds what a rim removes. A sharp corner ends a tangent
+/// chain, so the call names every edge of the loop or run, by its middle. The area is the solid's
+/// less what [`sharp_round_area_change`] says, and a foot's two flush ends add a spandrel `S`
+/// each. The kinds are taken in turn.
 pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
+    sharp_chain_mixed_corners_at(r, CornerOther::Miter)
+}
+
+/// [`sharp_chain_mixed_corners`] at either value of `corner_other`: under `Sweep` the ball swings
+/// a quarter turn round each parting upright, `(π/4)·r³(5/3 − π/2)` there ([`parted`]).
+fn sharp_chain_mixed_corners_at(r: &mut Rng, corner: CornerOther) -> Drawn {
     let rad = r.range(1.0, 2.0);
     let (q, _) = spandrel(rad);
     let c = corner_term(rad);
+    let part = parted(corner).0 * c;
     let variant = Some("fillets/sharp-chain-mixed-corners");
     let (base, want, volume, area, point): (Shape, Shape, f64, f64, _) = match r.turn(4) {
         0 => {
@@ -2199,6 +2245,7 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 z0: size[2] - rad,
                 zc: size[2] - rad,
                 side: 1.0,
+                corner,
             };
             let b = axis_box([0.0; 3], size);
             let want = Shape::bool(
@@ -2209,7 +2256,7 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
             let len = 2.0 * (size[0] + size[1]);
             let v = size[0] * size[1] * size[2] - q * len + 4.0 * c;
             let s = 2.0 * (size[0] * size[1] + (size[0] + size[1]) * size[2])
-                + sharp_round_area_change(rad, len, 4.0, 0.0);
+                + sharp_round_area_change(rad, len, 4.0, 0.0, corner);
             (b.into(), want, v, s, mids(&pts, size[2]))
         }
         1 => {
@@ -2220,6 +2267,7 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 z0: h - rad,
                 zc: h - rad,
                 side: 1.0,
+                corner,
             };
             let b = extruded(plane::sharp(&pts), h);
             let want = Shape::bool(
@@ -2227,10 +2275,10 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 b.clone(),
                 band.pieces(&plane::sharp(&pts), true),
             );
-            let v = (w * w - (w - t) * (w - t)) * h - q * 4.0 * w + 5.0 * c - FRAC_PI_4 * c;
+            let v = (w * w - (w - t) * (w - t)) * h - q * 4.0 * w + 5.0 * c - part;
             let s = 2.0 * (w * w - (w - t) * (w - t))
                 + 4.0 * w * h
-                + sharp_round_area_change(rad, 4.0 * w, 5.0, 1.0);
+                + sharp_round_area_change(rad, 4.0 * w, 5.0, 1.0, corner);
             (b.into(), want, v, s, mids(&pts, h))
         }
         2 => {
@@ -2247,17 +2295,18 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 z0: h - rad,
                 zc: h - rad,
                 side: -1.0,
+                corner,
             };
             let want = Shape::bool(
                 Op::Difference,
                 b.clone(),
                 band.pieces(&plane::sharp(&rect(lo, hi)), true),
             );
-            let v = w * w * h - a * a * depth - q * 4.0 * a - PI * c;
+            let v = w * w * h - a * a * depth - q * 4.0 * a - 4.0 * part;
             let s = 2.0 * w * w
                 + 4.0 * w * h
                 + 4.0 * a * depth
-                + sharp_round_area_change(rad, 4.0 * a, 0.0, 4.0);
+                + sharp_round_area_change(rad, 4.0 * a, 0.0, 4.0, corner);
             (b, want, v, s, mids(&rect(lo, hi), h))
         }
         _ => {
@@ -2285,13 +2334,14 @@ pub(super) fn sharp_chain_mixed_corners(r: &mut Rng) -> Drawn {
                 z0: h,
                 zc: h + rad,
                 side: -1.0,
+                corner,
             };
             let want = Shape::bool(Op::Union, b.clone(), band.pieces(&chain, false));
-            let v = w * w * h + s * s * tall + q * 2.0 * s + FRAC_PI_4 * c;
+            let v = w * w * h + s * s * tall + q * 2.0 * s + part;
             let area = 2.0 * w * w
                 + 4.0 * w * h
                 + 4.0 * s * tall
-                + sharp_round_area_change(rad, 2.0 * s, 0.0, 1.0)
+                + sharp_round_area_change(rad, 2.0 * s, 0.0, 1.0, corner)
                 + 2.0 * q;
             let pts = vec![[w / 2.0, lo[1], h], [hi[0], w / 2.0, h]];
             (b, want, v, area, pts)
@@ -2664,14 +2714,17 @@ mod tests {
     /// A pocket's rim round holds just what its definition does: a point of the block outside
     /// the pocket is taken where it lies above the ball's centre, within `r` of the pocket in plan
     /// at `d`, and farther than `r` from the ball's centre curve, `(r − d)² + (z − z_c)² > r²`;
-    /// whether the pocket's corners are rounded or sharp, round which the ball swings.
+    /// whether the pocket's corners are rounded or sharp. Past a sharp corner `d` is the distance
+    /// from the nearer side's line where the ball swings round the upright, and from the farther
+    /// one's where the two runs are mitered: there a point is taken where both runs take it.
     #[test]
     fn a_pocket_rim_round_takes_what_its_definition_does() {
-        let mut rng = Rng::new(5);
         let mut checked = 0;
-        for case in 0..12 {
+        let both = |c| [(c, CornerOther::Miter), (c, CornerOther::Sweep)];
+        for (case, corner) in (0..12).flat_map(both) {
+            let mut rng = Rng::new(5);
             rng.at_case(case);
-            let (_, want, e) = pocket_rim_over_corner_rounds(&mut rng);
+            let (_, want, e) = pocket_rim_over_corner_rounds_at(&mut rng, corner);
             let Some(steps) = &e.chain else {
                 unreachable!()
             };
@@ -2688,12 +2741,20 @@ mod tests {
             let hi = 20.0 - lo;
             let pocket = rounded(&rect([lo, lo], [hi, hi]), &[rho; 4]);
             let bx = ([lo - 3.0, lo - 3.0, 10.0 - 3.0], [hi + 3.0, hi + 3.0, 10.0]);
+            let mitered = rho == 0.0 && corner == CornerOther::Miter;
             for p in oracle::samples(bx, 4000) {
                 let q = [p[0], p[1]];
-                let d = pocket
-                    .iter()
-                    .map(|s| plane::distance(s, q))
-                    .fold(f64::INFINITY, f64::min);
+                let d = if mitered {
+                    // Outside the square, its farthest side's line.
+                    [lo - q[0], q[0] - hi, lo - q[1], q[1] - hi]
+                        .into_iter()
+                        .fold(f64::NEG_INFINITY, f64::max)
+                } else {
+                    pocket
+                        .iter()
+                        .map(|s| plane::distance(s, q))
+                        .fold(f64::INFINITY, f64::min)
+                };
                 if one_loop(pocket.clone()).contains(q) {
                     continue;
                 }
@@ -2710,7 +2771,7 @@ mod tests {
                 }
             }
         }
-        assert!(checked > 20000, "{checked}");
+        assert!(checked > 40000, "{checked}");
     }
 
     /// The length of a run of segments.
@@ -2762,11 +2823,12 @@ mod tests {
     /// length of the pocket's outward offsets, and the wall only below the round.
     #[test]
     fn a_pocket_rim_rounds_area_is_its_top_as_a_graph() {
-        let mut rng = Rng::new(17);
         let mut seen = std::collections::BTreeSet::new();
-        for case in 0..40 {
+        let both = |c| [(c, CornerOther::Miter), (c, CornerOther::Sweep)];
+        for (case, corner) in (0..40).flat_map(both) {
+            let mut rng = Rng::new(17);
             rng.at_case(case);
-            let (base, _, e) = pocket_rim_over_corner_rounds(&mut rng);
+            let (base, _, e) = pocket_rim_over_corner_rounds_at(&mut rng, corner);
             let Some(steps) = &e.chain else {
                 unreachable!()
             };
@@ -2789,8 +2851,12 @@ mod tests {
             let square = rect([lo, lo], [20.0 - lo, 20.0 - lo]);
             let pocket = rounded(&square, &[rho; 4]);
             let (inside, round) = (one_loop(pocket.clone()).area(), length(&pocket));
+            // Past a sharp corner the level lines meet square where the runs are mitered, and
+            // round it on an arc where the ball swings.
+            let mitered = rho == 0.0 && corner == CornerOther::Miter;
             let (plan, graph) = band_under_a_round(rad, |d| {
-                length(&rounded(&inset(&square, -d), &[rho + d; 4]))
+                let turn = if mitered { 0.0 } else { rho + d };
+                length(&rounded(&inset(&square, -d), &[turn; 4]))
             });
             let want =
                 400.0 + 800.0 + inside + round * (depth - rad) + (400.0 - inside) - plan + graph;
@@ -2799,22 +2865,26 @@ mod tests {
                 (got - want).abs() < 1e-10 * want,
                 "{got} {want} {rho} {rad}"
             );
-            seen.insert(rho > 0.0);
+            seen.insert((rho > 0.0, corner == CornerOther::Miter));
         }
-        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.len(), 4);
     }
 
     /// Sharp chains' areas taken another way: the top and the round as a graph over the plan,
     /// integrated across the band by the length of the outline's offsets, which cross at a
-    /// convex corner and swing round a concave one; the walls only below the round, and a foot's
-    /// flush end faces as the spandrel's integral.
+    /// convex corner and, where the runs part, meet square when mitered and swing round on an arc
+    /// when swept; the walls only below the round, and a foot's flush end faces as the
+    /// spandrel's integral.
     #[test]
     fn sharp_chains_areas_are_their_tops_as_graphs() {
-        let mut rng = Rng::new(19);
         let mut seen = std::collections::BTreeSet::new();
-        for case in 0..40 {
+        let both = |c| [(c, CornerOther::Miter), (c, CornerOther::Sweep)];
+        for (case, corner) in (0..40).flat_map(both) {
+            let mut rng = Rng::new(19);
             rng.at_case(case);
-            let (base, _, e) = sharp_chain_mixed_corners(&mut rng);
+            let (base, _, e) = sharp_chain_mixed_corners_at(&mut rng, corner);
+            // The level lines' turn about a parting corner at offset `d`.
+            let arc = |d: f64| if corner == CornerOther::Miter { 0.0 } else { d };
             let Some([Step::Act(f)]) = e.chain.as_deref() else {
                 unreachable!()
             };
@@ -2840,7 +2910,10 @@ mod tests {
                     let pts = [[0.0, 0.0], [w, 0.0], [w, t], [t, t], [t, w], [0.0, w]];
                     let (a, l) = (profile.area(), profile.perimeter());
                     let (plan, graph) = band_under_a_round(r, |d| {
-                        length(&rounded(&inset(&pts, d), &[0.0, 0.0, 0.0, d, 0.0, 0.0]))
+                        length(&rounded(
+                            &inset(&pts, d),
+                            &[0.0, 0.0, 0.0, arc(d), 0.0, 0.0],
+                        ))
                     });
                     ("l", a + l * (height - r) + a - plan + graph)
                 }
@@ -2858,7 +2931,7 @@ mod tests {
                     if *op == Op::Difference {
                         let depth = h - frame.origin[2];
                         let (plan, graph) = band_under_a_round(r, |d| {
-                            length(&rounded(&inset(&square, -d), &[d; 4]))
+                            length(&rounded(&inset(&square, -d), &[arc(d); 4]))
                         });
                         let want =
                             w * w + 4.0 * w * h + s * s + 4.0 * s * (depth - r) + (w * w - s * s)
@@ -2868,17 +2941,28 @@ mod tests {
                     } else {
                         let hi = lo + s;
                         let (plan, graph) = band_under_a_round(r, |d| {
+                            let round = Seg::Arc {
+                                center: [hi, lo],
+                                radius: d,
+                                start: -FRAC_PI_2,
+                                sweep: FRAC_PI_2,
+                            };
+                            let (end, turn) = if arc(d) > 0.0 {
+                                (hi, round)
+                            } else {
+                                // On to where the two lines meet, and up.
+                                let up = Seg::Line {
+                                    a: [hi + d, lo - d],
+                                    b: [hi + d, lo],
+                                };
+                                (hi + d, up)
+                            };
                             length(&[
                                 Seg::Line {
                                     a: [lo, lo - d],
-                                    b: [hi, lo - d],
+                                    b: [end, lo - d],
                                 },
-                                Seg::Arc {
-                                    center: [hi, lo],
-                                    radius: d,
-                                    start: -FRAC_PI_2,
-                                    sweep: FRAC_PI_2,
-                                },
+                                turn,
                                 Seg::Line {
                                     a: [hi + d, lo],
                                     b: [hi + d, hi],
@@ -2906,9 +2990,9 @@ mod tests {
                 _ => unreachable!(),
             };
             assert!((got - want).abs() < 1e-10 * want, "{kind}: {got} {want}");
-            seen.insert(kind);
+            seen.insert((kind, corner == CornerOther::Miter));
         }
-        assert_eq!(seen.len(), 4, "{seen:?}");
+        assert_eq!(seen.len(), 8, "{seen:?}");
     }
 
     /// The rounded prisms' blended top loops have the area of their faces taken another way:

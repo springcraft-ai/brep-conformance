@@ -4,7 +4,8 @@
 //! first round's end and down the upright, so the second call rounds the upright too; at a pocket's
 //! rim, or a boss's foot, where the upright has the other convexity, the second round runs past the
 //! corner, rides nothing there, and is trimmed against the first along a crease. Each is scored
-//! against its own figure, not against the one call's.
+//! against its own figure. At the pocket's rim and the boss's foot one call miters the corner, so
+//! two calls at one radius give the one call's solid.
 
 use super::rolling::blend;
 use super::*;
@@ -320,10 +321,41 @@ fn box_corner(l1: f64, l2: f64, h: f64, first: (Act, f64), second: Option<(Act, 
 /// foot of a centred `a × a` boss `tall` high on it (`fill` true): edge A along x at `y = lo` and
 /// edge B along y at `x = hi`, meeting at the corner `(hi, lo, h)`. The pocket's upright there is
 /// concave and the boss's convex, the other convexity from the rim's or foot's: the corner table's
-/// second row. `first` blends A, then `second` blends B; `None` blends both in one call, where the
-/// ball swings round the upright. The boss is the pocket with solid and air exchanged, so its
-/// figures are the pocket's with the volume's changes turned round.
+/// row for a sharp edge of the other convexity. `first` blends A, then `second` blends B; `None`
+/// blends both in one call, where the two rounds run on past the corner and are trimmed against
+/// each other: the solid two calls at the one radius make. The boss is the pocket with solid and
+/// air exchanged, so its figures are the pocket's with the volume's changes turned round.
 fn rim_corner(fill: bool, a: f64, first: (Act, f64), second: Option<(Act, f64)>) -> Draw {
+    rim_corner_at(fill, a, first, second, CornerOther::Miter)
+}
+
+/// [`rim_corner`] at either value of `corner_other`, which decides only the one call's corner:
+/// under `Sweep` the ball swings round the upright there.
+fn rim_corner_at(
+    fill: bool,
+    a: f64,
+    first: (Act, f64),
+    second: Option<(Act, f64)>,
+    corner: CornerOther,
+) -> Draw {
+    if second.is_none() && corner == CornerOther::Miter {
+        // B's run on past the corner, trimmed against A's run on: the two calls at one radius,
+        // their two edges named in one call.
+        let two = rim_corner_at(fill, a, first, Some(first), corner);
+        let points = two
+            .steps
+            .iter()
+            .flat_map(|s| match s {
+                Step::Act(f) => f.points.clone(),
+                _ => unreachable!("two blends"),
+            })
+            .collect();
+        let (act, r) = first;
+        return Draw {
+            steps: vec![Step::Act(blend(act, points, r, vec![]))],
+            ..two
+        };
+    }
     let (w, h) = (40.0, 12.0);
     let (lo, hi) = ((w - a) / 2.0, (w + a) / 2.0);
     let deep = if fill { 4.0 } else { 6.0 };
@@ -674,6 +706,16 @@ mod tests {
             ),
             (
                 fig(rim_corner(false, 12.0, (f, 2.0), None)),
+                (18314.63126, 5389.681409),
+            ),
+            (
+                fig(rim_corner_at(
+                    false,
+                    12.0,
+                    (f, 2.0),
+                    None,
+                    CornerOther::Sweep,
+                )),
                 (18314.79585, 5389.559865),
             ),
             (
@@ -699,10 +741,14 @@ mod tests {
             );
         }
         // The boss's foot on 20 × 20 × 10 with a 10 × 10 × 4 boss, as the spec works it, is the
-        // pocket's terms with its own base: its corner terms are rim_corner's.
+        // pocket's terms with its own base: its corner terms are rim_corner's. In one call the
+        // miter fills the square both runs reach, `crossed`, and the swept corner a quarter turn
+        // of the section.
         let (base_v, base_a) = (20.0 * 20.0 * 10.0 + 400.0, 2.0 * 400.0 + 800.0 + 160.0);
-        let one_v = base_v + 2.0 * 10.0 * sp(1.5) + FRAC_PI_4 * crossed(1.5);
-        assert!(close(one_v, 4409.911208), "{one_v}");
+        let one_v = base_v + 2.0 * 10.0 * sp(1.5) + crossed(1.5);
+        assert!(close(one_v, 4409.980645), "{one_v}");
+        let swept_v = base_v + 2.0 * 10.0 * sp(1.5) + FRAC_PI_4 * crossed(1.5);
+        assert!(close(swept_v, 4409.911208), "{swept_v}");
         let two_v = base_v + 10.0 * sp(1.5) + 10.0 * sp(1.0) + trimmed_volume(1.5, 1.0);
         let two_a =
             base_a - (2.0 - FRAC_PI_2) * 25.0 + 2.0 * sp(1.5) + sp(1.0) + trimmed_area(1.5, 1.0);
@@ -861,14 +907,15 @@ mod tests {
         let a = 12.0;
         let (lo, hi) = ((40.0 - a) / 2.0, (40.0 + a) / 2.0);
         for fill in [false, true] {
-            for (first, second) in [
-                ((f, 2.0), None),
-                ((f, 2.0), Some((f, 2.0))),
-                ((f, 2.0), Some((f, 1.5))),
-                ((f, 2.0), Some((c, 1.2))),
-                ((c, 2.0), Some((f, 1.5))),
+            for (first, second, corner) in [
+                ((f, 2.0), None, CornerOther::Miter),
+                ((f, 2.0), None, CornerOther::Sweep),
+                ((f, 2.0), Some((f, 2.0)), CornerOther::Miter),
+                ((f, 2.0), Some((f, 1.5)), CornerOther::Miter),
+                ((f, 2.0), Some((c, 1.2)), CornerOther::Miter),
+                ((c, 2.0), Some((f, 1.5)), CornerOther::Miter),
             ] {
-                let d = rim_corner(fill, a, first, second);
+                let d = rim_corner_at(fill, a, first, second, corner);
                 let (z0, z1) = if fill { (12.0, 14.0) } else { (10.0, 12.0) };
                 let boxes = [
                     ([lo, lo - 2.0, z0], [hi + 2.0, lo, z1]),
@@ -879,7 +926,7 @@ mod tests {
                 let want = d.volume - v0;
                 assert!(
                     (got - want).abs() < 0.03,
-                    "{fill} {first:?} {second:?}: {got} {want}"
+                    "{fill} {first:?} {second:?} {corner:?}: {got} {want}"
                 );
             }
         }
