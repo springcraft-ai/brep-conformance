@@ -9,7 +9,7 @@ use crate::swept::{integrate, integrate2};
 
 mod corner;
 
-/// `fillets/posts-on-a-ball`, the unblended post first: a ball of radius R about the origin and a
+/// `booleans/overlap/post-on-a-ball`: a ball of radius R about the origin and a
 /// square post standing on it, from a floor inside the ball to above its top: centred on the
 /// pole, off centre, along the seam's half plane (y = 0, x > 0), or with a wall 10⁻² to 0 from
 /// the pole. The post's floor lies inside the ball everywhere, so the shared solid is the column
@@ -57,7 +57,6 @@ pub(super) fn post_on_a_ball(r: &mut Rng) -> (Primitive, Primitive, Exact) {
         distance: None,
         betti_union: Some([1, 0, 0]),
         betti_difference: Some([1, 0, 0]),
-        variant: Some("fillets/posts-on-a-ball"),
         ..Default::default()
     };
     (ball, post, exact)

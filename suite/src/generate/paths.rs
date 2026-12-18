@@ -116,6 +116,7 @@ pub fn test_path(c: &Case) -> &'static str {
         "coaxial-cylinders" => "booleans/overlap/cylinders-coaxial",
         "crossing-cylinders" => "booleans/overlap/cylinders-crossing",
         "sphere-sphere" => "booleans/overlap/spheres",
+        "post-on-a-ball" => "booleans/overlap/post-on-a-ball",
         "sphere-halfspace" => "booleans/overlap/sphere-and-half-space",
         "torus-halfspace" => "booleans/overlap/torus-and-half-space",
         "cone-cylinder-coaxial" => "booleans/overlap/cone-and-cylinder-coaxial",
@@ -382,6 +383,22 @@ mod tests {
                 c.family,
                 c.test
             );
+            // A mixed chain can exercise both kinds of blend, but a bare
+            // Boolean pair must not count as either.
+            if matches!(top, "fillets" | "chamfers") {
+                let matches_blend = |act: Act| match top {
+                    "fillets" => act.word().starts_with("fillet") || act == Act::FullRound,
+                    _ => act.word().starts_with("chamfer"),
+                };
+                let mut steps = c.exact.chain.iter().flatten();
+                assert!(
+                    act(&c).is_some_and(matches_blend)
+                        || steps.any(|s| matches!(s, Step::Act(f) if matches_blend(f.act))),
+                    "{} has no matching blend for {}",
+                    c.id,
+                    c.test
+                );
+            }
             tests.insert(c.test);
         }
         // Names are lowercase words joined by hyphens, under one or two directories.
