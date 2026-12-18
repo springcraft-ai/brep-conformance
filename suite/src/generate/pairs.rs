@@ -1289,6 +1289,30 @@ mod tests {
 
     /// Every off-axis placement draws with its area, each in about a second or less.
     #[test]
+    fn the_blind_cone_round_stays_on_the_frustum() {
+        let mut rng = crate::generate::Rng::new(1);
+        rng.at_case(4); // first pair, cut rather than united
+        let (_, _, exact) = analytic_pairs_off_axis(&mut rng, true);
+        let sweep = &exact.truth.unwrap().sweeps[0];
+        assert!(!sweep.fill);
+        let Section::Round { radius, reach } = sweep.section else {
+            panic!("expected a round");
+        };
+        let spine = &sweep.spine;
+        for (&centre, sides) in spine.points.iter().zip(&spine.sides) {
+            let [x, y, z] = add(centre, mul(sides[1], radius));
+            assert!((6.0..=12.0).contains(&z), "cone contact at z = {z}");
+            assert!((3.0 * x.hypot(y) + z - 18.0).abs() < 1e-10);
+            // The truth tests the whole sector out to `reach`. Its lowest
+            // ray points at the cone: starting there the arc rises toward
+            // the bar (positive initial slope), spanning less than π.
+            assert!(sides[0][2] > 0.0 && sides[1][2] < 0.0);
+            assert!(sides[0][2] > sides[1][2] * dot(sides[0], sides[1]));
+            assert!(centre[2] + reach * sides[1][2] > 6.0);
+        }
+    }
+
+    #[test]
     fn the_off_axis_pairs_draw_with_their_areas() {
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..40 {
@@ -1515,7 +1539,8 @@ fn over_disc(f: impl Fn(f64, f64) -> f64, cx: f64, rad: f64) -> f64 {
 /// the tube of a ring (major 10, minor 3) square to its plane; and the cones of [`cone_on_a_bar`]
 /// and [`cone_through_a_cone`]. Each united (concave) or bored (convex), its upper edge rounded 1,
 /// chamfered 1 or chamfered 1 along the ball, ring or cone and 0.5 along the rod or the other
-/// cone; the bore through the ring at 0.3 of those, which leaves the ball room in the tube. Judged
+/// cone; the bore through the ring at 0.3 of those, which leaves the ball room in the tube,
+/// and the blind cone in the bar rounded at 0.3 to stay above its floor. Judged
 /// by the truth; the volume by the tube formula. The four solids are taken in turn, each with a
 /// round united and bored, or with a chamfer's one distance and two.
 pub(super) fn analytic_pairs_off_axis(
@@ -1540,7 +1565,17 @@ pub(super) fn analytic_pairs_off_axis(
     let t = r.range(0.0, TAU);
     let join = if union { Join::Union } else { Join::Difference };
     match solid {
-        0 => return cone_on_a_bar(union, blend, t),
+        0 => {
+            // The cone contact is lowest across the bar (x = 0). At the
+            // floor's rim the centre is (ρ,z) = (4,6) + r (3,1)/√10.
+            // There ρ² + z² = (8 − r)² gives r = 12/(16 + 36/√10).
+            // Leave room for the truth's rays past the contact as well:
+            // the pair has no floor to stop them.
+            if fillet && !union {
+                blend = Blend::Round(0.3);
+            }
+            return cone_on_a_bar(union, blend, t);
+        }
         1 => return cone_through_a_cone(union, blend, t),
         _ => {}
     }
