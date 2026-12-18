@@ -269,12 +269,17 @@ impl Crease {
         axis_box([0.0; 3], [SIDE, SIDE, TALL]).into()
     }
 
+    /// The full block before any space is cut out of the room.
+    fn room_block() -> Primitive {
+        axis_box([-4.0; 3], [SIDE, SIDE, TALL])
+    }
+
     /// The room: a block with a box cut from it, open at the top and on its far sides, its floor
     /// z = 0 and its walls x = 0 and y = 0.
     pub(super) fn room() -> Shape {
         Shape::bool(
             Op::Difference,
-            axis_box([-4.0, -4.0, -4.0], [SIDE, SIDE, TALL]),
+            Self::room_block(),
             axis_box([0.0, 0.0, 0.0], [SIDE + 4.0, SIDE + 4.0, TALL + 4.0]),
         )
     }
@@ -579,7 +584,7 @@ impl Wider {
         let most = least + first - kept;
         let outside = least - kept;
         if concave {
-            let block = 4064.0;
+            let block = Crease::room_block().volume();
             let zone = 4.0 * PI * self.reach().powi(3) / 3.0;
             (block - most, block - least, block - zone - outside)
         } else {
@@ -630,7 +635,7 @@ impl Wider {
             Shape::bool(Op::Intersection, first, zone.clone()),
         );
         let limits = if concave {
-            let block: Shape = axis_box([-4.0; 3], [SIDE, SIDE, TALL]).into();
+            let block: Shape = Crease::room_block().into();
             Limits::Between {
                 inner: Box::new(Shape::bool(Op::Difference, block.clone(), more)),
                 outer: Box::new(Shape::bool(Op::Difference, block, kept)),
@@ -1013,6 +1018,21 @@ mod tests {
             return !lost(rr - rho);
         }
         true
+    }
+
+    #[test]
+    fn the_wider_room_complements_the_box_in_the_full_block() {
+        let block = 24.0 * 24.0 * 14.0;
+        for rr in [R * (1.0 + 1e-6), 2.2, 2.5] {
+            let w = Wider { rr };
+            let (least, most, outside) = w.volumes(false);
+            let (room_least, room_most, room_outside) = w.volumes(true);
+            assert!((least + room_most - block).abs() < 1e-9);
+            assert!((most + room_least - block).abs() < 1e-9);
+            // The entire turn ball lies inside the room's outer block.
+            let zone = sphere([rr; 3], w.reach()).volume();
+            assert!((outside + room_outside + zone - block).abs() < 1e-9);
+        }
     }
 
     /// What the balls leave in the box, its volume taken again by sections: the block's
