@@ -1106,9 +1106,17 @@ face between them that shrinks to nothing is removed. Any other face the move le
 removed too: a ball cut flat, its spherical face pulled in until it no longer reaches the flat,
 loses the flat. A step pushed level becomes one top, and a slot's wall pushed across to the other
 wall closes the slot. A fillet that the move takes to or past its radius drops out, and the faces
-beside it meet in the sharp edge again, as in `shell`. `faces` must name one face or more,
-`distance` must not be zero, and no face may pass beyond the face it meets. A face the move leaves
-with no area is removed, and is not one passed.
+beside it meet in the sharp edge again, as in `shell`.
+
+A moved face can come to reach a face it did not meet before, as a block's end pulled back into a
+hole through the block reaches the hole's wall. The two then trim each other, as the moved face and
+the faces round it do: the hole opens into a notch, and the end becomes two faces, one either side
+of it. A feature that the moved face passes wholly is gone from the result: the end pulled back past
+the hole's far side leaves no hole, and is one face again.
+
+`faces` must name one face or more, `distance` must not be zero, and no face may pass beyond the
+face it meets. A face the move leaves with no area is removed, and is not one passed. Nor is a face
+the moved face comes to reach.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin. The point names its top
 face.
@@ -1142,10 +1150,13 @@ Moves the faces that the points lie on rigidly by `p ↦ R·p + t`. The rows of 
 where `R` is a rotation. The faces round the moved faces are extended or trimmed to meet them, as a
 direct edit. Moving a hole's face across a plate moves the hole. Moving a notch's faces along a side
 moves the notch. Turning a side about its bottom edge leans the side. A plane moved along itself is
-the same plane.
+the same plane. A moved face that comes to reach a face it did not meet before trims it and is
+trimmed by it, as in `offset_faces`: a block's end moved back into a hole through the block opens
+the hole into a notch, and moved back past the hole leaves no hole.
 
 `faces` must name one face or more, `R` must be a rotation, and the faces round the moved faces must
-reach them.
+reach them. The faces must not be moved through the part, past the faces across it from them, as a
+box's top moved down through its floor is.
 
 **Example.** Solid 1 is a 10 × 20 × 30 mm box with one corner at the origin.
 
@@ -1308,7 +1319,7 @@ The inputs every kernel must refuse:
 | A tube wider than its ring                                            | `torus`                                       | Yes    |
 | Heights that do not rise                                              | `loft_through`                                | Yes    |
 | Sections with different numbers of holes                              | `loft_through`                                | No     |
-| Faces moved through the part                                          | `move_faces`                                  | Yes    |
+| Faces moved through the part, past the faces across it from them      | `move_faces`                                  | Yes    |
 | A profile swept so that the solid overlaps itself                     | `sweep`, `sweep_path`                         | No     |
 | A tolerance below zero                                                | `display`, `mesh`, `project`                  | No     |
 | A draft angle above π/2                                               | `draft`                                       | Yes    |
