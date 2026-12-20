@@ -32,6 +32,21 @@ The suite's maintainers review that pull request against the adapter's changes s
 commit, with the kernel's reviewers where it has them. A new kernel release moves `version` with the
 adapter commit that builds it.
 
+### An open-source kernel
+
+- **Its licence is its own.** `license` is the SPDX expression of the licence the kernel's
+  repository publishes, and `source` is that repository.
+- **It declares what it includes.** A kernel that includes another project's code, copied,
+  translated or ported rather than taken as a dependency, says so in its repository: which project,
+  which parts, and under which licence. It carries the notices that licence requires, and its own
+  licence is one that licence allows.
+- **The suite does not judge a dispute.** The suite's maintainers do not audit a kernel's code. When
+  someone raises a credible claim that a kernel does not meet these terms, they may pause its
+  listing until the claim is resolved: they remove it from the registry, and its reports from
+  [`reports.json`](../reports.json). The kernel returns, with its past reports, once its
+  maintainers resolve the claim. They remove a kernel, with its past results, whenever its
+  maintainers ask.
+
 ### A proprietary kernel
 
 A kernel under a proprietary license enters the registry only when its owner registers it, on these
