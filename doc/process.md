@@ -45,9 +45,10 @@ adapter commit that builds it.
 - **The suite does not judge a dispute.** The suite's maintainers do not audit a kernel's code. When
   someone raises a credible claim that a kernel does not meet these terms, they may pause its
   listing until the claim is resolved: they remove it from the registry, and its reports from
-  [`reports.json`](../reports.json). The kernel returns, with its past reports, once its
-  maintainers resolve the claim. They remove a kernel, with its past results, whenever its
-  maintainers ask.
+  [`reports.json`](../reports.json). The kernel may return with a release that meets these terms.
+  A fix does not change a release already published, so the reports of releases the claim covers
+  stay off unless the claim is withdrawn. The maintainers remove a kernel, with its past results,
+  whenever its maintainers ask.
 
 ### A proprietary kernel
 
