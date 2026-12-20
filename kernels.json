@@ -46,21 +46,6 @@
       "reviewers": []
     },
     {
-      "kernel": "cadrs",
-      "version": "0.2.12",
-      "license": "MIT OR Apache-2.0",
-      "source": "https://github.com/rvdende/cadrs",
-      "maintained_by_suite": false,
-      "adapter": {
-        "repo": "https://github.com/springcraft-ai/brep-conformance-cadrs",
-        "commit": "2662a7ab9194a77b5c1d90fb738775e7d9b318f1",
-        "license": "MIT OR Apache-2.0",
-        "build": ["cargo build --release --locked"],
-        "run": "{dir}/target/release/cadrs-adapter"
-      },
-      "reviewers": []
-    },
-    {
       "kernel": "next.BREP",
       "version": "0.40.0",
       "license": "LicenseRef-Autodrop3d",
