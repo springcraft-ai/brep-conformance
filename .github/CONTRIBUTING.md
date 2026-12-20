@@ -32,6 +32,10 @@ true.
   as [contract.md](../doc/contract.md) requires. Running a kernel to find out what the answer
   "should" be makes that kernel the standard.
 - **Cite what you used.** An algorithm from a paper or a book names it where the code uses it.
+- **Another project's code keeps its licence.** Code copied, translated or ported from an
+  open-source project, by hand or with an AI tool, is that project's code under its licence. It
+  comes in only under a licence [`deny.toml`](../deny.toml) accepts, with its notices, and the pull
+  request names where it came from.
 - **A proprietary kernel runs only as a registered kernel.** No workflow, test or benchmark in this
   repository runs one, and no result here comes from one, except an official run of a kernel its
   owner has registered on [the terms in process.md](../doc/process.md#a-proprietary-kernel).

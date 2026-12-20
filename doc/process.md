@@ -40,6 +40,8 @@ adapter commit that builds it.
   translated or ported rather than taken as a dependency, says so in its repository: which project,
   which parts, and under which licence. It carries the notices that licence requires, and its own
   licence is one that licence allows.
+- **So does its adapter**, whatever the kernel's licence: code it takes from another project, the
+  suite's own included, keeps that project's notices.
 - **The suite does not judge a dispute.** The suite's maintainers do not audit a kernel's code. When
   someone raises a credible claim that a kernel does not meet these terms, they may pause its
   listing until the claim is resolved: they remove it from the registry, and its reports from
