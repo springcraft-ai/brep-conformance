@@ -224,7 +224,6 @@ mod tests {
                 "anvil-brep",
                 "arris",
                 "cad-kernel",
-                "cadrs",
                 "next.BREP",
                 "opencascade",
                 "solidcraft",

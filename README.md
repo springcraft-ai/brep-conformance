@@ -24,7 +24,6 @@ per contract clause. It is not run on every pull request: it runs in release, by
   kernels [anvil-brep](https://github.com/gntech/brep-conformance-anvilcad),
   [arris](https://github.com/springcraft-ai/brep-conformance-arris),
   [cad-kernel](https://github.com/springcraft-ai/brep-conformance-cad-kernel),
-  [cadrs](https://github.com/springcraft-ai/brep-conformance-cadrs),
   [next.BREP](https://github.com/springcraft-ai/brep-conformance-next-brep),
   [solidcraft](https://github.com/springcraft-ai/brep-conformance-solidcraft) and
   [springrep](https://github.com/springcraft-ai/brep-conformance-springrep).
