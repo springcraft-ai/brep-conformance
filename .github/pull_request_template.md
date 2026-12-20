@@ -19,6 +19,8 @@ explains each line.
       use.
 - [ ] No expected value comes from a kernel. Each one is a closed form or the suite's own sample.
 - [ ] An algorithm taken from a paper or a book cites it where it is used.
+- [ ] Code copied, translated or ported from another project, by hand or with an AI tool, keeps its
+      licence and notices, and this pull request names where it came from.
 - [ ] It names no proprietary CAD kernel or program, nor its vendor or API, in code, tests, comments
       or documents, apart from a registered kernel in the registry and its results.
 - [ ] It adds no compiled binary, no vendor SDK file, and no CAD file outside a fixture folder.
