@@ -3,6 +3,21 @@
 Every release of the suite, newest first. [doc/versioning.md](doc/versioning.md) says what each
 number promises and what an entry records.
 
+## 3.1.1 (2026-12-22)
+
+### Scoring
+
+Contract 3.1.1 allows an adapter to call the kernel's chain finder with the named edges and
+the case's `chain_angle`, then pass the returned edges unchanged and in order to the blend call.
+The adapter must document both calls in its README and run no logic between them (#241).
+
+### Tests fixed
+
+Rerun `step/read-each-kind-of-spline-surface`. Two slab fixtures used entity names STEP does
+not define. They now use `UNIFORM_SURFACE` and `QUASI_UNIFORM_SURFACE`, so readers that refused
+them or dropped the top face can now pass. Both cases have new IDs. Their expected volumes and
+areas are unchanged (#240).
+
 ## 3.1.0 (2026-12-17)
 
 The default seed draws 5,184 cases before NIST, up from 5,136. Totals differ from 3.0.2.
