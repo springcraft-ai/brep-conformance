@@ -657,8 +657,8 @@ point on any edge of that loop blends the whole loop.
 
 The kernel follows the chain. The adapter passes only the named edges to the blend call, unless
 it uses the kernel's separate chain finder under [the adapter rule](contract.md#what-an-adapter-may-do).
-In that case it gives the finder only the named edges and `chain_angle` (currently the default
-of 5°), then passes the edges it returns unchanged and in order to the blend call.
+It gives the finder only the named edges and the case's `chain_angle`, then passes the returned
+edges unchanged and in order to the blend call.
 
 Some functions have **settings**: conventions on which kernels differ, each named in code where this
 text states its default, as `chain_angle` is above. Besides the blends' settings, `shell` and
