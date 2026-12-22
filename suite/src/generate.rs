@@ -1114,13 +1114,13 @@ pub const STEP_FAMILIES: &[Family] = &[
     },
     Family {
         name: "fixture-slab-top-uniform",
-        version: 1,
+        version: 2,
         count: 1,
         draw: files::slab_uniform,
     },
     Family {
         name: "fixture-slab-top-quasi-uniform",
-        version: 1,
+        version: 2,
         count: 1,
         draw: files::slab_quasi_uniform,
     },
@@ -10078,13 +10078,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "b055474613e3e935" {
+        if got != "704f557f1232aa43" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "b055474613e3e935");
+        assert_eq!(got, "704f557f1232aa43");
     }
 
     #[test]
