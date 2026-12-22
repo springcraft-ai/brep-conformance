@@ -17,13 +17,13 @@
     },
     {
       "kernel": "arris",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/arris-labs/arris",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-arris",
-        "commit": "a44d0bcda7b0fc8281b9b8d41ba50304887ceaf4",
+        "commit": "88e96142822073bd099396609e6cdb592919d9e1",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/arris-adapter"
@@ -32,13 +32,13 @@
     },
     {
       "kernel": "cad-kernel",
-      "version": "0.40.0",
+      "version": "0.42.1",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/bmander/geomsolver",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-cad-kernel",
-        "commit": "559b7d18c7140fc84bc01503d7efd6d074b3ce6d",
+        "commit": "ebb23ecd9acd03a40b6d94cc64bcb03a2391a281",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/cad-kernel-adapter"
@@ -77,13 +77,13 @@
     },
     {
       "kernel": "solidcraft",
-      "version": "0.67.1",
+      "version": "0.69.1",
       "license": "Apache-2.0",
       "source": "https://github.com/tangency-labs/solidcraft",
       "maintained_by_suite": false,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-solidcraft",
-        "commit": "d1e1c60dbfe9eb9fd7d0b4e615fe9c3d0ac94155",
+        "commit": "1e0f42c3488ba21d980edb1ee45d3594b4a1d96e",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/solidcraft-adapter"
@@ -92,13 +92,13 @@
     },
     {
       "kernel": "springrep",
-      "version": "2.5.0",
+      "version": "2.6.1",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/springcraft-ai/springrep",
       "maintained_by_suite": true,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-springrep",
-        "commit": "d7a4ccbe6d2a20ecf547a1f7eb9c0916ff24178c",
+        "commit": "85cb562bb85ca872ea63cfc8dfcd6ce261533275",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/springrep-adapter"
