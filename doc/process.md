@@ -57,7 +57,7 @@ terms. The suite's maintainers decide whether to accept it.
 
 - **The adapter is open.** It is under a permissive license, `MIT OR Apache-2.0` by preference, in a
   repository the owner maintains, with the owner among its `reviewers`. It implements the protocol
-  itself and calls the kernel's public API, one call per function, under
+  itself and calls the kernel's public API under
   [the adapter rule](contract.md#what-an-adapter-may-do). A binary that answers the protocol itself
   is not accepted: the part the rule governs would be closed. Every pinned commit stays fetchable.
 - **The kernel is the released product.** The library is the one the owner ships to users, not a
