@@ -58,8 +58,8 @@ It uses an installed nlohmann/json 3.11 or later where CMake finds one, and othe
 release by its hash. A build without CMake needs the archive's `include` folder and nlohmann/json
 3.11 or later on the include path, and C++17.
 
-An adapter derives from `Kernel` with one call of its kernel per method, and calls `serve` from
-`main`:
+An adapter derives from `Kernel` under the [adapter rule](../../doc/contract.md#what-an-adapter-may-do)
+and calls `serve` from `main`:
 
 ```cpp
 #include <brep_protocol/brep_protocol.h>

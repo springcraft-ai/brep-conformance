@@ -504,11 +504,17 @@ neither.
 
 ### What an adapter may do
 
-**An adapter answers each function with the kernel's one call for it, or the function is
-unsupported.** An adapter never composes one function from others, and it never makes a decision. A
-threshold, a vote between answers, a retry with other settings and a repair of the result are all
-decisions. For example, a split made from booleans with a half-space would score the booleans twice
-and credit the kernel with a split it does not have.
+**Unless an exception below applies, an adapter answers each function with the kernel's one call
+for it, or the function is unsupported.** An adapter never composes one function from others
+or makes a decision. A threshold, a vote between answers, a retry with other settings and a
+repair of the result are all decisions. For example, a split made from booleans with a half-space
+would score the booleans twice and credit the kernel with a split it does not have.
+
+**Following a chain before a blend.** If the kernel offers a separate call to find the chain,
+the adapter may use two calls for the blend. It passes the named edges and `chain_angle` unchanged
+to the kernel's chain finder, then passes the returned edges directly to the kernel's blend call.
+It runs no logic between the calls: it neither filters nor adds edges, and keeps their order.
+The exception covers only these two calls. The adapter must document both calls in its README.
 
 **`unsupported` means one thing: the kernel has not built this.** Either the kernel lacks the
 function, or it lacks the function for arguments of this sort. An example of the second is a mirror

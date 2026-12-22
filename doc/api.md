@@ -653,8 +653,12 @@ in the direction in which the last arrived, until this text says what they do at
 `fillet_faces` and `full_round` name faces, not edges, and have no chain. A kink within 10 rad per
 mm of the tolerance of `chain_angle` (1e-6 rad at 1e-7 mm) is at the limit: the chain may stop there
 or run on, and either is a result. The top loop of a prism on a rounded rectangle is one chain, so a
-point on any edge of that loop blends the whole loop. Following the chain is the work of the
-function, and so of the kernel. An adapter passes on the edge the point names and no other edge.
+point on any edge of that loop blends the whole loop.
+
+The kernel follows the chain. The adapter passes only the named edges to the blend call, unless
+it uses the kernel's separate chain finder under [the adapter rule](contract.md#what-an-adapter-may-do).
+In that case it gives the finder only the named edges and `chain_angle` (currently the default
+of 5°), then passes the edges it returns unchanged and in order to the blend call.
 
 Some functions have **settings**: conventions on which kernels differ, each named in code where this
 text states its default, as `chain_angle` is above. Besides the blends' settings, `shell` and

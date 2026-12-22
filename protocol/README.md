@@ -59,8 +59,8 @@ It is built around
 [`examples/box_kernel.rs`](https://github.com/springcraft-ai/brep-conformance/blob/main/protocol/examples/box_kernel.rs),
 a complete adapter for a kernel that makes only boxes, which the suite runs and scores end to end.
 
-An adapter implements `Kernel` with one call of its kernel per method, and calls `serve` from
-`main`:
+An adapter implements `Kernel` under the [adapter rule](../doc/contract.md#what-an-adapter-may-do)
+and calls `serve` from `main`:
 
 ```rust,ignore
 use brep_protocol::model::Primitive;
