@@ -433,6 +433,48 @@
           "seconds": 609
         }
       }
+    },
+    {
+      "run": "51198782783-1",
+      "suite": "3.1.1",
+      "scope": "all",
+      "reports": {
+        "anvil-brep": {
+          "file": "anvil-brep-5b992705cdad4118.json",
+          "complete": true,
+          "seconds": 1347
+        },
+        "arris": {
+          "file": "arris-3eef02b9629cd183.json",
+          "complete": true,
+          "seconds": 1336
+        },
+        "cad-kernel": {
+          "file": "cad-kernel-2fe07d259dafa69e.json",
+          "complete": true,
+          "seconds": 705
+        },
+        "next.BREP": {
+          "file": "next.BREP-8178f79b8aadf66e.json",
+          "complete": true,
+          "seconds": 1067
+        },
+        "opencascade": {
+          "file": "opencascade-9b1af7bec55b0f7e.json",
+          "complete": true,
+          "seconds": 1211
+        },
+        "solidcraft": {
+          "file": "solidcraft-c527ee7eb35ed220.json",
+          "complete": true,
+          "seconds": 1923
+        },
+        "springrep": {
+          "file": "springrep-93dabe8f1e7a779d.json",
+          "complete": true,
+          "seconds": 536
+        }
+      }
     }
   ],
   "leaderboard": {
@@ -479,6 +521,10 @@
       "kernels": {
         "springrep": "50406608115-1"
       }
+    },
+    "3.1.1": {
+      "run": "51198782783-1",
+      "kernels": {}
     }
   }
 }
