@@ -17,6 +17,7 @@ mod bored;
 mod bowed;
 mod chains;
 mod conics;
+mod contacts;
 mod crease_lean;
 mod crease_run;
 mod crossed;
@@ -1978,6 +1979,31 @@ pub const FEATURE_FAMILIES: &[FeatureFamily] = &[
         count: 8,
         draw: partway::move_a_flat_on_a_curved_neighbour,
     },
+    // A hole's wall carried through a side or into another hole, and a side leaned into a hole.
+    FeatureFamily {
+        name: "hole-moved-through-side",
+        version: 1,
+        count: 8,
+        draw: contacts::hole_moved_through_a_side,
+    },
+    FeatureFamily {
+        name: "hole-grown-through-side",
+        version: 1,
+        count: 8,
+        draw: contacts::hole_grown_through_a_side,
+    },
+    FeatureFamily {
+        name: "holes-moved-together",
+        version: 1,
+        count: 6,
+        draw: contacts::holes_moved_together,
+    },
+    FeatureFamily {
+        name: "side-drafted-into-hole",
+        version: 1,
+        count: 6,
+        draw: contacts::side_drafted_into_a_hole,
+    },
 ];
 
 /// SplitMix64 (G. L. Steele, D. Lea and C. H. Flood, "Fast splittable pseudorandom number
@@ -3869,6 +3895,37 @@ pub const FAMILIES: &[Family] = &[
         version: 1,
         count: 6,
         draw: partway::bore_cut_again,
+    },
+    // Solids that touch at a point: a cavity's tip, a tangency, a corner and an apex on a wall.
+    Family {
+        name: "cavity-touching-face",
+        version: 1,
+        count: 6,
+        draw: contacts::cavity_touching_a_face,
+    },
+    Family {
+        name: "sphere-torus-node",
+        version: 1,
+        count: 8,
+        draw: contacts::sphere_tangent_across_a_torus,
+    },
+    Family {
+        name: "box-corner-inside-sphere",
+        version: 1,
+        count: 8,
+        draw: contacts::box_corner_on_a_sphere_from_inside,
+    },
+    Family {
+        name: "box-corner-outside-sphere",
+        version: 1,
+        count: 8,
+        draw: contacts::box_corner_on_a_sphere_from_outside,
+    },
+    Family {
+        name: "cone-apex-inside-cylinder",
+        version: 1,
+        count: 6,
+        draw: contacts::cone_apex_on_a_cylinder_from_inside,
     },
 ];
 
@@ -10078,13 +10135,13 @@ mod tests {
     fn the_default_seed_draws_the_same_ids_on_every_platform() {
         let ids: Vec<String> = cases(1).into_iter().map(|c| c.id).collect();
         let got = format!("{:016x}", fnv(&ids.join("\n")));
-        if got != "704f557f1232aa43" {
+        if got != "875e071ce69da471" {
             // Every id, so a run elsewhere can be compared with this one case by case.
             for id in &ids {
                 eprintln!("id {id}");
             }
         }
-        assert_eq!(got, "704f557f1232aa43");
+        assert_eq!(got, "875e071ce69da471");
     }
 
     #[test]

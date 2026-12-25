@@ -30,7 +30,7 @@ pub const CONTRACT_VERSION: &str = "3.1.1";
 pub const RESULTS_FORMAT: u32 = 1;
 
 /// Families whose features can be thinner than the ray march sees, or touch: B26 skips them.
-const THIN: [&str; 26] = [
+const THIN: [&str; 28] = [
     "touching",
     "line-contact",
     "thin-solids",
@@ -50,6 +50,8 @@ const THIN: [&str; 26] = [
     "ring-tube",
     "touching-skin",
     "rod-nodes",
+    "torus-node",
+    "corner-outside",
     "hair-apart",
     "beside-rod",
     "parallel-cuts",
@@ -5675,7 +5677,7 @@ pub const ASSET_GENERATOR: &str = "11";
 /// shape files.
 /// The families whose operands touch without sharing volume, where B17 sends a ∖ b through STEP
 /// as well as a ∪ b.
-const TOUCHING: [&str; 7] = [
+const TOUCHING: [&str; 10] = [
     "boxes-touching",
     "spheres-touching",
     "cones-touching",
@@ -5683,6 +5685,9 @@ const TOUCHING: [&str; 7] = [
     "flush-bores",
     "flush-pockets",
     "circle-contact",
+    "box-corner-inside-sphere",
+    "box-corner-outside-sphere",
+    "cone-apex-inside-cylinder",
 ];
 
 /// Whether a step is the B17 round trip: the case's operation again, written as STEP and read back.
