@@ -225,6 +225,7 @@ mod tests {
                 "arris",
                 "cad-kernel",
                 "next.BREP",
+                "occt-rs",
                 "opencascade",
                 "solidcraft",
                 "springrep"

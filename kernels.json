@@ -61,6 +61,21 @@
       "reviewers": []
     },
     {
+      "kernel": "occt-rs",
+      "version": "0.1.0-4745494",
+      "license": "LGPL-2.1-only WITH OCCT-exception-1.0",
+      "source": "https://github.com/Thrivima-Labs/OCCT-Rust",
+      "maintained_by_suite": false,
+      "adapter": {
+        "repo": "https://github.com/Thrivima-Labs/brep-conformance-occt-rs",
+        "commit": "9e60ec92a63fe61da57f6b61c8d101a4f0fe42eb",
+        "license": "MIT OR Apache-2.0",
+        "build": ["cargo build --release --locked"],
+        "run": "{dir}/target/release/occt-rs-adapter"
+      },
+      "reviewers": ["thrivima"]
+    },
+    {
       "kernel": "opencascade",
       "version": "8.0.2",
       "license": "LGPL-2.1-only WITH OCCT-exception-1.0",

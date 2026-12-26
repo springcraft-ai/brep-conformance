@@ -25,6 +25,7 @@ per contract clause. It is not run on every pull request: it runs in release, by
   [arris](https://github.com/springcraft-ai/brep-conformance-arris),
   [cad-kernel](https://github.com/springcraft-ai/brep-conformance-cad-kernel),
   [next.BREP](https://github.com/springcraft-ai/brep-conformance-next-brep),
+  [occt-rs](https://github.com/Thrivima-Labs/brep-conformance-occt-rs),
   [solidcraft](https://github.com/springcraft-ai/brep-conformance-solidcraft) and
   [springrep](https://github.com/springcraft-ai/brep-conformance-springrep).
 - [`site/`](site/) is the public results site, built from the kernels' reports for GitHub Pages.
