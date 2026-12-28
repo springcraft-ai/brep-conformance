@@ -487,6 +487,18 @@
           "seconds": 767
         }
       }
+    },
+    {
+      "run": "52345510125-1",
+      "suite": "3.1.1",
+      "scope": "named",
+      "reports": {
+        "occt-rs": {
+          "file": "occt-rs-e89d5a189d1dcb15.json",
+          "complete": true,
+          "seconds": 550
+        }
+      }
     }
   ],
   "leaderboard": {
@@ -537,7 +549,7 @@
     "3.1.1": {
       "run": "51198782783-1",
       "kernels": {
-        "occt-rs": "52059565751-1"
+        "occt-rs": "52345510125-1"
       }
     }
   }
