@@ -222,9 +222,8 @@ pins it, and the site's build refuses a file that does not hash to its name.
   Each report's `complete` and `seconds` repeat its pass's.
 - `leaderboard` names, per suite version, the run its rows come from. A row comes from that run for
   every kernel whose report is complete there, and `kernels` moves a kernel's row to another listed
-  run of the same suite. Each report on the leaderboard must be complete and contain each case id
-  of the board run exactly once, with no extra cases. A row from another run must also share the
-  board run's instance type, image and kernel (`environment.machine`).
+  run of the same suite. Every row's report must be complete, and a row from another run must share
+  the board run's instance type, image and kernel (`environment.machine`).
 - The home page shows the newest suite version with a `leaderboard` entry.
 
 The Benchmark workflow proposes each run by its scope, never by comparing it with `kernels.json`

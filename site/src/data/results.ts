@@ -813,7 +813,8 @@ export interface SuiteView {
 }
 
 // A suite's leaderboard as reports.json names it (runs.ts boardRuns): each kernel and its run.
-// Each row must cover every test and use the same cases, machine and image as the board's run.
+// Refuses a row from another run than the board's own on a different machine or image, and a row
+// whose report did not run every test.
 export function suiteView(
   reports: Report[],
   suite: string,
@@ -832,17 +833,10 @@ export function suiteView(
     latest.push(r)
   }
   latest.sort((a, b) => a.identity.kernel.localeCompare(b.identity.kernel))
-  const own = on.find(r => r.run.id === boardRun && r.run.complete)
-  const expected = new Set(own?.cases.map(c => c.id))
+  const own = on.find(r => r.run.id === boardRun)
   for (const r of latest) {
-    const where = `suite ${suite}: ${r.identity.kernel} from run ${r.run.id}`
-    const ids = r.cases.map(c => c.id)
-    if (new Set(ids).size !== ids.length) throw new Error(`${where}: duplicate case id`)
-    if (ids.length !== expected.size || ids.some(id => !expected.has(id)))
-      throw new Error(
-        `${where}: different cases from run ${boardRun} (${ids.length} vs ${expected.size})`,
-      )
     if (r.run.id === boardRun) continue
+    const where = `suite ${suite}: ${r.identity.kernel} from run ${r.run.id}`
     if (!own?.run.machine || !r.run.machine)
       throw new Error(`${where}: no machine record to compare with run ${boardRun}`)
     for (const key of MACHINE_KEYS) {

@@ -415,22 +415,6 @@ describe('suiteView', () => {
     ).toThrow(/ami_id ami-2 is not run 10-1's ami-1/)
   })
 
-  it('requires the same case ids once each, in the board run and in overrides', () => {
-    const report = (kernel: string, run: string, ids: string[]) => {
-      const cases = ids.map(id => row(id, 'booleans/boxes', 'pass', null))
-      return parseReport(raw(kernel, '1.0.0', cases, '0.9.0', 10, run))
-    }
-    const base = report('a', '10-1', ['x', 'y'])
-    for (const run of ['10-1', '11-1']) {
-      const view = (ids: string[]) =>
-        suiteView([base, report('b', run, ids)], '0.9.0', board([['b', run]]), '10-1')
-      for (const ids of [['x', 'y', 'z'], ['x'], ['x', 'z']])
-        expect(() => view(ids)).toThrow(/different cases/)
-      expect(() => view(['x', 'x'])).toThrow(/duplicate case id/)
-      expect(view(['y', 'x']).latest).toHaveLength(1)
-    }
-  })
-
   it('refuses a row whose report did not run every test', () => {
     const partial = raw('a', '1.0.0', [], '0.9.0', 10, '13-1')
     partial.run.complete = false
