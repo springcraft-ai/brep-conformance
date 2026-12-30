@@ -832,15 +832,19 @@ export function suiteView(
     latest.push(r)
   }
   latest.sort((a, b) => a.identity.kernel.localeCompare(b.identity.kernel))
-  const own = on.find(r => r.run.id === boardRun)
+  const own = on.find(r => r.run.id === boardRun && r.run.complete)
+  const expected = new Set(own?.cases.map(c => c.id))
   for (const r of latest) {
-    if (r.run.id === boardRun) continue
     const where = `suite ${suite}: ${r.identity.kernel} from run ${r.run.id}`
+    const ids = r.cases.map(c => c.id)
+    if (new Set(ids).size !== ids.length) throw new Error(`${where}: duplicate case id`)
+    if (ids.length !== expected.size || ids.some(id => !expected.has(id)))
+      throw new Error(
+        `${where}: different cases from run ${boardRun} (${ids.length} vs ${expected.size})`,
+      )
+    if (r.run.id === boardRun) continue
     if (!own?.run.machine || !r.run.machine)
       throw new Error(`${where}: no machine record to compare with run ${boardRun}`)
-    const ids = new Set(r.cases.map(c => c.id))
-    if (r.cases.length !== own.cases.length || own.cases.some(c => !ids.has(c.id)))
-      throw new Error(`${where}: different cases from run ${boardRun}`)
     for (const key of MACHINE_KEYS) {
       if (own.run.machine[key] !== r.run.machine[key])
         throw new Error(
