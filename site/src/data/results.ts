@@ -813,8 +813,7 @@ export interface SuiteView {
 }
 
 // A suite's leaderboard as reports.json names it (runs.ts boardRuns): each kernel and its run.
-// Refuses a row from another run than the board's own on a different machine or image, and a row
-// whose report did not run every test.
+// Each row must cover every test and use the same cases, machine and image as the board's run.
 export function suiteView(
   reports: Report[],
   suite: string,
@@ -839,6 +838,9 @@ export function suiteView(
     const where = `suite ${suite}: ${r.identity.kernel} from run ${r.run.id}`
     if (!own?.run.machine || !r.run.machine)
       throw new Error(`${where}: no machine record to compare with run ${boardRun}`)
+    const ids = new Set(r.cases.map(c => c.id))
+    if (r.cases.length !== own.cases.length || own.cases.some(c => !ids.has(c.id)))
+      throw new Error(`${where}: different cases from run ${boardRun}`)
     for (const key of MACHINE_KEYS) {
       if (own.run.machine[key] !== r.run.machine[key])
         throw new Error(

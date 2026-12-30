@@ -415,6 +415,14 @@ describe('suiteView', () => {
     ).toThrow(/ami_id ami-2 is not run 10-1's ami-1/)
   })
 
+  it('refuses a complete run with extra cases on the same suite version', () => {
+    const cases = [row('extra', 'booleans/boxes', 'pass', null)]
+    const extra = parseReport(raw('b', '2.0.0', cases, '0.9.0', 20, '11-1'))
+    expect(() => suiteView([a1, extra], '0.9.0', board([['b', '11-1']]), '10-1')).toThrow(
+      /different cases/,
+    )
+  })
+
   it('refuses a row whose report did not run every test', () => {
     const partial = raw('a', '1.0.0', [], '0.9.0', 10, '13-1')
     partial.run.complete = false
