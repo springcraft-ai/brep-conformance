@@ -3,6 +3,24 @@
 Every release of the suite, newest first. [doc/versioning.md](doc/versioning.md) says what each
 number promises and what an entry records.
 
+## 3.2.0 (2026-12-30)
+
+The default seed draws 5,248 cases before NIST, up from 5,184. Results for existing cases
+stand. Totals differ from 3.1.1.
+
+### Tests added
+
+Nine tests add 64 cases (#246).
+
+- `constructions/revolve-cavity-touching-a-face`,
+  `booleans/degenerate/sphere-crossing-a-torus-tangent-to-it`,
+  `booleans/touching/box-corner-on-a-sphere-from-inside`,
+  `booleans/touching/box-corner-on-a-sphere-from-outside` and
+  `booleans/touching/cone-apex-on-a-cylinder-from-inside` add 36 cases of contact at a point.
+- `modify/move-a-hole-through-a-side`, `modify/grow-a-hole-through-a-side`,
+  `modify/move-a-hole-into-another` and `modify/draft-a-side-into-a-hole` add 28 cases where
+  an edit opens a hole into a side or another hole.
+
 ## 3.1.1 (2026-12-22)
 
 ### Scoring
