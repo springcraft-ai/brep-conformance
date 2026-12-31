@@ -107,13 +107,13 @@
     },
     {
       "kernel": "springrep",
-      "version": "2.6.1",
+      "version": "2.7.0",
       "license": "MIT OR Apache-2.0",
       "source": "https://github.com/springcraft-ai/springrep",
       "maintained_by_suite": true,
       "adapter": {
         "repo": "https://github.com/springcraft-ai/brep-conformance-springrep",
-        "commit": "85cb562bb85ca872ea63cfc8dfcd6ce261533275",
+        "commit": "5aa999dcae7a787ea99957bd70cf5b41fa438a5b",
         "license": "MIT OR Apache-2.0",
         "build": ["cargo build --release --locked"],
         "run": "{dir}/target/release/springrep-adapter"
